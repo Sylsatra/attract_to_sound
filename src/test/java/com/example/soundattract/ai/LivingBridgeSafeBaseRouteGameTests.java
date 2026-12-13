@@ -459,6 +459,74 @@ public class LivingBridgeSafeBaseRouteGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "empty", batch = "detachedRecovery")
+    public void detachedDurableWorkerBeginsRecoveryWhileFormationRemainsLive(GameTestHelper helper) throws Exception {
+        Method factory = LivingWallCoordinatorGameTests.class.getDeclaredMethod(
+                "newFixture", GameTestHelper.class, String.class, boolean.class);
+        factory.setAccessible(true);
+        Object fixture = factory.invoke(null, helper, "detached-durable-worker", false);
+        ServerLevelView view = fixtureView(fixture);
+        Mob worker = view.worker;
+        Object formation = view.formation;
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        UUID formationId = (UUID) getField(formation, "id");
+        BlockPos start = worker.blockPosition();
+        BlockPos endpoint = start.offset(3, 0, 0);
+        for (int x = 0; x <= 3; x++) {
+            BlockPos floor = start.offset(x, -1, 0);
+            level.setBlock(floor, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(floor.above(), Blocks.AIR.defaultBlockState(), 3);
+            level.setBlock(floor.above(2), Blocks.AIR.defaultBlockState(), 3);
+        }
+        worker.setPos(Vec3.atBottomCenterOf(start));
+        worker.setOnGround(true);
+        UUID reservationId = UUID.randomUUID();
+        LivingBridgeRouteSnapshot.Point endpointPoint = LivingBridgeRouteSnapshot.Point.from(
+                Vec3.atBottomCenterOf(endpoint).x, Vec3.atBottomCenterOf(endpoint).y,
+                Vec3.atBottomCenterOf(endpoint).z);
+        LivingBridgeRouteSnapshot active = new LivingBridgeRouteSnapshot(reservationId, worker.getUUID(),
+                formationId, level.dimension().location().toString(), 0L, UUID.randomUUID(), 1L,
+                "SAFE_STAGING_NAVIGATION", "WALKING_TO_STAGING", false, false, false,
+                List.of(LivingBridgeRouteSnapshot.Point.from(worker.getX(), worker.getY(), worker.getZ()),
+                        endpointPoint), 3072L, List.of(), 0, endpointPoint,
+                worker.chunkPosition().x, worker.chunkPosition().z);
+        LivingBridgeRouteData data = LivingBridgeRouteData.get(level);
+        installActiveRoute(data, worker, active);
+        @SuppressWarnings("unchecked")
+        Map<UUID, Object> structuralLanes = (Map<UUID, Object>) getField(formation,
+                "structuralApproachReservations");
+        structuralLanes.put(worker.getUUID(), newStructuralLane(formationId, worker));
+        Method ownsWorker = LivingWallCoordinator.class.getDeclaredMethod(
+                "hasLiveFormationWorker", net.minecraft.server.level.ServerLevel.class, UUID.class, UUID.class);
+        ownsWorker.setAccessible(true);
+        helper.assertTrue((boolean) ownsWorker.invoke(null, level, formationId, worker.getUUID()),
+                "active formation must retain recovery authority for its attached worker");
+
+        Method releaseMember = LivingWallCoordinator.class.getDeclaredMethod("releaseMember",
+                net.minecraft.server.level.ServerLevel.class, formation.getClass(), UUID.class);
+        releaseMember.setAccessible(true);
+        releaseMember.invoke(null, level, formation, worker.getUUID());
+        helper.assertTrue(!(boolean) ownsWorker.invoke(null, level, formationId, worker.getUUID()),
+                "live formation must stop claiming a worker after reassignment");
+        helper.assertTrue(!((Map<?, ?>) getField(formation, "structuralApproachReservations"))
+                        .containsKey(worker.getUUID())
+                        && active.exactlyEquals(data.snapshot(reservationId))
+                        && worker.isNoGravity() && worker.noPhysics,
+                "detached worker must remain frozen with its durable corridor while recovery is pending");
+
+        Method recover = LivingWallCoordinator.class.getDeclaredMethod("recoverStaleControlledMob",
+                net.minecraft.server.level.ServerLevel.class, Mob.class, String.class);
+        recover.setAccessible(true);
+        recover.invoke(null, level, worker, "detached_live_formation_game_test");
+        LivingBridgeRouteSnapshot recovering = data.snapshot(reservationId);
+        helper.assertTrue(!(boolean) getField(formation, "collapsed")
+                        && recovering != null && "RECOVERING_TO_SAFE_ENDPOINT".equals(recovering.lifecycleState())
+                        && "RECOVERING_TO_SAFE_ENDPOINT".equals(recovering.movementMode())
+                        && worker.isNoGravity() && worker.noPhysics,
+                "detached owner must enter validated recovery without collapsing the formation or dropping control");
+        helper.succeed();
+    }
+
     @GameTest(template = "empty")
     public void timeoutAndCancellationKeepUnrecoveredRouteOwnersHeld(GameTestHelper helper) throws Exception {
         Method factory = LivingWallCoordinatorGameTests.class.getDeclaredMethod(

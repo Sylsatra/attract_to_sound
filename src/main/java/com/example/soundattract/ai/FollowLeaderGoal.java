@@ -424,7 +424,7 @@ public class FollowLeaderGoal extends Goal {
             if (ownedClueTrailPath != null && mob.getNavigation().getPath() == ownedClueTrailPath) {
                 mob.getNavigation().stop();
             }
-        } else {
+        } else if (!CombatTargetGuard.hasLiveTarget(mob)) {
             mob.getNavigation().stop();
         }
         ownedClueTrailPath = null;

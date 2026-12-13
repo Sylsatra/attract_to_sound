@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class AwarenessClientState {
     private static final int MAX_ALERTS = 4096;
+    private static final long MISSING_ALERT_GRACE_MS = 750L;
     private static float visibility;
     private static float noise;
     private static int scent;
@@ -36,21 +37,29 @@ public final class AwarenessClientState {
     }
 
     public static synchronized void apply(AwarenessSnapshotMessage message) {
+        applyAt(message, System.currentTimeMillis());
+    }
+
+    public static synchronized void applyAt(AwarenessSnapshotMessage message, long now) {
         if (message == null || message.alerts() == null) return;
         visibility = message.visibility();
         noise = message.noise();
         scent = message.scent();
         windshielded = message.windshielded();
-        lastUpdate = System.currentTimeMillis();
+        lastUpdate = now;
         Set<UUID> received = new HashSet<>();
         for (AwarenessSnapshotMessage.Alert alert : message.alerts()) {
             if (alert == null || alert.mobId() == null) continue;
             received.add(alert.mobId());
             MobAlert previous = ALERTS.getIfPresent(alert.mobId());
-            long startedAt = previous != null && previous.type() == alert.type() ? previous.startedAt() : lastUpdate;
-            ALERTS.put(alert.mobId(), new MobAlert(alert.entityId(), alert.type(), alert.color(), alert.progress(), startedAt, lastUpdate));
+            boolean sameEvent = previous != null && previous.type() == alert.type()
+                    && previous.triggerId() == alert.triggerId();
+            long startedAt = sameEvent ? previous.startedAt() : lastUpdate;
+            ALERTS.put(alert.mobId(), new MobAlert(alert.entityId(), alert.type(), alert.color(), alert.progress(),
+                    startedAt, lastUpdate, alert.triggerId()));
         }
-        ALERTS.asMap().keySet().removeIf(id -> !received.contains(id));
+        ALERTS.asMap().entrySet().removeIf(entry -> !received.contains(entry.getKey())
+                && now - entry.getValue().lastSeenAt() > MISSING_ALERT_GRACE_MS);
         refreshAlertSnapshot();
     }
 
@@ -89,6 +98,9 @@ public final class AwarenessClientState {
         return alertSnapshot;
     }
 
-    public record MobAlert(int entityId, int type, int color, float progress, long startedAt, long lastSeenAt) {
+    public record MobAlert(int entityId, int type, int color, float progress, long startedAt, long lastSeenAt, long triggerId) {
+        public MobAlert(int entityId, int type, int color, float progress, long startedAt, long lastSeenAt) {
+            this(entityId, type, color, progress, startedAt, lastSeenAt, 0L);
+        }
     }
 }

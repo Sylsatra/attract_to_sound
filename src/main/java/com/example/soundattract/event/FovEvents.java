@@ -214,6 +214,13 @@ public class FovEvents {
     }
 
     public static boolean isTargetInFov(Mob looker, Entity target, boolean checkObstructions) {
+        if (!isTargetWithinFov(looker, target)) {
+            return false;
+        }
+        return !checkObstructions || hasSmartLineOfSight(looker, target);
+    }
+
+    static boolean isTargetWithinFov(Mob looker, Entity target) {
         if (CONFIG_FOV_CACHE == null) {
             buildCaches();
         }
@@ -236,11 +243,7 @@ public class FovEvents {
             return true;
         }
 
-        if (!isWithinFieldOfView(looker, target, fov.horizontal(), fov.vertical())) {
-            return false;
-        }
-
-        return !checkObstructions || hasSmartLineOfSight(looker, target);
+        return isWithinFieldOfView(looker, target, fov.horizontal(), fov.vertical());
     }
 
     public static boolean hasSmartLineOfSight(Mob looker, Entity target) {

@@ -35,12 +35,13 @@ public final class DebugLoggingConfig {
         SMART_BRAIN_LIB("integrations", "smartBrainLib"),
         HOT_BATH("integrations", "hotBath"),
         TOUGH_AS_NAILS("integrations", "toughAsNails"),
+        COLD_SWEAT("integrations", "coldSweat"),
         VOICE_CHAT("integrations", "voiceChat"),
         IMMERSIVE_MELODIES("integrations", "immersiveMelodies"),
         WEATHER2_WIND("integrations", "weather2Wind"),
         SPOILED("integrations", "spoiled"),
-        TACZ_HOSTILES("integrations", "taczHostiles"),
         TACZ_NPCS("integrations", "taczNpcs"),
+        TACZ_HOSTILES("integrations", "taczHostiles"),
         VANILLA("integrations", "vanilla"),
         DATAPACK_RELOAD("data", "datapackReload");
 

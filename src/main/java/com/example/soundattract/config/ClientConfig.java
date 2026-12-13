@@ -1,6 +1,7 @@
 package com.example.soundattract.config;
 
 import net.minecraftforge.common.ForgeConfigSpec;
+import java.util.List;
 
 public final class ClientConfig {
     public static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
@@ -11,6 +12,7 @@ public final class ClientConfig {
     public static final ForgeConfigSpec.IntValue HUD_OPACITY;
     public static final ForgeConfigSpec.ConfigValue<String> HUD_ANCHOR;
     public static final ForgeConfigSpec.EnumValue<HudPosition> HUD_POSITION;
+    public static final ForgeConfigSpec.ConfigValue<String> HUD_ICON_ORDER;
     public static final ForgeConfigSpec.IntValue HUD_OFFSET_X;
     public static final ForgeConfigSpec.IntValue HUD_OFFSET_Y;
     public static final ForgeConfigSpec.BooleanValue REDUCED_ANIMATION;
@@ -27,10 +29,13 @@ public final class ClientConfig {
     public static final ForgeConfigSpec.BooleanValue SHOW_SCENT_ALERT;
     public static final ForgeConfigSpec.BooleanValue SHOW_RAID_ALERT;
     public static final ForgeConfigSpec.BooleanValue SHOW_OTHER_ALERT;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> MOB_ALERT_ENTITY_BLACKLIST;
 
     public enum HudPosition {
         BOTTOM_LEFT,
-        BOTTOM_RIGHT
+        BOTTOM_RIGHT,
+        TOP_LEFT,
+        TOP_RIGHT
     }
 
     static {
@@ -39,7 +44,10 @@ public final class ClientConfig {
         HUD_SCALE = BUILDER.defineInRange("scale", 1.0, 0.5, 2.0);
         HUD_OPACITY = BUILDER.defineInRange("opacity", 190, 40, 255);
         HUD_ANCHOR = BUILDER.define("anchor", "AIR_LEVEL");
-        HUD_POSITION = BUILDER.defineEnum("position", HudPosition.BOTTOM_LEFT);
+        HUD_POSITION = BUILDER.comment("Screen corner used by the awareness HUD.")
+                .defineEnum("position", HudPosition.BOTTOM_LEFT);
+        HUD_ICON_ORDER = BUILDER.comment("Clockwise icon order along the HUD arc: VISIBILITY, NOISE, SCENT, WIND_SHIELD.")
+                .define("iconOrder", "VISIBILITY,NOISE,SCENT,WIND_SHIELD");
         HUD_OFFSET_X = BUILDER.defineInRange("offsetX", 0, 0, 4096);
         HUD_OFFSET_Y = BUILDER.defineInRange("offsetY", 0, 0, 4096);
         REDUCED_ANIMATION = BUILDER.define("reducedAnimation", false);
@@ -61,10 +69,24 @@ public final class ClientConfig {
         SHOW_RAID_ALERT = BUILDER.comment("Show raid mob alert icons.").define("showRaid", true);
         SHOW_OTHER_ALERT = BUILDER.comment("Show fallback icons for unrecognized mob alert types.")
                 .define("showOther", true);
+        MOB_ALERT_ENTITY_BLACKLIST = BUILDER.comment("Entity type IDs that never show overhead awareness icons.")
+                .defineList("entityBlacklist", List.of("minecraft:armor_stand"), value -> value instanceof String);
         BUILDER.pop();
         SPEC = BUILDER.build();
     }
 
     private ClientConfig() {
+    }
+
+    public static boolean isMobAlertEntityBlacklisted(String entityTypeId) {
+        return isMobAlertEntityBlacklisted(entityTypeId, MOB_ALERT_ENTITY_BLACKLIST.get());
+    }
+
+    public static boolean isMobAlertEntityBlacklisted(String entityTypeId, Iterable<? extends String> blacklist) {
+        if (entityTypeId == null || blacklist == null) return false;
+        for (String blacklistedId : blacklist) {
+            if (entityTypeId.equals(blacklistedId)) return true;
+        }
+        return false;
     }
 }

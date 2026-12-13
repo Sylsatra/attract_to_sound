@@ -6,6 +6,8 @@
   "refmap": "soundattract.refmap.json",
   "mixins": [
     "HurtByTargetGoalMixin",
+    "TargetGoalMixin",
+    "RandomStrollGoalMixin",
     "LivingEntityLosMixin",
     "SensingMixin",
     "ItemStackMixin",
@@ -16,7 +18,10 @@
     "MobAccessor",
     "WalkNodeEvaluatorMixin",
     "LivingBridgePathNavigationMixin",
-    "SharedMeleeAttackGoalMixin"
+    "SharedMeleeAttackGoalMixin",
+    "MobGoalContextMixin",
+    "WrappedGoalProfilerMixin",
+    "PathNavigationProfilerMixin"
   ],
   "client": [
     "HumanoidArmorLayerMixin",

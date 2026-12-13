@@ -30,6 +30,7 @@ public class ConfigHelper {
         context.registerConfig(ModConfig.Type.COMMON, LivingWallConfig.SPEC, "soundattract/living_wall.toml");
         context.registerConfig(ModConfig.Type.COMMON, PathfindingConfig.SPEC, "soundattract/pathfinding.toml");
         context.registerConfig(ModConfig.Type.SERVER, SoundAttractConfig.SERVER_SPEC, "soundattract/server-rules.toml");
+        context.registerConfig(ModConfig.Type.COMMON, GoalArbitrationConfig.SPEC, "soundattract/goal-arbitration.toml");
         context.registerConfig(ModConfig.Type.COMMON, DebugLoggingConfig.SPEC, "soundattract/debug_logging.toml");
         context.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC, "soundattract/awareness.toml");
 

@@ -1,6 +1,7 @@
 package com.example.soundattract.ai;
 
 import com.example.soundattract.SoundAttractMod;
+import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.mixin.MobAccessor;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -114,6 +115,46 @@ public class LivingWallCoordinatorGameTests {
                     "runtime recruitment combat filter must remain authoritative");
             require(candidate.pathCreations > beforeAdmission,
                     "runtime combat filter must exercise its navigation path branch");
+            helper.succeed();
+        } finally {
+            if (candidate != null && candidate.isAlive()) candidate.discard();
+            if (target != null && target.isAlive()) target.discard();
+            cleanupStructuralFixture(fixture, null);
+        }
+    }
+
+    @GameTest(template = "empty")
+    public void exhaustedCombatPathBudgetDefersRatherThanClaimsCombatReachability(GameTestHelper helper) throws Exception {
+        StructuralFixture fixture = null;
+        CountingZombie candidate = null;
+        Mob target = null;
+        try {
+            fixture = newStructuralFixture(helper, "exhaustedCombatPathBudgetDefersRatherThanClaimsCombatReachability");
+            ServerLevel level = helper.getLevel();
+            BlockPos pivot = (BlockPos) getFieldValue(fixture.formation, "pivot");
+            candidate = new CountingZombie(level);
+            candidate.setPos(pivot.getX() + 2.5D, pivot.getY(), pivot.getZ() + 0.5D);
+            candidate.tickCount = 4;
+            level.addFreshEntity(candidate);
+            target = helper.spawnWithNoFreeWill(EntityType.SKELETON,
+                    pivot.getX() + 7, pivot.getY(), pivot.getZ());
+            target.setPos(candidate.position().add(4.0D, 0.0D, 0.0D));
+            candidate.setTarget(target);
+            candidate.getSensing().tick();
+            require(candidate.getSensing().hasLineOfSight(target),
+                    "the distant combat target must be visible before budget exhaustion");
+            require(!candidate.isWithinMeleeAttackRange(target),
+                    "the budget-denied target must not qualify for immediate melee preemption");
+            int pathCreations = candidate.pathCreations;
+
+            require(!LivingWallCoordinator.shouldYieldBridgeCombatForTest(candidate, false),
+                    "an unavailable path probe must defer the preemption decision");
+            require(candidate.pathCreations == pathCreations,
+                    "a deferred combat decision must not create a path outside its budget");
+            require(!new BridgeWorkGoal(candidate).canUse(),
+                    "a mob without bridge work must not start the bridge controller");
+            require(candidate.pathCreations == pathCreations,
+                    "a mob without bridge work must not spend a combat path attempt");
             helper.succeed();
         } finally {
             if (candidate != null && candidate.isAlive()) candidate.discard();
@@ -1029,6 +1070,40 @@ public class LivingWallCoordinatorGameTests {
     }
 
     @GameTest(template = "empty")
+    public void retiringRecruitmentLeavesNewStructuralNavigationIntact(GameTestHelper helper) throws Exception {
+        Fixture fixture = null;
+        try {
+            fixture = newFixture(helper, "retiringRecruitmentLeavesNewStructuralNavigationIntact");
+            Mob worker = fixture.worker;
+            worker.goalSelector.removeAllGoals(goal -> !(goal instanceof BridgeWorkGoal));
+            LivingWallCoordinator.ensureBridgeWorkGoal(worker);
+            var controller = worker.goalSelector.getAvailableGoals().stream()
+                    .filter(wrapped -> wrapped.getGoal() instanceof BridgeWorkGoal).findFirst().orElseThrow();
+            require(controller.canUse(), "worker's live recruitment ticket must allow the bridge controller to start");
+            controller.start();
+            require(controller.isRunning(), "fixture must start the registered recruitment controller");
+
+            invokeCoordinator("removeRecruitmentGoal", new Class<?>[]{Mob.class, classFor("Formation")},
+                    worker, fixture.formation);
+            worker.setOnGround(true);
+            BlockPos staging = helper.absolutePos(new BlockPos(4, 1, 3));
+            Path structuralPath = worker.getNavigation().createPath(staging, 0);
+            require(structuralPath != null && structuralPath.canReach()
+                            && worker.getNavigation().moveTo(structuralPath, 1.0D),
+                    "new movement owner must install a reachable path after the recruitment handoff");
+            worker.goalSelector.tick();
+
+            require(!controller.isRunning() && worker.goalSelector.getAvailableGoals().contains(controller),
+                    "recruitment must stop while the shared bridge controller stays registered");
+            require(worker.getNavigation().getPath() == structuralPath && !structuralPath.isDone(),
+                    "recruitment cleanup must preserve the path installed by the new structural controller");
+            helper.succeed();
+        } finally {
+            cleanupFixture(fixture, null);
+        }
+    }
+
+    @GameTest(template = "empty")
     public void coarseAssemblyArrivalStagesBeforeExactLock(GameTestHelper helper) throws Exception {
         Fixture fixture = null;
         try {
@@ -1093,13 +1168,45 @@ public class LivingWallCoordinatorGameTests {
     }
 
     @GameTest(template = "empty")
+    public void occupiedExactAssemblySlotReleasesRecruitmentTicket(GameTestHelper helper) throws Exception {
+        Fixture fixture = null;
+        Mob blocker = null;
+        try {
+            fixture = newFixture(helper, "occupiedExactAssemblySlotReleasesRecruitmentTicket");
+            BlockPos slot = fixture.assignment.assemblySlot;
+            Vec3 exact = Vec3.atBottomCenterOf(slot);
+            fixture.assignment.state = LivingWallCoordinator.MobTicketState.STAGING_AT_ASSEMBLY;
+            fixture.worker.setPos(exact);
+            getBlockPosUuidMap(fixture.formation, "assemblySlotOwners").put(slot, fixture.worker.getUUID());
+            getMapField(fixture.formation, "assemblySlotAssignments").put(fixture.worker.getUUID(), slot);
+            blocker = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, slot.getX(), slot.getY(), slot.getZ());
+            blocker.setPos(exact);
+
+            boolean locked = LivingWallCoordinator.tryControlledAssemblyStaging(fixture.worker, exact);
+
+            require(!locked, "an occupied exact slot must not lock the worker");
+            require(fixture.assignment.state == LivingWallCoordinator.MobTicketState.RELEASED,
+                    "an occupied exact slot must release its stalled ticket for another worker");
+            require(!getBlockPosUuidMap(fixture.formation, "assemblySlotOwners").containsKey(slot),
+                    "a blocked exact slot must release its ownership claim");
+            helper.succeed();
+        } finally {
+            cleanupFixture(fixture, blocker);
+        }
+    }
+
+    @GameTest(template = "empty")
     public void recruitmentLaneDiagnosticsSeparateAssignedBuildersAndIgnoreBoxCorners(GameTestHelper helper) throws Exception {
         Fixture fixture = null;
         Mob assigned = null;
         Mob unassigned = null;
+        Mob idle = null;
         Mob boxCorner = null;
+        Mob combatTarget = null;
+        boolean previousStealth = SoundAttractConfig.COMMON.enableStealthMechanics.get();
         try {
             fixture = newFixture(helper, "recruitmentLaneDiagnosticsSeparateAssignedBuildersAndIgnoreBoxCorners");
+            SoundAttractConfig.COMMON.enableStealthMechanics.set(false);
             BlockPos slot = fixture.assignment.assemblySlot;
             fixture.assignment.state = LivingWallCoordinator.MobTicketState.MOVING_TO_ASSEMBLY;
             fixture.worker.setPos(Vec3.atBottomCenterOf(slot).add(-1.0D, 0.0D, -1.0D));
@@ -1109,6 +1216,15 @@ public class LivingWallCoordinatorGameTests {
             unassigned = helper.spawnWithNoFreeWill(EntityType.ZOMBIE,
                     slot.getX(), slot.getY(), slot.getZ() + 1);
             unassigned.setPos(Vec3.atBottomCenterOf(slot).add(-0.25D, 0.0D, -0.25D));
+            unassigned.setAggressive(true);
+            combatTarget = helper.spawnWithNoFreeWill(EntityType.SKELETON,
+                    slot.getX() + 5, slot.getY(), slot.getZ() + 5);
+            unassigned.setTarget(combatTarget);
+            require(unassigned.getTarget() == combatTarget,
+                    "combat blocker fixture must retain its target before running the lane guard");
+            idle = helper.spawnWithNoFreeWill(EntityType.ZOMBIE,
+                    slot.getX(), slot.getY(), slot.getZ() + 1);
+            idle.setPos(Vec3.atBottomCenterOf(slot).add(-0.25D, 0.0D, -0.25D));
             boxCorner = helper.spawnWithNoFreeWill(EntityType.ZOMBIE,
                     slot.getX(), slot.getY(), slot.getZ() + 1);
             boxCorner.setPos(Vec3.atBottomCenterOf(slot).add(-0.9D, 0.0D, 0.65D));
@@ -1134,11 +1250,20 @@ public class LivingWallCoordinatorGameTests {
                     fixture.level, fixture.formation, fixture.level.getGameTime());
             require(assigned.getDeltaMovement().equals(assignedVelocity),
                     "lane guard must never displace an assigned builder");
+            require(unassigned.getTarget() == combatTarget && unassigned.isAggressive(),
+                    "lane guard must preserve combat state; target=" + unassigned.getTarget()
+                            + " targetSame=" + (unassigned.getTarget() == combatTarget)
+                            + " aggressive=" + unassigned.isAggressive());
+            require(!idle.getDeltaMovement().equals(Vec3.ZERO),
+                    "lane guard must still nudge an idle unassigned blocker out of the corridor");
             helper.succeed();
         } finally {
+            SoundAttractConfig.COMMON.enableStealthMechanics.set(previousStealth);
             if (assigned != null && assigned.isAlive()) assigned.discard();
             if (unassigned != null && unassigned.isAlive()) unassigned.discard();
+            if (idle != null && idle.isAlive()) idle.discard();
             if (boxCorner != null && boxCorner.isAlive()) boxCorner.discard();
+            if (combatTarget != null && combatTarget.isAlive()) combatTarget.discard();
             cleanupFixture(fixture, null);
         }
     }

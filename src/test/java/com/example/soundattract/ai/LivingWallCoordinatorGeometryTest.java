@@ -439,13 +439,14 @@ class LivingWallCoordinatorGeometryTest {
     }
 
     @Test
-    void sourceOffsetAppliesToCommittedFoundationWithoutChangingTargetGeometry() throws Exception {
+    void sourceOffsetDoesNotMoveCommittedFoundationOrItsNextLayer() throws Exception {
         Object formation = bareFormation();
         Vec3 foundation = new Vec3(12.5D, 64.0D, 16.5D);
         Vec3 sourceOffset = new Vec3(-2.0D, 1.0D, 3.0D);
         BlockPos spanEnd = new BlockPos(22, 70, 15);
         Map<Integer, Vec3> structuralSlots = new HashMap<>();
         structuralSlots.put(0, foundation);
+        java.util.UUID committedWorker = java.util.UUID.randomUUID();
         setField(formation, "pivot", new BlockPos(10, 64, 10));
         setField(formation, "anchor", spanEnd);
         setField(formation, "spanEnd", spanEnd);
@@ -453,6 +454,8 @@ class LivingWallCoordinatorGeometryTest {
         setField(formation, "layerCount", 2);
         setField(formation, "pillarStep", 1.90D);
         setField(formation, "structuralSlotPositions", structuralSlots);
+        setField(formation, "members", new java.util.ArrayList<>(java.util.List.of(committedWorker)));
+        setField(formation, "committedFoundationIds", new HashSet<>(java.util.Set.of(committedWorker)));
         setField(formation, "sourceStagingOffset", sourceOffset);
         setField(formation, "plan", new LivingWallCoordinator.SitePlan(
                 LivingWallCoordinator.ConstructionScenario.WALL_LEDGE,
@@ -467,12 +470,46 @@ class LivingWallCoordinatorGeometryTest {
         method.setAccessible(true);
         Vec3 source = (Vec3) method.invoke(null, formation, 0, 0.0D);
         Vec3 elevatedSource = (Vec3) method.invoke(null, formation, 1, 0.0D);
-        assertEquals(foundation.add(sourceOffset), source);
-        assertEquals(source.y + 1.90D, elevatedSource.y, 1.0E-6D);
-        assertEquals(foundation.x + sourceOffset.x, elevatedSource.x, 1.0E-6D);
-        assertEquals(foundation.z + sourceOffset.z, elevatedSource.z, 1.0E-6D);
+        assertEquals(foundation, source);
+        assertEquals(foundation.y + 1.90D, elevatedSource.y, 1.0E-6D);
+        assertEquals(foundation.x, elevatedSource.x, 1.0E-6D);
+        assertEquals(foundation.z, elevatedSource.z, 1.0E-6D);
         assertEquals(foundation, structuralSlots.get(0));
         assertEquals(spanEnd, getField(formation, "spanEnd"));
+    }
+
+    @Test
+    void sourceOffsetStillAppliesBeforeFoundationIsCommitted() throws Exception {
+        Object formation = bareFormation();
+        Vec3 sourceOffset = new Vec3(-2.0D, 1.0D, 3.0D);
+        BlockPos spanEnd = new BlockPos(22, 70, 15);
+        setField(formation, "pivot", new BlockPos(10, 64, 10));
+        setField(formation, "anchor", spanEnd);
+        setField(formation, "spanEnd", spanEnd);
+        setField(formation, "columnCount", 1);
+        setField(formation, "layerCount", 2);
+        setField(formation, "pillarStep", 1.90D);
+        Map<Integer, Vec3> prospectiveStructuralSlots = new HashMap<>();
+        prospectiveStructuralSlots.put(0, new Vec3(12.5D, 64.0D, 16.5D));
+        setField(formation, "structuralSlotPositions", prospectiveStructuralSlots);
+        setField(formation, "sourceStagingOffset", sourceOffset);
+        setField(formation, "plan", new LivingWallCoordinator.SitePlan(
+                LivingWallCoordinator.ConstructionScenario.WALL_LEDGE,
+                new BlockPos(10, 64, 10), spanEnd, spanEnd, new Vec3(12.0D, 0.0D, 5.0D),
+                java.util.List.of(new BlockPos(10, 64, 10)),
+                java.util.List.of(new LivingWallCoordinator.IntakeWindow(new BlockPos(9, 64, 10))),
+                java.util.List.of(new BlockPos(11, 64, 10)), java.util.Set.of(new BlockPos(10, 64, 10)),
+                java.util.List.of(new BlockPos(12, 64, 10))));
+
+        Method method = LivingWallCoordinator.class.getDeclaredMethod("formationSlotPosition",
+                formation.getClass(), int.class, double.class);
+        method.setAccessible(true);
+
+        assertEquals(new Vec3(12.5D, 64.0D, 16.5D).add(sourceOffset),
+                method.invoke(null, formation, 0, 0.0D));
+        prospectiveStructuralSlots.clear();
+        assertEquals(Vec3.atBottomCenterOf(new BlockPos(10, 64, 10)).add(sourceOffset),
+                method.invoke(null, formation, 0, 0.0D));
     }
 
     @Test
@@ -1107,6 +1144,7 @@ class LivingWallCoordinatorGeometryTest {
         setField(formation, "spanEnd", anchor);
         setField(formation, "layerCount", 11);
         setField(formation, "columnCount", 1);
+        setField(formation, "minimumHeight", 1.95D);
         LivingWallCoordinator.SitePlan plan = new LivingWallCoordinator.SitePlan(
                 LivingWallCoordinator.ConstructionScenario.WALL_LEDGE,
                 pivot, anchor, anchor, new Vec3(1.0D, 0.0D, 0.0D),

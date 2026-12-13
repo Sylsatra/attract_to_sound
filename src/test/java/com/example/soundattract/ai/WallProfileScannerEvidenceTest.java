@@ -304,6 +304,68 @@ class WallProfileScannerEvidenceTest {
         assertEquals(wall.offset(2, 1, -2), candidates.next());
     }
 
+    @Test
+    void exteriorLandingCandidatesMatchDeduplicatedReferenceOrder() {
+        int[][] directions = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        for (int[] direction : directions) {
+            for (int horizontal = 1; horizontal <= 8; horizontal += 3) {
+                for (int vertical = 0; vertical <= 6; vertical += 3) {
+                    BlockPos structural = new BlockPos(-7, 64, 11);
+                    BlockPos canonical = structural.offset(direction[0] * 2, 1, direction[1] * 2);
+                    List<BlockPos> expected = referenceExteriorLandings(canonical, structural,
+                            direction[0], direction[1], horizontal, vertical);
+                    List<BlockPos> actual = takeLandings(WallProfileScanner.exteriorLandingCandidates(
+                            canonical, structural, structural.offset(-10, 0, 6),
+                            new Vec3(direction[0], 0.0D, direction[1]), horizontal, vertical), Integer.MAX_VALUE);
+                    assertEquals(expected, actual, "direction=" + List.of(direction[0], direction[1])
+                            + " horizontal=" + horizontal + " vertical=" + vertical);
+                }
+            }
+        }
+    }
+
+    private static List<BlockPos> referenceExteriorLandings(BlockPos canonical, BlockPos structural,
+                                                             int normalX, int normalZ,
+                                                             int maxHorizontalDistance, int maxVerticalDistance) {
+        int lateralX = -normalZ;
+        int lateralZ = normalX;
+        int offsetsPerLayer = normalX != 0 && normalZ != 0 ? 7 : 5;
+        List<BlockPos> candidates = new ArrayList<>();
+        HashSet<BlockPos> seen = new HashSet<>();
+        if (canonical != null) {
+            candidates.add(canonical);
+            seen.add(canonical);
+        }
+        int[] verticals = new int[maxVerticalDistance * 2 + 1];
+        int verticalCount = 0;
+        verticals[verticalCount++] = 0;
+        for (int step = 1; step <= maxVerticalDistance; step++) {
+            verticals[verticalCount++] = step;
+            verticals[verticalCount++] = -step;
+        }
+        for (int distance = 1; distance <= maxHorizontalDistance; distance++) {
+            for (int verticalIndex = 0; verticalIndex < verticalCount; verticalIndex++) {
+                int vertical = verticals[verticalIndex];
+                int forwardX = normalX * distance;
+                int forwardZ = normalZ * distance;
+                for (int offset = 0; offset < offsetsPerLayer; offset++) {
+                    BlockPos candidate = switch (offset) {
+                        case 0 -> structural.offset(forwardX, vertical, forwardZ);
+                        case 1 -> structural.offset(forwardX + lateralX, vertical, forwardZ + lateralZ);
+                        case 2 -> structural.offset(forwardX - lateralX, vertical, forwardZ - lateralZ);
+                        case 3 -> structural.offset(lateralX * distance, vertical, lateralZ * distance);
+                        case 4 -> structural.offset(-lateralX * distance, vertical, -lateralZ * distance);
+                        case 5 -> structural.offset(forwardX, vertical, 0);
+                        case 6 -> structural.offset(0, vertical, forwardZ);
+                        default -> throw new IllegalStateException();
+                    };
+                    if (!candidate.equals(canonical) && seen.add(candidate)) candidates.add(candidate);
+                }
+            }
+        }
+        return candidates;
+    }
+
     private static List<BlockPos> takeLandings(Iterator<BlockPos> iterator, int limit) {
         List<BlockPos> candidates = new ArrayList<>();
         while (candidates.size() < limit && iterator.hasNext()) {

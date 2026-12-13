@@ -1,6 +1,8 @@
 package com.example.soundattract.event;
 
 import com.example.soundattract.config.SoundAttractConfig;
+import com.example.soundattract.ai.MobGroupManager;
+import com.example.soundattract.worker.WorkerScheduler;
 import com.example.soundattract.network.AwarenessSnapshotMessage;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
@@ -14,10 +16,64 @@ import net.minecraftforge.gametest.GameTestHolder;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import java.lang.reflect.Field;
 
 @GameTestHolder("soundattract_awareness")
 public final class AwarenessServerGameTests {
+    @GameTest(template = "empty")
+    public void groupedFollowerRetainsDistantElevatedTarget(GameTestHelper helper) throws Exception {
+        var level = helper.getLevel();
+        Mob leader = helper.spawn(EntityType.ZOMBIE, 4, 2, 4);
+        Mob follower = helper.spawn(EntityType.ZOMBIE, 20, 2, 4);
+        Mob solo = helper.spawn(EntityType.ZOMBIE, 20, 2, 12);
+        Mob groupedTarget = helper.spawnWithNoFreeWill(EntityType.COW, 0, 5, 4);
+        Mob soloTarget = helper.spawnWithNoFreeWill(EntityType.COW, 0, 5, 12);
+        leader.setNoAi(true);
+        follower.setNoAi(true);
+        solo.setNoAi(true);
+        groupedTarget.setNoGravity(true);
+        soloTarget.setNoGravity(true);
+        follower.setTarget(groupedTarget);
+        solo.setTarget(soloTarget);
+        setGroup(leader, follower);
+        double previousGroupDistance = SoundAttractConfig.COMMON.groupDistance.get();
+        try {
+            SoundAttractConfig.COMMON.groupDistance.set(24.0D);
+            helper.assertTrue(follower.getX() - groupedTarget.getX() == 20.0D
+                            && solo.getX() - soloTarget.getX() == 20.0D,
+                    "grouped and solo fixtures must both exceed the solo retention radius");
+            helper.assertTrue(StealthDetectionEvents.shouldRetainUnreachableTarget(follower, groupedTarget),
+                    "a grouped follower within configured group distance must retain the elevated target");
+            helper.assertTrue(!StealthDetectionEvents.shouldRetainUnreachableTarget(solo, soloTarget),
+                    "a solo mob outside the base radius must still release an unreachable target");
+            helper.succeed();
+        } finally {
+            SoundAttractConfig.COMMON.groupDistance.set(previousGroupDistance);
+            leader.discard();
+            follower.discard();
+            solo.discard();
+            groupedTarget.discard();
+            soloTarget.discard();
+        }
+    }
+
+    private static void setGroup(Mob leader, Mob follower) throws Exception {
+        Map<UUID, UUID> assignments = new HashMap<>();
+        assignments.put(leader.getUUID(), leader.getUUID());
+        assignments.put(follower.getUUID(), leader.getUUID());
+        Field generationField = MobGroupManager.class.getDeclaredField("serverGeneration");
+        generationField.setAccessible(true);
+        long generation = ((AtomicLong) generationField.get(null)).get();
+        WorkerScheduler.GroupComputeResult result = new WorkerScheduler.GroupComputeResult(
+                leader.level().dimension().location(), assignments, Map.of(), Set.of(), generation);
+        MobGroupManager.applyGroupResult((net.minecraft.server.level.ServerLevel) leader.level(), result);
+    }
+
     @GameTest(template = "empty")
     public void preservesAlertOrderCapAndLivePositions(GameTestHelper helper) {
         var level = helper.getLevel();

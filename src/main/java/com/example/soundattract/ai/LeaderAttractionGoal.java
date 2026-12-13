@@ -112,6 +112,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
         }
 
         if (RaidManager.isRaidAdvancing(this.mob)) {
+            if (CombatTargetGuard.hasRetainedElevatedTarget(this.mob)) return false;
             BlockPos raidTarget = RaidManager.getRaidTarget(this.mob);
             if (raidTarget == null) return false;
             this.cachedSound = null;
@@ -176,10 +177,12 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
 
         if (this.mob.getTarget() != null && this.mob.getTarget().isAlive()) {
             double threshold = SoundAttractConfig.COMMON.highSoundWeightTargetOverride.get();
-            if (threshold > 0 && this.currentTargetWeight >= threshold) {
+            if (threshold > 0 && this.currentTargetWeight >= threshold
+                    && !RaidManager.isRaidAdvancing(this.mob) && !RaidManager.isRaidTicking(this.mob)) {
                 this.mob.setTarget(null);
                 this.highWeightOverrideActive = true;
-            } else if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()) {
+            } else if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()
+                    || CombatTargetGuard.hasRetainedElevatedTarget(this.mob)) {
                 return false;
             }
         }
@@ -238,7 +241,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
             ClueDirector.releaseHint(mob, clueHint, resolution);
             clueHint = null;
         }
-        this.mob.getNavigation().stop();
+        if (!CombatTargetGuard.hasLiveTarget(this.mob)) this.mob.getNavigation().stop();
         this.targetSoundPos = null;
         this.currentTargetWeight = -1.0;
         this.cachedSound = null;

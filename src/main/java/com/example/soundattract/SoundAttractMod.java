@@ -97,9 +97,11 @@ public class SoundAttractMod {
             event.getConfig().getSpec() == PerformanceConfig.SPEC ||
             event.getConfig().getSpec() == RaidConfig.SPEC ||
             event.getConfig().getSpec() == PathfindingConfig.SPEC ||
+            event.getConfig().getSpec() == com.example.soundattract.config.GoalArbitrationConfig.SPEC ||
             event.getConfig().getSpec() == SoundAttractConfig.SERVER_SPEC) {
             SoundAttractConfig.bakeConfig();
             SoundAttractConfig.parseAndCachePlayerActionConfig();
+            com.example.soundattract.config.GoalArbitrationConfig.refreshRules();
         }
     }
 
@@ -113,9 +115,11 @@ public class SoundAttractMod {
             event.getConfig().getSpec() == PerformanceConfig.SPEC ||
             event.getConfig().getSpec() == RaidConfig.SPEC ||
             event.getConfig().getSpec() == PathfindingConfig.SPEC ||
+            event.getConfig().getSpec() == com.example.soundattract.config.GoalArbitrationConfig.SPEC ||
             event.getConfig().getSpec() == SoundAttractConfig.SERVER_SPEC) {
             SoundAttractConfig.bakeConfig();
             SoundAttractConfig.parseAndCachePlayerActionConfig();
+            com.example.soundattract.config.GoalArbitrationConfig.refreshRules();
         }
     }
 
@@ -134,6 +138,7 @@ public class SoundAttractMod {
             com.example.soundattract.integration.customnpcs.CustomNpcsStealthTargetBridge.registerIfPresent();
             registerHotBathIntegrationIfPresent();
             registerToughAsNailsIntegrationIfPresent();
+            registerColdSweatIntegrationIfPresent();
             com.example.soundattract.integration.spoiled.SpoiledScentIntegration.logStatus();
 
             if (ModList.get().isLoaded("spore")) {
@@ -167,6 +172,18 @@ public class SoundAttractMod {
             integration.getMethod("registerIfPresent", IEventBus.class).invoke(null, MinecraftForge.EVENT_BUS);
         } catch (ReflectiveOperationException | LinkageError e) {
             LOGGER.error("Failed to register ToughAsNails integration. ToughAsNails support will be disabled.", e);
+        }
+    }
+
+    private static void registerColdSweatIntegrationIfPresent() {
+        if (!ModList.get().isLoaded("cold_sweat") || !SoundAttractConfig.COMMON.enableColdSweatIntegration.get()) {
+            return;
+        }
+        try {
+            Class<?> integration = Class.forName("com.example.soundattract.integration.coldsweat.ColdSweatIntegration");
+            integration.getMethod("registerIfPresent", IEventBus.class).invoke(null, MinecraftForge.EVENT_BUS);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            LOGGER.error("Failed to register Cold Sweat integration. Cold Sweat support will be disabled.", e);
         }
     }
 

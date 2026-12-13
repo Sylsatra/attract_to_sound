@@ -91,6 +91,8 @@ public final class GroupTargetSharingGameTests {
         removeTargetAcquisitionGoals(farFollower);
         source.setYRot(0.0F);
         source.setXRot(0.0F);
+        nearFollower.setYRot(0.0F);
+        nearFollower.setXRot(0.0F);
         setGroup(source, List.of(nearFollower, farFollower));
 
         try {

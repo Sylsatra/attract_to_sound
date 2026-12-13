@@ -98,8 +98,12 @@ public final class NavLimiter {
         boolean sameRecentDestination = s.lastDest != null && s.lastDest.distanceToSqr(desired) < (minDelta * minDelta);
         if (sameRecentDestination) {
             boolean navigationDone = false;
+            boolean navigationStuck = false;
             try { navigationDone = mob.getNavigation().isDone(); } catch (Throwable ignored) {}
-            if (!navigationDone || dist <= minDelta + 0.01) {
+            if (!navigationDone) {
+                try { navigationStuck = mob.getNavigation().isStuck(); } catch (Throwable ignored) {}
+            }
+            if ((!navigationDone && !navigationStuck) || dist <= minDelta + 0.01) {
                 PFStats.moveToDroppedDelta++;
                 return false;
             }

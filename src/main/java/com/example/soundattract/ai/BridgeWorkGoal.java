@@ -4,6 +4,7 @@ import com.example.soundattract.config.SoundAttractConfig;
 import net.minecraft.core.BlockPos;
 import java.util.EnumSet;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.phys.Vec3;
 
@@ -30,7 +31,9 @@ public final class BridgeWorkGoal extends Goal {
     @Override
     public boolean canUse() {
         return mob.isAlive() && !mob.isRemoved()
-                && LivingWallCoordinator.getBridgeWorkTarget(mob) != null;
+                && LivingWallCoordinator.getBridgeWorkTarget(mob) != null
+                && (LivingWallCoordinator.hasCommittedNavigationWork(mob)
+                || !LivingWallCoordinator.hasValidCombatPreemption(mob));
     }
 
     @Override
@@ -42,14 +45,20 @@ public final class BridgeWorkGoal extends Goal {
     public void start() {
         generation = LivingWallCoordinator.getBridgeWorkGeneration(mob);
         LivingWallCoordinator.reportControllerStarted(mob, generation);
-        mob.setTarget(null);
+        clearBridgeWorkTarget();
         mob.setAggressive(false);
     }
 
     @Override
     public void tick() {
         if (!mob.isAlive() || mob.isRemoved()) return;
-        mob.setTarget(null);
+        if (!LivingWallCoordinator.hasCommittedNavigationWork(mob)
+                && LivingWallCoordinator.hasValidCombatPreemption(mob)) {
+            LivingWallCoordinator.reportCombatPreemption(mob);
+            LivingWallCoordinator.reportCandidateHoldingCombatConflict(mob);
+            return;
+        }
+        clearBridgeWorkTarget();
         mob.setAggressive(false);
         Vec3 target = LivingWallCoordinator.getBridgeWorkTarget(mob);
         if (target == null) return;
@@ -71,8 +80,10 @@ public final class BridgeWorkGoal extends Goal {
         updateProgress(target, distSq);
         if (distSq <= 2.25D) {
             stopBlockClear();
-            mob.getNavigation().stop();
-            mob.setDeltaMovement(Vec3.ZERO);
+            if (!LivingWallCoordinator.isMovingToAssembly(mob)) {
+                mob.getNavigation().stop();
+                mob.setDeltaMovement(Vec3.ZERO);
+            }
             LivingWallCoordinator.tickBridgeWork(mob, target);
             return;
         }
@@ -98,6 +109,14 @@ public final class BridgeWorkGoal extends Goal {
         if (clearingBlock) {
             blockClearGoal.tick();
             if (blockClearGoal.isFinished()) stopBlockClear();
+        }
+    }
+
+    private void clearBridgeWorkTarget() {
+        LivingEntity target = mob.getTarget();
+        if (target != null
+                && !com.example.soundattract.event.StealthDetectionEvents.shouldRetainUnreachableTarget(mob, target)) {
+            mob.setTarget(null);
         }
     }
 

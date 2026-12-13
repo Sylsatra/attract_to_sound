@@ -137,6 +137,12 @@ public class IntegrationConfig {
     public static final ForgeConfigSpec.DoubleValue TOUGH_AS_NAILS_WOOL_HEAT_MAXIMUM_SCENT_MULTIPLIER;
     public static final ForgeConfigSpec.DoubleValue TOUGH_AS_NAILS_LEAF_ARMOR_SCENT_MULTIPLIER_PER_PIECE;
     public static final ForgeConfigSpec.DoubleValue TOUGH_AS_NAILS_LEAF_ARMOR_MINIMUM_SCENT_MULTIPLIER;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_COLD_SWEAT_INTEGRATION;
+    public static final ForgeConfigSpec.IntValue COLD_SWEAT_POLL_INTERVAL_TICKS;
+    public static final ForgeConfigSpec.DoubleValue COLD_SWEAT_COLD_SCENT_MULTIPLIER;
+    public static final ForgeConfigSpec.DoubleValue COLD_SWEAT_HOT_SCENT_MULTIPLIER;
+    public static final ForgeConfigSpec.DoubleValue COLD_SWEAT_COLD_SOUND_MULTIPLIER;
+    public static final ForgeConfigSpec.DoubleValue COLD_SWEAT_HOT_SOUND_MULTIPLIER;
 
     static {
         BUILDER.comment("Settings for other mod integrations").push("integration");
@@ -444,6 +450,21 @@ public class IntegrationConfig {
                 .defineInRange("leafArmorScentMultiplierPerPiece", 0.97, 0.0, 100.0);
         TOUGH_AS_NAILS_LEAF_ARMOR_MINIMUM_SCENT_MULTIPLIER = BUILDER.comment("Lowest scent multiplier from leaf armor.")
                 .defineInRange("leafArmorMinimumScentMultiplier", 0.90, 0.0, 100.0);
+        BUILDER.pop();
+
+        BUILDER.comment("Cold Sweat integration settings").push("cold_sweat");
+        ENABLE_COLD_SWEAT_INTEGRATION = BUILDER.comment("Enable optional Cold Sweat temperature effects on player scent and action sounds.")
+                .define("enableColdSweatIntegration", true);
+        COLD_SWEAT_POLL_INTERVAL_TICKS = BUILDER.comment("How often each player's Cold Sweat temperature state is refreshed.")
+                .defineInRange("coldSweatPollIntervalTicks", 40, 1, 24000);
+        COLD_SWEAT_COLD_SCENT_MULTIPLIER = BUILDER.comment("Scent multiplier while body temperature is below Cold Sweat's freezing point.")
+                .defineInRange("coldScentMultiplier", 0.90, 0.0, 100.0);
+        COLD_SWEAT_HOT_SCENT_MULTIPLIER = BUILDER.comment("Scent multiplier while body temperature is above Cold Sweat's burning point.")
+                .defineInRange("hotScentMultiplier", 1.40, 0.0, 100.0);
+        COLD_SWEAT_COLD_SOUND_MULTIPLIER = BUILDER.comment("Player action sound multiplier while body temperature is below Cold Sweat's freezing point.")
+                .defineInRange("coldSoundMultiplier", 1.00, 0.0, 100.0);
+        COLD_SWEAT_HOT_SOUND_MULTIPLIER = BUILDER.comment("Player action sound multiplier while body temperature is above Cold Sweat's burning point.")
+                .defineInRange("hotSoundMultiplier", 1.15, 0.0, 100.0);
         BUILDER.pop();
 
         BUILDER.pop();

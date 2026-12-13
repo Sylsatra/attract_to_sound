@@ -53,9 +53,19 @@ public class SoundTracker {
 
     private static final AtomicLong SOUND_SEQUENCE = new AtomicLong(0L);
     private static final AtomicLong SOUND_VIEW_REVISION = new AtomicLong(0L);
+    private static final Map<String, AtomicLong> SOUND_DIMENSION_REVISIONS = new ConcurrentHashMap<>();
 
     public static long getSoundSequence() {
         return SOUND_SEQUENCE.get();
+    }
+
+    public static long getSoundViewRevision() {
+        return SOUND_VIEW_REVISION.get();
+    }
+
+    public static long getSoundViewRevision(String dimensionKey) {
+        AtomicLong revision = dimensionKey == null ? null : SOUND_DIMENSION_REVISIONS.get(dimensionKey);
+        return revision == null ? 0L : revision.get();
     }
 
     public static class SoundRecord {
@@ -264,6 +274,7 @@ public class SoundTracker {
         }
         SOUND_RECORDS_BY_ID.put(recordKey(r), r);
         SOUND_VIEW_REVISION.incrementAndGet();
+        SOUND_DIMENSION_REVISIONS.computeIfAbsent(r.dimensionKey, ignored -> new AtomicLong()).incrementAndGet();
         r.clueSignalId = com.example.soundattract.ai.ClueDirector.onSoundAccepted(
                 r.dimensionKey, r.pos, r.ticksRemaining, r.range, r.weight, null);
         if (r.clueSignalId != 0L) SOUND_RECORDS_BY_CLUE.put(r.clueSignalId, r);
@@ -335,6 +346,7 @@ public class SoundTracker {
         }
         SOUND_RECORDS_BY_ID.remove(recordKey(r), r);
         SOUND_VIEW_REVISION.incrementAndGet();
+        SOUND_DIMENSION_REVISIONS.computeIfAbsent(r.dimensionKey, ignored -> new AtomicLong()).incrementAndGet();
     }
 
     private static List<SoundSnapshot> getSoundSnapshotView(Level level, String dimensionKey, BlockPos pos,
@@ -647,6 +659,7 @@ public class SoundTracker {
     private static final Cache<AsyncKey, Double> ASYNC_BEST_SOUND_RANGE = asyncCache();
     private static final Cache<AsyncKey, Double> ASYNC_BEST_SOUND_WEIGHT = asyncCache();
     private static final Cache<AsyncKey, Long> ASYNC_RESULT_GAME_TIME = asyncCache();
+    private static final Cache<AsyncKey, Long> ASYNC_RESULT_SOUND_REVISION = asyncCache();
     private static final Cache<AsyncKey, Long> LAST_SUBMIT_GAME_TIME = asyncCache();
     private static final Cache<AsyncKey, Integer> LAST_CANDIDATE_HASH = asyncCache();
     private static final Cache<AsyncKey, Map<String, MuffledResult>> ASYNC_MUFFLED_BY_MOB = asyncCache();
@@ -679,6 +692,7 @@ public class SoundTracker {
             ASYNC_BEST_SOUND_RANGE.asMap().keySet().removeIf(key -> dimension.equals(key.dimensionKey()));
             ASYNC_BEST_SOUND_WEIGHT.asMap().keySet().removeIf(key -> dimension.equals(key.dimensionKey()));
             ASYNC_RESULT_GAME_TIME.asMap().keySet().removeIf(key -> dimension.equals(key.dimensionKey()));
+            ASYNC_RESULT_SOUND_REVISION.asMap().keySet().removeIf(key -> dimension.equals(key.dimensionKey()));
             LAST_SUBMIT_GAME_TIME.asMap().keySet().removeIf(key -> dimension.equals(key.dimensionKey()));
             LAST_CANDIDATE_HASH.asMap().keySet().removeIf(key -> dimension.equals(key.dimensionKey()));
             ASYNC_MUFFLED_BY_MOB.asMap().keySet().removeIf(key -> dimension.equals(key.dimensionKey()));
@@ -704,10 +718,12 @@ public class SoundTracker {
             ASYNC_BEST_SOUND_RANGE.invalidateAll();
             ASYNC_BEST_SOUND_WEIGHT.invalidateAll();
             ASYNC_RESULT_GAME_TIME.invalidateAll();
+            ASYNC_RESULT_SOUND_REVISION.invalidateAll();
             LAST_SUBMIT_GAME_TIME.invalidateAll();
             LAST_CANDIDATE_HASH.invalidateAll();
             ASYNC_MUFFLED_BY_MOB.invalidateAll();
             SOUND_SEQUENCE.set(0L);
+            SOUND_DIMENSION_REVISIONS.clear();
         } finally {
             writeLock.unlock();
         }
@@ -752,9 +768,12 @@ public class SoundTracker {
                     if (nowGameTime == Long.MIN_VALUE) {
                         continue;
                     }
+                    long currentRevision = getSoundViewRevision(r.dimensionKey());
+                    if (r.soundRevision() != currentRevision) continue;
                     AsyncKey key = new AsyncKey(r.mobUuid(), r.dimensionKey());
                     ASYNC_BEST_SOUND_BY_MOB.put(key, r.soundId());
                     ASYNC_RESULT_GAME_TIME.put(key, nowGameTime);
+                    ASYNC_RESULT_SOUND_REVISION.put(key, r.soundRevision());
                     Map<String, MuffledResult> muffled = ASYNC_MUFFLED_BY_MOB.getIfPresent(key);
                     if (muffled != null) {
                         MuffledResult result = muffled.get(r.soundId());
@@ -1085,15 +1104,20 @@ public class SoundTracker {
             return null;
         }
         List<SoundSnapshot> snapshotSounds;
+        long snapshotSoundRevision = -1L;
         readLock.lock();
         try {
             try {
                 AsyncKey asyncKey = new AsyncKey(mob.getUUID(), level.dimension().location().toString());
                 String asyncBestId = ASYNC_BEST_SOUND_BY_MOB.getIfPresent(asyncKey);
                 Long when = ASYNC_RESULT_GAME_TIME.getIfPresent(asyncKey);
+                Long resultRevision = ASYNC_RESULT_SOUND_REVISION.getIfPresent(asyncKey);
+                long currentRevision = getSoundViewRevision(level.dimension().location().toString());
                 long asyncTtl = SoundAttractConfig.COMMON.asyncResultTtlTicks.get();
 
-                if (asyncBestId != null && when != null && (level.getGameTime() - when) <= asyncTtl) {
+                if (asyncBestId != null && when != null && resultRevision != null
+                        && resultRevision.longValue() == currentRevision
+                        && (level.getGameTime() - when) <= asyncTtl) {
                     SoundRecord asyncPick = SOUND_RECORDS_BY_ID.get(recordKey(level.dimension().location().toString(), asyncBestId));
                     if (asyncPick != null && asyncPick.pos != null) {
                         Double asyncRange = ASYNC_BEST_SOUND_RANGE.getIfPresent(asyncKey);
@@ -1107,11 +1131,14 @@ public class SoundTracker {
                             return copy;
                         }
                     }
-                } else if (when != null && (level.getGameTime() - when) > asyncTtl) {
+                } else if (when != null && (level.getGameTime() - when) > asyncTtl
+                        || resultRevision != null && resultRevision.longValue() != currentRevision) {
                     ASYNC_BEST_SOUND_BY_MOB.invalidate(asyncKey);
                     ASYNC_BEST_SOUND_RANGE.invalidate(asyncKey);
                     ASYNC_BEST_SOUND_WEIGHT.invalidate(asyncKey);
                     ASYNC_MUFFLED_BY_MOB.invalidate(asyncKey);
+                    ASYNC_RESULT_GAME_TIME.invalidate(asyncKey);
+                    ASYNC_RESULT_SOUND_REVISION.invalidate(asyncKey);
                 }
             } catch (Throwable t) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_TRACKING)) {
@@ -1121,6 +1148,7 @@ public class SoundTracker {
 
             String dimensionKey = level.dimension().location().toString();
             snapshotSounds = getSoundSnapshotView(level, dimensionKey, mobPos, additionalChunks);
+            snapshotSoundRevision = getSoundViewRevision(dimensionKey);
         } finally {
             readLock.unlock();
         }
@@ -1380,7 +1408,8 @@ public class SoundTracker {
                             toSubmit,
                             switchRatio,
                             noveltyBonusValue,
-                            noveltyTicks
+                            noveltyTicks,
+                            snapshotSoundRevision
                         )
                     );
                     if (!muffledBySoundId.isEmpty()) {

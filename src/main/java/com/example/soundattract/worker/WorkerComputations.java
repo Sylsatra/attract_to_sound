@@ -284,7 +284,7 @@ public final class WorkerComputations {
         }
 
         return new WorkerScheduler.SoundScoreResult(req.mobUuid, bestId,
-                bestScore == Double.NEGATIVE_INFINITY ? 0.0 : bestScore, req.dimensionKey);
+                bestScore == Double.NEGATIVE_INFINITY ? 0.0 : bestScore, req.dimensionKey, req.soundRevision);
     }
 
     private static double scoreCandidate(WorkerScheduler.SoundScoreRequest req, WorkerScheduler.SoundCandidate c) {

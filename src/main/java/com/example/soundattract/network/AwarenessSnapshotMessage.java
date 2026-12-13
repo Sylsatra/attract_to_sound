@@ -33,7 +33,10 @@ public record AwarenessSnapshotMessage(float visibility, float noise, int scent,
         }
     }
 
-    public record Alert(UUID mobId, int entityId, int type, int color, float progress) {
+    public record Alert(UUID mobId, int entityId, int type, int color, float progress, long triggerId) {
+        public Alert(UUID mobId, int entityId, int type, int color, float progress) {
+            this(mobId, entityId, type, color, progress, 0L);
+        }
     }
 
     public static void encode(AwarenessSnapshotMessage message, FriendlyByteBuf buffer) {
@@ -49,6 +52,8 @@ public record AwarenessSnapshotMessage(float visibility, float noise, int scent,
             buffer.writeInt(alert.color);
             buffer.writeFloat(alert.progress);
         }
+        buffer.writeVarInt(1);
+        for (Alert alert : message.alerts) buffer.writeVarLong(alert.triggerId);
     }
 
     public static AwarenessSnapshotMessage decode(FriendlyByteBuf buffer) {
@@ -63,6 +68,18 @@ public record AwarenessSnapshotMessage(float visibility, float noise, int scent,
         List<Alert> alerts = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             alerts.add(new Alert(buffer.readUUID(), buffer.readVarInt(), buffer.readUnsignedByte(), buffer.readInt(), buffer.readFloat()));
+        }
+        if (buffer.isReadable()) {
+            int extensionVersion = buffer.readVarInt();
+            if (extensionVersion != 1) {
+                throw new DecoderException("Unsupported awareness snapshot extension: " + extensionVersion);
+            }
+            for (int i = 0; i < count; i++) {
+                Alert alert = alerts.get(i);
+                alerts.set(i, new Alert(alert.mobId(), alert.entityId(), alert.type(), alert.color(),
+                        alert.progress(), buffer.readVarLong()));
+            }
+            if (buffer.isReadable()) throw new DecoderException("Trailing data in awareness snapshot");
         }
         return new AwarenessSnapshotMessage(visibility, noise, scent, windshielded, alerts);
     }

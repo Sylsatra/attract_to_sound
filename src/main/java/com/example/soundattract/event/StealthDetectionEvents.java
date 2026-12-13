@@ -56,6 +56,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import com.example.soundattract.camo.CamouflageCapability;
 import com.example.soundattract.camo.CamoMaterialRegistry;
 import com.example.soundattract.integration.spore.SporeIntegration;
@@ -69,13 +70,41 @@ import java.util.concurrent.TimeUnit;
 @Mod.EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class StealthDetectionEvents {
 
+    private static final class TargetAttemptVisibility {
+        private final Mob mob;
+        private final LivingEntity target;
+        private Boolean withinFov;
+        private Boolean clearSight;
+
+        private TargetAttemptVisibility(Mob mob, LivingEntity target) {
+            this.mob = mob;
+            this.target = target;
+        }
+
+        private boolean withinFov() {
+            if (withinFov == null) withinFov = FovEvents.isTargetWithinFov(mob, target);
+            return withinFov;
+        }
+
+        private boolean inFov(boolean checkObstructions) {
+            return withinFov() && (!checkObstructions || FovEvents.hasSmartLineOfSight(mob, target));
+        }
+
+        private boolean clearSight() {
+            if (clearSight == null) clearSight = hasClearTargetSight(mob, target);
+            return clearSight;
+        }
+    }
+
     private static final int MAX_RUNTIME_GLOBAL_CACHE_SIZE = 65536;
+    private static final double UNREACHABLE_TARGET_HORIZONTAL_RADIUS = 16.0D;
+    private static final double UNREACHABLE_TARGET_MIN_VERTICAL_GAP = 1.5D;
     private static final Cache<String, Boolean> FRIENDLY_FIRE_LOG_CACHE = Caffeine.newBuilder()
             .maximumSize(4096)
             .expireAfterWrite(2, TimeUnit.SECONDS)
             .build();
 
-    private static volatile Map<UUID, Integer> mobOutOfRangeTicks = newInitialCache();
+    private static volatile Map<UUID, OutOfRangeState> mobOutOfRangeTicks = newInitialCache();
     private static volatile Map<UUID, net.minecraft.world.phys.Vec3> lastPlayerPositions = newInitialCache();
     private static volatile Map<java.util.UUID, net.minecraft.world.phys.Vec3> lastMobPositions = newInitialCache();
     private static long lastStealthCheckTick = -1;
@@ -88,6 +117,8 @@ public class StealthDetectionEvents {
 
     private static volatile Map<UUID, Double> XRAY_RANGE_CACHE = newInitialCache();
     private static volatile Map<UUID, PlayerStealthBaseline> PLAYER_STEALTH_CACHE = newInitialCache();
+
+    private record OutOfRangeState(UUID targetId, int ticks) {}
 
     public record PlayerStealthBaseline(
             long gameTime,
@@ -112,8 +143,8 @@ public class StealthDetectionEvents {
                 Math.max(100, SoundAttractConfig.COMMON.globalCacheMaxSize.get()));
         int mins = SoundAttractConfig.COMMON.globalCacheExpireMins.get();
 
-        Map<UUID, Integer> oldObj1 = mobOutOfRangeTicks;
-        mobOutOfRangeTicks = Caffeine.newBuilder().expireAfterWrite(mins, TimeUnit.MINUTES).maximumSize(max).<UUID, Integer>build().asMap();
+        Map<UUID, OutOfRangeState> oldObj1 = mobOutOfRangeTicks;
+        mobOutOfRangeTicks = Caffeine.newBuilder().expireAfterWrite(mins, TimeUnit.MINUTES).maximumSize(max).<UUID, OutOfRangeState>build().asMap();
         mobOutOfRangeTicks.putAll(oldObj1);
 
         Map<UUID, net.minecraft.world.phys.Vec3> oldObj2 = lastPlayerPositions;
@@ -613,6 +644,7 @@ public class StealthDetectionEvents {
         if (!shouldInterceptNewTargeting(mob.level())) {
             return;
         }
+        TargetAttemptVisibility visibility = new TargetAttemptVisibility(mob, newTarget);
 
         boolean scout = newTarget instanceof Player && SoundAttractConfig.COMMON.edgeMobSmartBehavior.get()
                 && MobGroupManager.isEdgeMob(mob) && !MobGroupManager.isDeserter(mob)
@@ -626,7 +658,7 @@ public class StealthDetectionEvents {
                 return;
             }
 
-            if (!canMobDetectLivingEntity(mob, playerTarget, !scout && !supplemental)) {
+            if (!canMobDetectLivingEntity(mob, playerTarget, !scout && !supplemental, visibility)) {
                 event.setCanceled(true);
                 if (mob.getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET)) {
                     LivingEntity mem = mob.getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null);
@@ -636,7 +668,7 @@ public class StealthDetectionEvents {
                 }
             }
         } else if (newTarget instanceof Mob targetMob) {
-            if (!FovEvents.isTargetInFov(mob, targetMob, true)) {
+            if (!visibility.inFov(true)) {
                 double xrayRange = getEffectiveXrayRange(mob);
                 if (xrayRange > 0) {
                     double distSqXray = mob.distanceToSqr(targetMob);
@@ -657,12 +689,12 @@ public class StealthDetectionEvents {
         }
 
         if (event.isCanceled()) return;
-        if (!hasClearTargetSight(mob, newTarget)) {
+        if (!visibility.clearSight()) {
             if (scout || !canRouteTowardTarget(mob, newTarget)) event.setCanceled(true);
             return;
         }
         boolean directSight = !isFlashbangBlind(mob) && !FovEvents.isSmokeBlockingLineOfSight(mob, newTarget)
-                && FovEvents.isTargetInFov(mob, newTarget, false);
+                && visibility.withinFov();
         if (scout) {
             if (directSight && mobTarget && event.getOriginalTarget() == newTarget) {
                 recordSuppressedEdgeDetection(mob);
@@ -818,6 +850,11 @@ public class StealthDetectionEvents {
     }
 
     private static boolean canMobDetectLivingEntity(Mob mob, LivingEntity target, boolean respectGroupRoles) {
+        return canMobDetectLivingEntity(mob, target, respectGroupRoles, null);
+    }
+
+    private static boolean canMobDetectLivingEntity(Mob mob, LivingEntity target, boolean respectGroupRoles,
+                                                    TargetAttemptVisibility visibility) {
         if (mob == null || target == null) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
                 SoundAttractMod.LOGGER.warn("[CanDetect] Called with null mob or target. Defaulting to detectable.");
@@ -911,7 +948,9 @@ public class StealthDetectionEvents {
             return false;
         }
 
-        if (!FovEvents.isTargetInFov(mob, target, true)) {
+        boolean visible = visibility == null ? FovEvents.isTargetInFov(mob, target, true)
+                : visibility.inFov(true);
+        if (!visible) {
             if (DebugLogLimiter.allow(DebugLogLimiter.Channel.STEALTH_QUERY)) {
                 SoundAttractMod.LOGGER.info(
                         "[StealthQuery] {} is IN RANGE for mob {} but OUTSIDE FOV. Denying detection.",
@@ -1121,11 +1160,12 @@ public class StealthDetectionEvents {
                         }
                     }
                 } else {
-                    if (com.example.soundattract.integration.csgrenades.CsGrenadesCompat.isLoaded()
+                    boolean flashbangBlind = com.example.soundattract.integration.csgrenades.CsGrenadesCompat.isLoaded()
                             && com.example.soundattract.config.SoundAttractConfig.COMMON.enableCsgrenadesIntegration.get()
                             && com.example.soundattract.config.SoundAttractConfig.COMMON.enableFlashbangBlinding.get()
                             && com.example.soundattract.integration.csgrenades.FlashbangEffect.hasAnyBlindMobs()
-                            && com.example.soundattract.integration.csgrenades.FlashbangEffect.isMobBlind(mob, gameTime)) {
+                            && com.example.soundattract.integration.csgrenades.FlashbangEffect.isMobBlind(mob, gameTime);
+                    if (flashbangBlind) {
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
                             SoundAttractMod.LOGGER.info(
                                     "[TickCheck] Mob {} is BLIND - bypassing grace period, clearing target {}",
@@ -1141,12 +1181,28 @@ public class StealthDetectionEvents {
                         mob.setTarget(null);
                         mobOutOfRangeTicks.remove(mobId);
                     } else {
-                        int ticks = mobOutOfRangeTicks.getOrDefault(mobId, 0) + stealthCheckInterval;
+                        OutOfRangeState previous = mobOutOfRangeTicks.get(mobId);
+                        boolean sameTarget = previous != null && previous.targetId().equals(target.getUUID());
+                        int ticks = sameTarget
+                                ? Math.min(Integer.MAX_VALUE - stealthCheckInterval, previous.ticks()) + stealthCheckInterval
+                                : stealthCheckInterval;
+                        OutOfRangeState state = new OutOfRangeState(target.getUUID(), ticks);
                         if (ticks >= SoundAttractConfig.COMMON.stealthGracePeriodTicks.get()) {
+                            if (shouldRetainUnreachableTarget(mob, target)) {
+                                mobOutOfRangeTicks.put(mobId, state);
+                                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
+                                    SoundAttractMod.LOGGER.info(
+                                            "[TickCheck] Retaining nearby elevated target {} for ground-navigation mob {}.",
+                                            target.getName().getString(), mob.getName().getString());
+                                }
+                                continue;
+                            }
                             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
                                 SoundAttractMod.LOGGER.info(
-                                        "[TickCheck] Mob {} lost target {} due to stealth grace period timeout.",
-                                        mob.getName().getString(), target.getName().getString()
+                                        "[TickCheck] Mob {} ({}) at {} lost target {} ({}) at {} due to stealth grace period timeout; horizontalDistance={} verticalGap={} leader={}",
+                                        mob.getName().getString(), mob.getUUID(), mob.position(),
+                                        target.getName().getString(), target.getUUID(), target.position(),
+                                        mob.distanceTo(target), target.getY() - mob.getY(), MobGroupManager.getLeader(mob)
 
                                 );
                             }
@@ -1159,7 +1215,7 @@ public class StealthDetectionEvents {
                             mob.setTarget(null);
                             mobOutOfRangeTicks.remove(mobId);
                         } else {
-                            mobOutOfRangeTicks.put(mobId, ticks);
+                            mobOutOfRangeTicks.put(mobId, state);
                             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
                                 SoundAttractMod.LOGGER.info(
                                         "[TickCheck] Mob {} cannot detect {}. In grace period ({}/{}).",
@@ -1181,6 +1237,31 @@ public class StealthDetectionEvents {
             lastPlayerPositions.keySet().removeIf(id -> !seenPlayerIdsAcrossLevels.contains(id));
             playerGunshotInfo.keySet().removeIf(id -> !seenPlayerIdsAcrossLevels.contains(id));
         }
+    }
+
+    public static boolean shouldRetainUnreachableTarget(Mob mob, LivingEntity target) {
+        if (mob == null || target == null || !target.isAlive() || target.level() != mob.level()
+                || com.example.soundattract.ai.LivingWallCoordinator.isControlled(mob)
+                || target instanceof Player player && (player.isCreative() || player.isSpectator())
+                || !(mob.getNavigation() instanceof GroundPathNavigation)
+                || (com.example.soundattract.integration.csgrenades.CsGrenadesCompat.isLoaded()
+                && SoundAttractConfig.COMMON.enableCsgrenadesIntegration.get()
+                && SoundAttractConfig.COMMON.enableFlashbangBlinding.get()
+                && com.example.soundattract.integration.csgrenades.FlashbangEffect.hasAnyBlindMobs()
+                && com.example.soundattract.integration.csgrenades.FlashbangEffect.isMobBlind(mob, mob.level().getGameTime()))) {
+            return false;
+        }
+        double dx = target.getX() - mob.getX();
+        double dz = target.getZ() - mob.getZ();
+        double horizontalRadius = UNREACHABLE_TARGET_HORIZONTAL_RADIUS;
+        Mob leader = MobGroupManager.getLeader(mob);
+        if (leader != null && leader != mob && !MobGroupManager.isDeserter(mob)
+                && SoundAttractConfig.COMMON != null && SoundAttractConfig.COMMON.groupDistance != null) {
+            horizontalRadius = Math.min(32.0D,
+                    Math.max(horizontalRadius, SoundAttractConfig.COMMON.groupDistance.get()));
+        }
+        return dx * dx + dz * dz <= horizontalRadius * horizontalRadius
+                && target.getY() - mob.getY() >= UNREACHABLE_TARGET_MIN_VERTICAL_GAP;
     }
 
     public static boolean isPlayerMoving(Player player, double threshold) {

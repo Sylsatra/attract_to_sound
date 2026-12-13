@@ -27,6 +27,13 @@ public abstract class WalkNodeEvaluatorMixin {
         if (mob != null && HazardClassifier.isActivePursuer(mob)) {
             if (HazardClassifier.isDangerous(level, mob, x, y, z)) {
                 cir.setReturnValue(BlockPathTypes.BLOCKED);
+                return;
+            }
+            BlockPos feet = new BlockPos(x, y, z);
+            if (!feet.equals(mob.blockPosition())
+                    && (TrapdoorNavigationHelper.isCrowdedClosedTrapdoor(mob.level(), feet)
+                    || TrapdoorNavigationHelper.isCrowdedClosedTrapdoor(mob.level(), feet.below()))) {
+                cir.setReturnValue(BlockPathTypes.BLOCKED);
             }
         }
     }

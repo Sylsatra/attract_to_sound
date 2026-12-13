@@ -43,11 +43,16 @@ public class FleeFromUnseenAttackerGoal extends Goal {
             return false;
         }
 
+        if (this.mob.getTarget() == player
+                && StealthDetectionEvents.shouldRetainUnreachableTarget(this.mob, player)) {
+            return false;
+        }
+
         if (StealthDetectionEvents.canMobDetectPlayer(this.mob, player)) {
             return false;
         }
 
-        Vec3 fleePos = DefaultRandomPos.getPosAway(pathfinderMob, 16, 7, this.attacker.position());
+        Vec3 fleePos = getFleePosition(pathfinderMob, this.attacker.position());
         if (fleePos == null) {
             return false;
         }
@@ -56,6 +61,10 @@ public class FleeFromUnseenAttackerGoal extends Goal {
         this.wantedY = fleePos.y;
         this.wantedZ = fleePos.z;
         return true;
+    }
+
+    protected Vec3 getFleePosition(PathfinderMob mob, Vec3 attackerPosition) {
+        return DefaultRandomPos.getPosAway(mob, 16, 7, attackerPosition);
     }
 
     @Override
@@ -68,7 +77,9 @@ public class FleeFromUnseenAttackerGoal extends Goal {
 
     @Override
     public boolean canContinueToUse() {
-        return !this.mob.getNavigation().isDone();
+        return !this.mob.getNavigation().isDone()
+                && !(this.mob.getTarget() == this.attacker
+                && StealthDetectionEvents.shouldRetainUnreachableTarget(this.mob, this.attacker));
     }
 
     @Override

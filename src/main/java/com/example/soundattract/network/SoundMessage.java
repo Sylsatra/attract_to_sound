@@ -186,6 +186,7 @@ public class SoundMessage {
                     weight = w;
                     if (sender != null) {
                         double tanMultiplier = com.example.soundattract.integration.toughasnails.ToughAsNailsStateCache.soundMultiplier(sender, serverLevel.getGameTime());
+                        tanMultiplier *= com.example.soundattract.integration.coldsweat.ColdSweatStateCache.soundMultiplier(sender, serverLevel.getGameTime());
                         range *= tanMultiplier;
                         weight *= tanMultiplier;
                     }

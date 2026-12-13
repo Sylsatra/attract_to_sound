@@ -2,9 +2,13 @@ package com.example.soundattract.pathfinding;
 
 import com.example.soundattract.ai.LivingWallCoordinator;
 import com.example.soundattract.ai.RaidManager;
+import com.example.soundattract.SoundAttractMod;
+import com.example.soundattract.config.DebugLoggingConfig;
 import com.github.benmanes.caffeine.cache.Ticker;
 import it.unimi.dsi.fastutil.HashCommon;
 import java.util.Arrays;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
@@ -69,6 +73,12 @@ public final class HazardClassifier {
     private static final long HAZARD_TTL_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
     private static final Ticker HAZARD_TICKER = Ticker.systemTicker();
     private static final RecentHazards RECENT_HAZARDS = new RecentHazards(HAZARD_TICKER);
+    private static final LongAdder CLASSIFY_REQUESTS = new LongAdder();
+    private static final LongAdder RECENT_CACHE_HITS = new LongAdder();
+    private static final LongAdder CAFFEINE_CACHE_HITS = new LongAdder();
+    private static final LongAdder CACHE_MISSES = new LongAdder();
+    private static final LongAdder UNCACHED_NANOS = new LongAdder();
+    private static final AtomicLong LAST_METRICS_TICK = new AtomicLong(Long.MIN_VALUE);
 
     private static final int SAFE_GROUND_SIZE = 2048;
     private static final int SAFE_GROUND_MASK = 2047;
@@ -279,20 +289,41 @@ public final class HazardClassifier {
         }
         ResourceLocation dim = level.dimension().location();
         long pos = BlockPos.asLong(x, y, z);
+        boolean measure = DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING);
+        if (measure) CLASSIFY_REQUESTS.increment();
         int idx = RECENT_HAZARDS.index(pos);
         HazardType recent = RECENT_HAZARDS.get(idx, dim, pos);
         if (recent != null) {
+            if (measure) RECENT_CACHE_HITS.increment();
+            logCacheMetrics(level, measure);
             return recent;
         }
         Key key = new Key(dim, pos);
         CachedHazard cached = CACHE.getIfPresent(key);
         if (cached == null) {
+            if (measure) CACHE_MISSES.increment();
+            long started = measure ? System.nanoTime() : 0L;
             HazardType result = classifyUncached(level, new BlockPos(x, y, z));
+            if (measure) UNCACHED_NANOS.add(System.nanoTime() - started);
             cached = new CachedHazard(dim, pos, result, HAZARD_TICKER.read());
             CACHE.put(key, cached);
+        } else if (measure) {
+            CAFFEINE_CACHE_HITS.increment();
         }
         RECENT_HAZARDS.put(idx, cached);
+        logCacheMetrics(level, measure);
         return cached.type();
+    }
+
+    private static void logCacheMetrics(Level level, boolean measure) {
+        if (!measure || level == null || level.isClientSide()) return;
+        long now = level.getGameTime();
+        long previous = LAST_METRICS_TICK.get();
+        if (previous != Long.MIN_VALUE && now - previous < 200L) return;
+        if (!LAST_METRICS_TICK.compareAndSet(previous, now)) return;
+        SoundAttractMod.LOGGER.info("[HazardClassifier] 200t requests={} recentHits={} cacheHits={} misses={} uncachedUs={}",
+                CLASSIFY_REQUESTS.sumThenReset(), RECENT_CACHE_HITS.sumThenReset(), CAFFEINE_CACHE_HITS.sumThenReset(),
+                CACHE_MISSES.sumThenReset(), UNCACHED_NANOS.sumThenReset() / 1_000L);
     }
 
     private static HazardType classifyUncached(BlockGetter level, BlockPos feet) {

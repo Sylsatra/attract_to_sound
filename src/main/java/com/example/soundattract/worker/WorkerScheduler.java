@@ -144,6 +144,7 @@ public final class WorkerScheduler {
         public final double switchRatio;
         public final double noveltyBonus;
         public final int noveltyTicks;
+        public final long soundRevision;
 
         public SoundScoreRequest(UUID mobUuid, double mobX, double mobY, double mobZ,
                                  long gameTime, String currentTargetSoundId,
@@ -157,6 +158,14 @@ public final class WorkerScheduler {
                                  long gameTime, String currentTargetSoundId, String dimensionKey,
                                  List<SoundCandidate> candidates,
                                  double switchRatio, double noveltyBonus, int noveltyTicks) {
+            this(mobUuid, mobX, mobY, mobZ, gameTime, currentTargetSoundId, dimensionKey,
+                    candidates, switchRatio, noveltyBonus, noveltyTicks, -1L);
+        }
+
+        public SoundScoreRequest(UUID mobUuid, double mobX, double mobY, double mobZ,
+                                 long gameTime, String currentTargetSoundId, String dimensionKey,
+                                 List<SoundCandidate> candidates, double switchRatio,
+                                 double noveltyBonus, int noveltyTicks, long soundRevision) {
             this.mobUuid = mobUuid;
             this.mobX = mobX; this.mobY = mobY; this.mobZ = mobZ;
             this.gameTime = gameTime;
@@ -168,6 +177,7 @@ public final class WorkerScheduler {
             this.switchRatio = switchRatio;
             this.noveltyBonus = noveltyBonus;
             this.noveltyTicks = noveltyTicks;
+            this.soundRevision = soundRevision;
         }
     }
 
@@ -190,9 +200,14 @@ public final class WorkerScheduler {
         }
     }
 
-    public record SoundScoreResult(UUID mobUuid, String soundId, double score, String dimensionKey) {
+    public record SoundScoreResult(UUID mobUuid, String soundId, double score, String dimensionKey,
+                                   long soundRevision) {
+        public SoundScoreResult(UUID mobUuid, String soundId, double score, String dimensionKey) {
+            this(mobUuid, soundId, score, dimensionKey, -1L);
+        }
+
         public SoundScoreResult(UUID mobUuid, String soundId, double score) {
-            this(mobUuid, soundId, score, null);
+            this(mobUuid, soundId, score, null, -1L);
         }
     }
 }

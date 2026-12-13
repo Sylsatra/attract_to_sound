@@ -4,7 +4,6 @@ import com.example.soundattract.config.DebugLoggingConfig;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -395,14 +394,17 @@ public class SoundAttractionEvents {
                 }
             }
             if (!PENDING_GOAL_ADDITIONS.asMap().isEmpty()) {
-                Iterator<Map.Entry<Mob, List<GoalDefinition>>> iterator = PENDING_GOAL_ADDITIONS.asMap().entrySet().iterator();
-                while (iterator.hasNext()) {
-                    Map.Entry<Mob, List<GoalDefinition>> entry = iterator.next();
+                Object[] pendingEntries = PENDING_GOAL_ADDITIONS.asMap().entrySet().toArray();
+                for (Object pendingEntry : pendingEntries) {
+                    @SuppressWarnings("unchecked")
+                    Map.Entry<Mob, List<GoalDefinition>> entry =
+                            (Map.Entry<Mob, List<GoalDefinition>>) pendingEntry;
                     Mob mob = entry.getKey();
-                    List<GoalDefinition> goalsToAdd = entry.getValue();
+                    List<GoalDefinition> pending = entry.getValue();
+                    if (!PENDING_GOAL_ADDITIONS.asMap().remove(mob, pending)) continue;
 
                     if (mob.isAlive() && mob.level() != null && !mob.isRemoved()) {
-                        for (GoalDefinition def : goalsToAdd) {
+                        for (GoalDefinition def : pending) {
                             boolean goalExists = mob.goalSelector.getAvailableGoals().stream()
                                     .anyMatch(wrappedGoal -> def.goalClass.isInstance(wrappedGoal.getGoal()));
                             if (!goalExists) {
@@ -413,7 +415,6 @@ public class SoundAttractionEvents {
                             }
                         }
                     }
-                    iterator.remove();
                 }
             }
         }

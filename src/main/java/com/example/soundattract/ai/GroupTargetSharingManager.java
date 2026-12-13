@@ -451,6 +451,10 @@ public final class GroupTargetSharingManager {
             }
             if (!validateLease(level, member, target, lease) && level.getGameTime() >= lease.nextClearAttempt) {
                 lease.nextClearAttempt = level.getGameTime() + 5;
+                if (StealthDetectionEvents.shouldRetainUnreachableTarget(member, target)) {
+                    removeLease(key, lease);
+                    continue;
+                }
                 member.setTarget(null);
                 if (member.getTarget() != target) removeLease(key, lease);
             }

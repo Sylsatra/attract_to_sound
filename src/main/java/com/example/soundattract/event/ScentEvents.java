@@ -116,6 +116,7 @@ public class ScentEvents {
             baseStrength *= (float) (1.0 - blockFactor);
             baseStrength *= (float) com.example.soundattract.integration.hotbath.HotBathScentStateCache.scentMultiplier(player, currentTime);
             baseStrength *= (float) com.example.soundattract.integration.toughasnails.ToughAsNailsStateCache.scentMultiplier(player, currentTime);
+            baseStrength *= (float) com.example.soundattract.integration.coldsweat.ColdSweatStateCache.scentMultiplier(player, currentTime);
 
             if (baseStrength <= 0.05f) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {

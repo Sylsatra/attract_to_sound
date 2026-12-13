@@ -235,7 +235,8 @@ public class FollowerEdgeRelayGoal extends Goal {
             if (threshold > 0 && bestNow != null && bestNow.weight >= threshold && isEligibleForOverride()) {
                 this.mob.setTarget(null);
                 this.highWeightOverrideActive = true;
-            } else if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()) {
+            } else if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()
+                    || CombatTargetGuard.hasRetainedElevatedTarget(this.mob)) {
                 return false;
             }
         }
@@ -301,7 +302,7 @@ public class FollowerEdgeRelayGoal extends Goal {
     public void stop() {
         boolean smartEdge = SoundAttractConfig.COMMON.edgeMobSmartBehavior.get();
         Mob leader = MobGroupManager.getLeader(mob);
-        this.mob.getNavigation().stop();
+        if (!CombatTargetGuard.hasLiveTarget(this.mob)) this.mob.getNavigation().stop();
 
         if (this.mob.isSprinting()) this.mob.setSprinting(false);
         if (leader != mob && smartEdge && edgeMobState == EdgeMobState.GOING_TO_SOUND) {

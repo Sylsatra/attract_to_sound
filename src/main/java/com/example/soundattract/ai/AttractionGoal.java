@@ -32,9 +32,11 @@ public class AttractionGoal extends Goal {
     private BlockBreakerPosGoal blockBreakerGoal = null;
     private SoundTracker.SoundRecord soundResultCache = null;
     private long cacheTick = -1L;
+    private long soundViewRevision = -1L;
     private boolean scanBudgetGrantedForCurrentCall;
     private long lastMoveToTick = -1L;
     private BlockPos lastMoveToTarget = null;
+    private long lastObservedSoundRevision = -1L;
     private static final int MOVE_TO_COOLDOWN_TICKS = 20;
 
     private long lastSeenSoundSequence = -1L;
@@ -63,6 +65,20 @@ public class AttractionGoal extends Goal {
             this.scanCooldownCounter = 0;
             this.lastScanBypassTick = nowTick;
         }
+    }
+
+    private void refreshScanCooldownOnSoundChange() {
+        long nowTick = this.mob.level().getGameTime();
+        long revision = SoundTracker.getSoundViewRevision(
+                this.mob.level().dimension().location().toString());
+        if (revision == this.lastObservedSoundRevision
+                || this.lastScanBypassTick >= 0L
+                && nowTick - this.lastScanBypassTick < CUSTOM_NPCS_BYPASS_MIN_INTERVAL_TICKS) {
+            return;
+        }
+        this.lastObservedSoundRevision = revision;
+        this.scanCooldownCounter = 0;
+        this.lastScanBypassTick = nowTick;
     }
 
     private boolean hasSoundAttractionPolicy() {
@@ -105,6 +121,7 @@ public class AttractionGoal extends Goal {
             return false;
         }
 
+        refreshScanCooldownOnSoundChange();
         if (customNpcs) {
             refreshScanCooldownOnNewSoundForCustomNpcs();
         }
@@ -114,8 +131,11 @@ public class AttractionGoal extends Goal {
             return false;
         }
         long now = this.mob.level().getGameTime();
+        long currentSoundRevision = SoundTracker.getSoundViewRevision(
+                this.mob.level().dimension().location().toString());
         long cacheTtl = this.isPursuingSound ? 6L : 1L;
-        boolean hasCurrentScan = this.cacheTick >= 0L && now - this.cacheTick < cacheTtl;
+        boolean hasCurrentScan = this.cacheTick >= 0L && now - this.cacheTick < cacheTtl
+                && this.soundViewRevision == currentSoundRevision;
         if (!hasCurrentScan && !CueScanBudget.tryAcquire(this.mob)) {
             return false;
         }
@@ -167,6 +187,8 @@ public class AttractionGoal extends Goal {
                 this.highWeightOverrideActive = true;
                 this.isPursuingSound = true;
                 this.pursuingSoundTicksRemaining = 600;
+            } else if (CombatTargetGuard.hasRetainedElevatedTarget(this.mob)) {
+                return false;
             }
         }
 
@@ -206,7 +228,8 @@ public class AttractionGoal extends Goal {
             if (bestSoundNow != null && bestSoundNow.weight >= threshold && isEligibleForOverride()) {
                 this.mob.setTarget(null);
                 this.highWeightOverrideActive = true;
-            } else if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()) {
+            } else if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()
+                    || CombatTargetGuard.hasRetainedElevatedTarget(this.mob)) {
                 return false;
             }
         }
@@ -266,8 +289,11 @@ public class AttractionGoal extends Goal {
 
     private SoundTracker.SoundRecord getCachedNearestSound(boolean budgetGranted) {
         long currentTick = this.mob.level().getGameTime();
+        long currentSoundRevision = SoundTracker.getSoundViewRevision(
+                this.mob.level().dimension().location().toString());
         long cacheTtl = this.isPursuingSound ? 6L : 1L;
-        if (this.cacheTick >= 0L && (currentTick - this.cacheTick) < cacheTtl) {
+        if (this.cacheTick >= 0L && (currentTick - this.cacheTick) < cacheTtl
+                && this.soundViewRevision == currentSoundRevision) {
             return this.soundResultCache;
         }
         if (!budgetGranted && !CueScanBudget.tryAcquire(this.mob)) {
@@ -287,17 +313,20 @@ public class AttractionGoal extends Goal {
             this.getExtendedListeningChunks(),
             this.isBiomassBypass()
         );
+        this.soundViewRevision = SoundTracker.getSoundViewRevision(
+                this.mob.level().dimension().location().toString());
         return this.soundResultCache;
     }
 
     @Override
     public void stop() {
-        this.mob.getNavigation().stop();
+        if (!CombatTargetGuard.hasLiveTarget(this.mob)) this.mob.getNavigation().stop();
         this.targetSoundPos = null;
         this.currentTargetWeight = -1.0;
         this.cachedSound = null;
         this.soundResultCache = null;
         this.cacheTick = -1L;
+        this.soundViewRevision = -1L;
         this.isPursuingSound = false;
         this.pursuingSoundTicksRemaining = 0;
         this.lastMoveToTick = -1L;

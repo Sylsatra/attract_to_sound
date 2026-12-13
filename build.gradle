@@ -201,6 +201,24 @@ tasks.register('syncGameTestStructuresToRun', Copy) {
     }
 }
 
+tasks.register('syncSoundAttractMixinRefmap', Copy) {
+    dependsOn tasks.named('classes')
+    from(layout.buildDirectory.file('tmp/compileJava/soundattract.refmap.json'))
+    into(layout.buildDirectory.dir('classes/java/main'))
+}
+
+tasks.named('jarJar').configure {
+    dependsOn tasks.named('syncSoundAttractMixinRefmap')
+}
+
+tasks.named('jar').configure {
+    dependsOn tasks.named('syncSoundAttractMixinRefmap')
+}
+
+tasks.named('compileTestJava').configure {
+    dependsOn tasks.named('syncSoundAttractMixinRefmap')
+}
+
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     dependsOn tasks.named('syncGameTestStructuresToRun')
     if (project.hasProperty('livingBridgeGameTestDirectory')) {
@@ -219,6 +237,12 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach {
 }
 
 tasks.named('jar', Jar).configure {
+    eachFile { file ->
+        if (file.path in ['soundattract.mixins.json', 'soundattract.taczhostiles.mixins.json',
+                          'soundattract.refmap.json']) {
+            file.duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        }
+    }
     manifest {
         attributes([
                 'Specification-Title'     : project.property('mod_id'),

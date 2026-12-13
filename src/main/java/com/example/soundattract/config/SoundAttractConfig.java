@@ -807,6 +807,12 @@ public class SoundAttractConfig {
         public final ForgeConfigSpec.DoubleValue toughAsNailsWoolHeatMaximumScentMultiplier = IntegrationConfig.TOUGH_AS_NAILS_WOOL_HEAT_MAXIMUM_SCENT_MULTIPLIER;
         public final ForgeConfigSpec.DoubleValue toughAsNailsLeafArmorScentMultiplierPerPiece = IntegrationConfig.TOUGH_AS_NAILS_LEAF_ARMOR_SCENT_MULTIPLIER_PER_PIECE;
         public final ForgeConfigSpec.DoubleValue toughAsNailsLeafArmorMinimumScentMultiplier = IntegrationConfig.TOUGH_AS_NAILS_LEAF_ARMOR_MINIMUM_SCENT_MULTIPLIER;
+        public final ForgeConfigSpec.BooleanValue enableColdSweatIntegration = IntegrationConfig.ENABLE_COLD_SWEAT_INTEGRATION;
+        public final ForgeConfigSpec.IntValue coldSweatPollIntervalTicks = IntegrationConfig.COLD_SWEAT_POLL_INTERVAL_TICKS;
+        public final ForgeConfigSpec.DoubleValue coldSweatColdScentMultiplier = IntegrationConfig.COLD_SWEAT_COLD_SCENT_MULTIPLIER;
+        public final ForgeConfigSpec.DoubleValue coldSweatHotScentMultiplier = IntegrationConfig.COLD_SWEAT_HOT_SCENT_MULTIPLIER;
+        public final ForgeConfigSpec.DoubleValue coldSweatColdSoundMultiplier = IntegrationConfig.COLD_SWEAT_COLD_SOUND_MULTIPLIER;
+        public final ForgeConfigSpec.DoubleValue coldSweatHotSoundMultiplier = IntegrationConfig.COLD_SWEAT_HOT_SOUND_MULTIPLIER;
 
         public final ForgeConfigSpec.IntValue configSchemaVersion = GeneralConfig.CONFIG_SCHEMA_VERSION;
 

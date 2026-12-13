@@ -82,7 +82,8 @@ public final class AwarenessServerEvents {
 
     public static void recordNearMiss(Mob mob) {
         if (mob != null && mob.level() != null) {
-            EXTRA_ALERTS.put(mob.getUUID(), new AlertEntry(ALERT_NEAR_MISS, 0xFFFFB000, 0.0f, mob.level().getGameTime() + 30L));
+            long expiresAt = mob.level().getGameTime() + 30L;
+            EXTRA_ALERTS.put(mob.getUUID(), new AlertEntry(ALERT_NEAR_MISS, 0xFFFFB000, 0.0f, expiresAt));
         }
     }
 
@@ -226,6 +227,7 @@ public final class AwarenessServerEvents {
         double scentBlockMultiplier = 1.0 - Math.max(0.0, Math.min(1.0, scentBlockFactor));
         double hotBathMultiplier = com.example.soundattract.integration.hotbath.HotBathScentStateCache.scentMultiplier(player, now);
         double temperatureMultiplier = com.example.soundattract.integration.toughasnails.ToughAsNailsStateCache.scentMultiplier(player, now);
+        temperatureMultiplier *= com.example.soundattract.integration.coldsweat.ColdSweatStateCache.scentMultiplier(player, now);
         double effective = (1.0 + cached.rawFoodOdor() + cached.spoiledOdor())
                 * scentBlockMultiplier * hotBathMultiplier * temperatureMultiplier;
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
@@ -410,7 +412,9 @@ public final class AwarenessServerEvents {
         AlertEntry extra = EXTRA_ALERTS.getIfPresent(mobId);
         if (extra != null) {
             if (extra.expiresAt() >= now) {
-                return new AwarenessSnapshotMessage.Alert(mobId, mob.getId(), extra.type(), extra.color(), extra.progress());
+                long triggerId = extra.type() == ALERT_NEAR_MISS ? extra.expiresAt() - 29L : 0L;
+                return new AwarenessSnapshotMessage.Alert(mobId, mob.getId(), extra.type(), extra.color(),
+                        extra.progress(), triggerId);
             }
             EXTRA_ALERTS.invalidate(mobId);
         }

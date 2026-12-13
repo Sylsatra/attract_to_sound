@@ -246,7 +246,7 @@ public class SoundClimbGoal extends Goal {
 
     public void stop() {
         super.stop();
-        this.mob.getNavigation().stop();
+        if (!CombatTargetGuard.hasLiveTarget(this.mob)) this.mob.getNavigation().stop();
         if (LivingWallCoordinator.isControlled(this.mob) || LivingWallCoordinator.shouldDeferSoundClimb(this.mob)) {
             Vec3 movement = this.mob.getDeltaMovement();
             this.mob.setDeltaMovement(movement.x, Math.min(0.0D, movement.y), movement.z);

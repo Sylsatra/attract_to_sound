@@ -1,6 +1,7 @@
 package com.example.soundattract.mixin;
 
 import com.example.soundattract.ai.GroupTargetSharingManager;
+import com.example.soundattract.event.StealthDetectionEvents;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.PathfinderMob;
@@ -23,7 +24,14 @@ public abstract class SharedMeleeAttackGoalMixin {
     @Inject(method = "canContinueToUse", at = @At("HEAD"), cancellable = true)
     private void soundattract$stopInvalidSharedLease(CallbackInfoReturnable<Boolean> cir) {
         PathfinderMob mob = soundattract$getMob();
-        if (!GroupTargetSharingManager.allowSharedMelee(mob, mob.getTarget())) cir.setReturnValue(false);
+        if (!GroupTargetSharingManager.allowSharedMelee(mob, mob.getTarget())) {
+            cir.setReturnValue(false);
+            return;
+        }
+        if (mob.getNavigation().isDone()
+                && StealthDetectionEvents.shouldRetainUnreachableTarget(mob, mob.getTarget())) {
+            cir.setReturnValue(true);
+        }
     }
 
     @Redirect(method = "canUse", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/ai/navigation/PathNavigation;createPath(Lnet/minecraft/world/entity/Entity;I)Lnet/minecraft/world/level/pathfinder/Path;"))

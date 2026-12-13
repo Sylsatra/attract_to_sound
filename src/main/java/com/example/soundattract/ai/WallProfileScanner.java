@@ -562,7 +562,6 @@ final class WallProfileScanner {
         private final int maxHorizontalDistance;
         private final int maxVerticalDistance;
         private final int offsetsPerLayer;
-        private final Set<BlockPos> seen = new HashSet<>();
         private boolean canonicalPending;
         private int distance = 1;
         private int vertical;
@@ -589,9 +588,13 @@ final class WallProfileScanner {
                 return canonical;
             }
             while (distance <= maxHorizontalDistance) {
+                if (offsetsPerLayer == 7 && distance == 2 && (offsetIndex == 5 || offsetIndex == 6)) {
+                    advanceOffset();
+                    continue;
+                }
                 BlockPos candidate = currentOffset();
                 advanceOffset();
-                if (!candidate.equals(canonical) && seen.add(candidate)) return candidate;
+                if (!candidate.equals(canonical)) return candidate;
             }
             return endOfData();
         }
