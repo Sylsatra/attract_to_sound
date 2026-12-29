@@ -4,6 +4,7 @@ import com.example.soundattract.config.DebugLoggingConfig;
 
 import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
+import com.example.soundattract.scents.MobSmell;
 import com.example.soundattract.scents.ScentManager;
 import com.example.soundattract.scents.ScentNode;
 import com.example.soundattract.scents.ScentSourceType;
@@ -117,7 +118,7 @@ public class FollowScentGoal extends Goal {
 
     @Override
     public void start() {
-        this.ambushTimer = SoundAttractConfig.COMMON.scentAmbushDurationTicks.get();
+        this.ambushTimer = MobSmell.ambushTicks(mob);
         this.stuckTicks = 0;
         this.lastPos = null;
         if (!moveToTarget()) {
@@ -175,7 +176,7 @@ public class FollowScentGoal extends Goal {
     private void handleStuckMob() {
         if (SoundAttractConfig.COMMON.enableBlockBreaking.get() && this.blockBreakerGoal == null) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-                SoundAttractMod.LOGGER.info("[FollowScentGoal] Mob {} is stuck moving to scent. Deploying BlockBreakerPosGoal.", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[FollowScentGoal] Mob {} is stuck moving to scent. Deploying BlockBreakerPosGoal.", mob.getName().getString());
             }
             double timeMultiplier = SoundAttractConfig.COMMON.blockBreakingTimeMultiplier.get();
             boolean toolOnly = SoundAttractConfig.COMMON.blockBreakingToolOnly.get();
@@ -192,13 +193,13 @@ public class FollowScentGoal extends Goal {
             ScentNode freshestNode = getFreshestNodeForTarget();
             if (freshestNode != null && freshestNode.getPosition().distanceToSqr(mob.position()) < 400.0) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-                    SoundAttractMod.LOGGER.info("[FollowScentGoal] Mob {} stuck for >200 ticks near freshest node. Triggering ambush from outside.", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[FollowScentGoal] Mob {} stuck for >200 ticks near freshest node. Triggering ambush from outside.", mob.getName().getString());
                 }
                 startAmbush();
                 this.targetPos = null;
             } else {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-                    SoundAttractMod.LOGGER.info("[FollowScentGoal] Mob {} stuck for >200 ticks mid-trail. Canceling scent tracking.", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[FollowScentGoal] Mob {} stuck for >200 ticks mid-trail. Canceling scent tracking.", mob.getName().getString());
                 }
                 this.targetPos = null;
             }
@@ -212,9 +213,9 @@ public class FollowScentGoal extends Goal {
     private ScentNode getFreshestNodeForTarget() {
         if (scentManager == null || targetScentOwner == null) return null;
         ChunkPos chunkPos = mob.chunkPosition();
-        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos);
+        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos, MobSmell.range(mob));
         long currentTime = mob.level().getGameTime();
-        long maxDuration = SoundAttractConfig.COMMON.scentNodeDurationTicks.get();
+        long maxDuration = MobSmell.maxAge(mob);
 
         ScentNode freshestNode = null;
         for (ScentNode node : nodes) {
@@ -261,7 +262,7 @@ public class FollowScentGoal extends Goal {
                     if (leader != null && !RaidManager.isRaidTicking(leader) && !RaidManager.isRaidAdvancing(leader)) {
                         RaidManager.scheduleRaid(leader, raidTarget, now);
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-                            SoundAttractMod.LOGGER.info("[FollowScentGoal] Edge mob {} triggered scent raid for leader {} at {}",
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[FollowScentGoal] Edge mob {} triggered scent raid for leader {} at {}",
                                     mob.getName().getString(), leader.getName().getString(), raidTarget);
                         }
                     }
@@ -271,7 +272,7 @@ public class FollowScentGoal extends Goal {
                 if (leader != null && !RaidManager.isRaidTicking(leader) && !RaidManager.isRaidAdvancing(leader)) {
                     RaidManager.scheduleRaid(leader, raidTarget, now);
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-                        SoundAttractMod.LOGGER.info("[FollowScentGoal] Mob {} triggered scent raid via nearest leader {} at {}",
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[FollowScentGoal] Mob {} triggered scent raid via nearest leader {} at {}",
                                 mob.getName().getString(), leader.getName().getString(), raidTarget);
                     }
                 }
@@ -292,14 +293,15 @@ public class FollowScentGoal extends Goal {
     private boolean findScentTrail() {
         if (scentManager == null) return false;
 
+        double radius = MobSmell.range(mob);
+        if (radius <= 0.0) return false;
         ChunkPos chunkPos = mob.chunkPosition();
-        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos);
+        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos, radius);
 
         if (nodes.isEmpty()) return false;
 
         long currentTime = mob.level().getGameTime();
-        long maxDuration = SoundAttractConfig.COMMON.scentNodeDurationTicks.get();
-        double radius = SoundAttractConfig.COMMON.scentDetectionRadius.get();
+        long maxDuration = MobSmell.maxAge(mob);
         double radiusSq = radius * radius;
         Vec3 mobPosition = mob.position();
 
@@ -338,7 +340,7 @@ public class FollowScentGoal extends Goal {
             this.lastScentTime = startNode.getTimestamp();
             reportSelectedScoutNode(startNode);
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-                SoundAttractMod.LOGGER.info("[FollowScentGoal] Mob {} acquired INITIAL scent trail for owner {} at {}.",
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[FollowScentGoal] Mob {} acquired INITIAL scent trail for owner {} at {}.",
                     mob.getName().getString(), targetScentOwner, targetPos);
             }
             return true;
@@ -355,7 +357,7 @@ public class FollowScentGoal extends Goal {
 
             if (nextNode != null) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-                    SoundAttractMod.LOGGER.info("[FollowScentGoal] Mob {} found NEXT scent node at {} (time: {}).",
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[FollowScentGoal] Mob {} found NEXT scent node at {} (time: {}).",
                         mob.getName().getString(), nextNode.getPosition(), nextNode.getTimestamp());
                 }
                 this.targetPos = nextNode.getPosition();

@@ -32,30 +32,36 @@ public class PickUpAndThrowToSoundGoal extends Goal {
         this.mob = mob;
         this.targetingConditions = TargetingConditions.forNonCombat()
                 .range(this.getFollowDistance())
-                .selector(livingEntity -> !livingEntity.isPassenger());
+                .selector(livingEntity -> !livingEntity.isPassenger()
+                        && !(livingEntity instanceof Mob other && LivingWallCoordinator.isControlled(other)));
         this.setFlags(EnumSet.of(Flag.TARGET, Flag.MOVE, Flag.LOOK));
     }
 
     @Override
     public boolean canUse() {
         if (!SoundAttractConfig.COMMON.enablePickUpAndThrowToSound.get()) return false;
-        if (this.mob.isVehicle()) return false;
+        if (this.mob.isVehicle() || LivingWallCoordinator.isControlled(this.mob)) return false;
         if (--this.cooldown > 0) return false;
+
 
         double chance = EnhancedAICompat.getPickUpAndThrowChance(this.mob.level());
         if (this.mob.getRandom().nextDouble() >= chance) return false;
 
+
         this.targetSound = SoundTracker.findNearestSound(this.mob, this.mob.level(), this.mob.blockPosition(), this.mob.getEyePosition());
         if (this.targetSound == null) return false;
+
 
         String canPickUpTagStr = SoundAttractConfig.COMMON.pickUpCanPickUpTag.get();
         if (canPickUpTagStr == null || canPickUpTagStr.isBlank()) return false;
         TagKey<EntityType<?>> canPickUpTag = TagKey.create(Registries.ENTITY_TYPE, ResourceLocation.parse(canPickUpTagStr));
         if (!this.mob.getType().is(canPickUpTag)) return false;
 
+
         int minDist = EnhancedAICompat.getPickUpMinDistanceToPickUp();
         double distToSound = Math.sqrt(this.mob.blockPosition().distSqr(this.targetSound.pos));
         if (distToSound < minDist) return false;
+
 
         String canBePickedUpTagStr = SoundAttractConfig.COMMON.pickUpCanBePickedUpTag.get();
         if (canBePickedUpTagStr == null || canBePickedUpTagStr.isBlank()) return false;
@@ -92,6 +98,11 @@ public class PickUpAndThrowToSoundGoal extends Goal {
 
     @Override
     public void stop() {
+        if (this.pickUp != null && this.pickUp.getVehicle() == this.mob) {
+            this.pickUp.stopRiding();
+            this.cooldown = this.adjustedTickDelay(EnhancedAICompat.getPickUpCooldownTicks());
+        }
+        this.setFlags(EnumSet.of(Flag.TARGET, Flag.MOVE, Flag.LOOK));
         this.pickUp = null;
         this.unreachableTime = 0;
         this.targetSound = null;
@@ -120,7 +131,10 @@ public class PickUpAndThrowToSoundGoal extends Goal {
                     this.mob.getNavigation().moveTo(this.pickUp, EnhancedAICompat.getPickUpSpeedModifier());
                 }
             if (this.mob.distanceToSqr(this.pickUp) <= 4f) {
-                this.pickUp.startRiding(this.mob, false);
+                if (this.pickUp.startRiding(this.mob, false)) {
+                    // A carried mob counts as the driver, and vanilla ends every goal of its mount that has these flags.
+                    this.setFlags(EnumSet.noneOf(Flag.class));
+                }
                 this.cooldown = this.adjustedTickDelay(20);
             }
         }

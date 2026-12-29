@@ -6,17 +6,45 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.BlockPathTypes;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(WalkNodeEvaluator.class)
 public abstract class WalkNodeEvaluatorMixin {
     private static final ThreadLocal<BlockPos.MutableBlockPos> SCRATCH_POS = ThreadLocal.withInitial(BlockPos.MutableBlockPos::new);
+
+    @Unique
+    private BlockGetter soundattract$askedDuring;
+    @Unique
+    private Mob soundattract$askedAbout;
+    @Unique
+    private boolean soundattract$isPursuing;
+
+    /** The same for every block of one path search, which has a region of its own. */
+    @Unique
+    private boolean soundattract$isPursuing(BlockGetter level, Mob mob) {
+        if (!(level instanceof PathNavigationRegion)) return HazardClassifier.isActivePursuer(mob);
+        if (level != soundattract$askedDuring || mob != soundattract$askedAbout) {
+            soundattract$askedDuring = level;
+            soundattract$askedAbout = mob;
+            soundattract$isPursuing = HazardClassifier.isActivePursuer(mob);
+        }
+        return soundattract$isPursuing;
+    }
+
+    @Inject(method = "done", at = @At("HEAD"))
+    private void soundattract$forgetSearch(CallbackInfo ci) {
+        soundattract$askedDuring = null;
+        soundattract$askedAbout = null;
+    }
 
     @Inject(method = "getBlockPathType(Lnet/minecraft/world/level/BlockGetter;IIILnet/minecraft/world/entity/Mob;)Lnet/minecraft/world/level/pathfinder/BlockPathTypes;", at = @At("RETURN"), cancellable = true)
     private void soundattract$blockDangerousPursuitNodes(BlockGetter level, int x, int y, int z, Mob mob,
@@ -24,7 +52,7 @@ public abstract class WalkNodeEvaluatorMixin {
         if (cir.getReturnValue() == BlockPathTypes.BLOCKED) {
             return;
         }
-        if (mob != null && HazardClassifier.isActivePursuer(mob)) {
+        if (mob != null && soundattract$isPursuing(level, mob)) {
             if (HazardClassifier.isDangerous(level, mob, x, y, z)) {
                 cir.setReturnValue(BlockPathTypes.BLOCKED);
                 return;

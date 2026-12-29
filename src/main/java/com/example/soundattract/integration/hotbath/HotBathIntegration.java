@@ -100,7 +100,7 @@ public final class HotBathIntegration {
             if (modifier != null) {
                 aromaFluid = fluidId;
                 aromaMultiplier = modifier.scentMultiplier() * HotBathScentRules.biomeMultiplier(fluidId, player.level(), player.blockPosition());
-                aromaExpiresAt = now + modifier.durationTicks();
+                aromaExpiresAt = now + aromaDuration(modifier);
             }
             applyCamoWash(player, fluidId);
         } else {
@@ -120,7 +120,12 @@ public final class HotBathIntegration {
         if (modifier == null) return;
         double aroma = modifier.scentMultiplier() * HotBathScentRules.biomeMultiplier(fluidId, player.level(), player.blockPosition());
         double dirty = dirtyMultiplier(player);
-        HotBathScentStateCache.update(player.getUUID(), new HotBathScentStateCache.State(dirty, fluidId, aroma, now + modifier.durationTicks()));
+        HotBathScentStateCache.update(player.getUUID(), new HotBathScentStateCache.State(dirty, fluidId, aroma, now + aromaDuration(modifier)));
+    }
+
+    private static int aromaDuration(HotBathConfigParser.FluidModifier modifier) {
+        return modifier.durationTicks() > 0 ? modifier.durationTicks()
+                : SoundAttractConfig.COMMON.hotBathDefaultBathAromaDurationTicks.get();
     }
 
     private static void applyCamoWash(ServerPlayer player, ResourceLocation fluidId) {
@@ -150,7 +155,11 @@ public final class HotBathIntegration {
         var fluidState = player.level().getFluidState(pos);
         if (fluidState.isEmpty()) return null;
         ResourceLocation id = ForgeRegistries.FLUIDS.getKey(fluidState.getType());
-        return id != null && "hotbath".equals(id.getNamespace()) ? id : null;
+        if (id == null || !"hotbath".equals(id.getNamespace())) return null;
+        String path = id.getPath();
+        return path.endsWith("_flowing")
+                ? ResourceLocation.tryParse("hotbath:" + path.substring(0, path.length() - "_flowing".length()) + "_fluid")
+                : id;
     }
 
     public static ResourceLocation fluidIdFromStack(ItemStack stack) {
@@ -158,12 +167,12 @@ public final class HotBathIntegration {
         ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
         if (itemId == null || !"hotbath".equals(itemId.getNamespace())) return null;
         return switch (itemId.getPath()) {
-            case "splash_hot_water_bottle", "hot_water_bottle" -> ResourceLocation.tryParse("hotbath:hot_water_fluid");
-            case "splash_milk_bath_bottle", "milk_bath_bottle" -> ResourceLocation.tryParse("hotbath:milk_bath_fluid");
-            case "splash_herbal_bath_bottle", "herbal_bath_bottle" -> ResourceLocation.tryParse("hotbath:herbal_bath_fluid");
-            case "splash_honey_bath_bottle", "honey_bath_bottle" -> ResourceLocation.tryParse("hotbath:honey_bath_fluid");
-            case "splash_peony_bath_bottle", "peony_bath_bottle" -> ResourceLocation.tryParse("hotbath:peony_bath_fluid");
-            case "splash_rose_bath_bottle", "rose_bath_bottle" -> ResourceLocation.tryParse("hotbath:rose_bath_fluid");
+            case "splash_hot_water_bottle", "hot_water_bottle", "hot_water_bucket" -> ResourceLocation.tryParse("hotbath:hot_water_fluid");
+            case "splash_milk_bath_bottle", "milk_bath_bottle", "milk_bath_bucket" -> ResourceLocation.tryParse("hotbath:milk_bath_fluid");
+            case "splash_herbal_bath_bottle", "herbal_bath_bottle", "herbal_bath_bucket" -> ResourceLocation.tryParse("hotbath:herbal_bath_fluid");
+            case "splash_honey_bath_bottle", "honey_bath_bottle", "honey_bath_bucket" -> ResourceLocation.tryParse("hotbath:honey_bath_fluid");
+            case "splash_peony_bath_bottle", "peony_bath_bottle", "peony_bath_bucket" -> ResourceLocation.tryParse("hotbath:peony_bath_fluid");
+            case "splash_rose_bath_bottle", "rose_bath_bottle", "rose_bath_bucket" -> ResourceLocation.tryParse("hotbath:rose_bath_fluid");
             default -> null;
         };
     }

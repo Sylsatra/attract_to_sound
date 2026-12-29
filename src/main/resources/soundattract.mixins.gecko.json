@@ -1,5 +1,6 @@
 {
     "required": false,
+    "minVersion": "0.8",
     "package": "com.example.soundattract.mixin.gecko",
     "plugin": "com.example.soundattract.mixin.GeckoMixinPlugin",
     "compatibilityLevel": "JAVA_17",

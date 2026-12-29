@@ -63,6 +63,11 @@ public final class ScoutHandoffGameTests {
         removeGoals(follower);
         removeGoals(outsider);
         removeGoals(outsiderMember);
+        // The mod and others add goals shortly after a mob spawns; the leader would walk away on its own.
+        for (int tick = 1; tick <= 20; tick++) {
+            helper.runAfterDelay(tick, () -> List.of(leader, scout, follower, outsider, outsiderMember)
+                    .forEach(ScoutHandoffGameTests::removeGoals));
+        }
         try {
             installGroups(level, leader, scout, follower, outsider, outsiderMember);
             require(MobGroupManager.getLeader(scout) == leader && MobGroupManager.isEdgeMob(scout),

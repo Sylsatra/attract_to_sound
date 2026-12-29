@@ -64,7 +64,7 @@ public final class PathTaskScheduler {
         DIMENSION_BUDGETS.clear();
         SERVER_BUDGET.reset(Long.MIN_VALUE);
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING)) {
-            com.example.soundattract.SoundAttractMod.LOGGER.info("[PathTaskScheduler] Reset per-dimension and server path budgets");
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, "[PathTaskScheduler] Reset per-dimension and server path budgets");
         }
     }
 

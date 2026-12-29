@@ -19,7 +19,7 @@ public class CamoValidationEvents {
     public static void onRenderLivingPost(RenderLivingEvent.Post<?, ?> event) {
         if (!(event.getEntity() instanceof Player player)) return;
 
-        if (player != Minecraft.getInstance().player) return;
+        if (player != Minecraft.getInstance().player || player.isInvisible()) return;
 
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             if (slot.getType() != EquipmentSlot.Type.ARMOR) continue;

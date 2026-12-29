@@ -26,6 +26,9 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SlabBlock;
@@ -1137,6 +1140,101 @@ public class LivingWallCoordinatorGameTests {
     }
 
     @GameTest(template = "empty")
+    public void assemblyStageChecksClearanceAndSupportAtProposedPose(GameTestHelper helper) throws Exception {
+        Fixture fixture = null;
+        try {
+            fixture = newFixture(helper, "assemblyStageChecksClearanceAndSupportAtProposedPose");
+            BlockPos slot = fixture.assignment.assemblySlot;
+            Vec3 slotCenter = Vec3.atBottomCenterOf(slot);
+            Vec3 candidate = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 1, 3)))
+                    .lerp(slotCenter, 0.125D);
+            fixture.assignment.state = LivingWallCoordinator.MobTicketState.STAGING_AT_ASSEMBLY;
+            fixture.worker.setPos(candidate.add(candidate.subtract(slotCenter).normalize().scale(0.08D)));
+            getBlockPosUuidMap(fixture.formation, "assemblySlotOwners").put(slot, fixture.worker.getUUID());
+            getMapField(fixture.formation, "assemblySlotAssignments").put(fixture.worker.getUUID(), slot);
+
+            Method validPose = LivingWallCoordinator.class.getDeclaredMethod("isAssemblyStagePoseValid",
+                    ServerLevel.class, classFor("Formation"), Mob.class, LivingWallCoordinator.MobTicket.class, Vec3.class);
+            validPose.setAccessible(true);
+            require((Boolean) validPose.invoke(null, fixture.level, fixture.formation, fixture.worker, fixture.assignment, candidate),
+                    "the clear, supported intermediate pose must be accepted");
+
+            // The ceiling catches only the leading edge of the proposed body, well away from the clear slot.
+            BlockPos ceiling = new BlockPos(2, 2, 2);
+            helper.setBlock(ceiling, Blocks.STONE.defaultBlockState());
+            require(!(Boolean) validPose.invoke(null, fixture.level, fixture.formation, fixture.worker, fixture.assignment, candidate),
+                    "a clear destination slot must not permit an obstructed intermediate pose");
+            helper.setBlock(ceiling, Blocks.AIR.defaultBlockState());
+            require((Boolean) validPose.invoke(null, fixture.level, fixture.formation, fixture.worker, fixture.assignment, candidate),
+                    "removing the obstruction must make the same proposed pose valid");
+
+            helper.setBlock(new BlockPos(2, 0, 2), Blocks.AIR.defaultBlockState());
+            helper.setBlock(new BlockPos(2, 0, 3), Blocks.AIR.defaultBlockState());
+            require(!(Boolean) validPose.invoke(null, fixture.level, fixture.formation, fixture.worker, fixture.assignment, candidate),
+                    "a supported slot must not authorize an unsupported intermediate pose");
+            helper.succeed();
+        } finally {
+            cleanupFixture(fixture, null);
+        }
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public void assemblyStageRejectsEveryLiveOccupantOutsideAssignedRoster(GameTestHelper helper) {
+        // The slot can be in the next chunk. Entities added there cannot be found until that chunk is ready.
+        BlockPos slot = helper.absolutePos(new BlockPos(2, 1, 1));
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(helper.getLevel().isPositionEntityTicking(slot), "chunk is not ready"))
+                .thenExecute(() -> {
+                    try {
+                        checkAssemblyStageOccupants(helper);
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                })
+                .thenSucceed();
+    }
+
+    private static void checkAssemblyStageOccupants(GameTestHelper helper) throws Exception {
+        Fixture fixture = null;
+        ItemEntity itemBlocker = null;
+        Mob rosterOnly = null;
+        try {
+            fixture = newFixture(helper, "assemblyStageRejectsEveryLiveOccupantOutsideAssignedRoster");
+            BlockPos slot = fixture.assignment.assemblySlot;
+            Vec3 next = Vec3.atBottomCenterOf(slot);
+            Vec3 current = next.add(-0.6D, 0.0D, 0.0D);
+            Method findOccupant = LivingWallCoordinator.class.getDeclaredMethod("findAssemblyOccupant",
+                    ServerLevel.class, classFor("Formation"), Mob.class, Vec3.class, Vec3.class, BlockPos.class);
+            findOccupant.setAccessible(true);
+
+            itemBlocker = new ItemEntity(fixture.level, next.x, next.y, next.z, new ItemStack(Items.STONE));
+            fixture.level.addFreshEntity(itemBlocker);
+            require(findOccupant.invoke(null, fixture.level, fixture.formation, fixture.worker, current, next, slot)
+                            == itemBlocker,
+                    "a live non-living entity intersecting the staged move must block assembly");
+            itemBlocker.discard();
+
+            rosterOnly = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, slot.getX(), slot.getY(), slot.getZ());
+            rosterOnly.setPos(next.x, next.y, next.z);
+            getUuidSetField(fixture.formation, "localRoster").add(rosterOnly.getUUID());
+            require(findOccupant.invoke(null, fixture.level, fixture.formation, fixture.worker, current, next, slot)
+                            == rosterOnly,
+                    "a live local-roster entity not assigned to this formation must block assembly");
+            getUuidSetField(fixture.formation, "localRoster").remove(rosterOnly.getUUID());
+            require(findOccupant.invoke(null, fixture.level, fixture.formation, fixture.worker, current, next, slot)
+                            == rosterOnly,
+                    "local-roster membership alone must not exempt a live assembly obstacle");
+            getUuidListField(fixture.formation, "members").add(rosterOnly.getUUID());
+            require(findOccupant.invoke(null, fixture.level, fixture.formation, fixture.worker, current, next, slot)
+                            == null,
+                    "an assigned formation member must be excluded from assembly obstacle checks");
+        } finally {
+            cleanupFixture(fixture, rosterOnly);
+            if (itemBlocker != null) itemBlocker.discard();
+        }
+    }
+
+    @GameTest(template = "empty")
     public void crowdBlockedAssemblyStageRetriesWithoutFalseAssembly(GameTestHelper helper) throws Exception {
         Fixture fixture = null;
         Mob blocker = null;
@@ -1341,7 +1439,7 @@ public class LivingWallCoordinatorGameTests {
         }
     }
 
-    private record Fixture(ServerLevel level, Mob leader, Mob worker, Object formation,
+    record Fixture(ServerLevel level, Mob leader, Mob worker, Object formation,
                            LivingWallCoordinator.MobTicket assignment,
                            LivingWallCoordinator.IntakeWindow window, BlockPos feeder) {
     }
@@ -1350,7 +1448,7 @@ public class LivingWallCoordinatorGameTests {
                                      Object formation, Vec3 slotPosition) {
     }
 
-    private static Fixture newFixture(GameTestHelper helper, String name) throws Exception {
+    static Fixture newFixture(GameTestHelper helper, String name) throws Exception {
         return newFixture(helper, name, false);
     }
 
@@ -1530,7 +1628,7 @@ public class LivingWallCoordinatorGameTests {
         getBooleanMap(fixture.formation, "originalNoPhysics").put(fixture.worker.getUUID(), Boolean.FALSE);
     }
 
-    private static void cleanupFixture(Fixture fixture, Entity extra) {
+    static void cleanupFixture(Fixture fixture, Entity extra) {
         if (extra != null && extra.isAlive()) extra.discard();
         if (fixture == null) return;
         if (fixture.worker.isAlive()) fixture.worker.discard();
@@ -1595,9 +1693,10 @@ public class LivingWallCoordinatorGameTests {
     }
 
     private static Object findSafeBaseRoute(ServerLevel level, Object formation, Mob worker, int slot) throws Exception {
-        return invokeCoordinator("findSafeBaseNavigationRoute",
+        Object search = invokeCoordinator("findSafeBaseNavigationRoute",
                 new Class<?>[]{ServerLevel.class, classFor("Formation"), Mob.class, int.class},
                 level, formation, worker, slot);
+        return getFieldValue(search, "reservation");
     }
 
     private static void clearSafeBaseRouteState(ServerLevel level, Object formation, Mob worker) throws Exception {

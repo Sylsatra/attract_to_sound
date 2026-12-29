@@ -34,6 +34,17 @@ public class CamoEvents {
         }
     }
 
+    /** Leaving the End makes a new player object; camouflage is only lost on death. */
+    @SubscribeEvent
+    public static void onPlayerClone(PlayerEvent.Clone event) {
+        if (event.isWasDeath()) return;
+        Player original = event.getOriginal();
+        original.reviveCaps();
+        original.getCapability(CamouflageCapability.INSTANCE).ifPresent(old ->
+                event.getEntity().getCapability(CamouflageCapability.INSTANCE).ifPresent(camo -> camo.setLayers(old.getLayers())));
+        original.invalidateCaps();
+    }
+
     @SubscribeEvent
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (!event.getEntity().level().isClientSide) {

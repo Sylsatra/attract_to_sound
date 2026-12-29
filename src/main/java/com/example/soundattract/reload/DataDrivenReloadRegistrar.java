@@ -11,6 +11,8 @@ public class DataDrivenReloadRegistrar {
 
     @SubscribeEvent
     public static void onAddReloadListeners(AddReloadListenerEvent event) {
+        event.addListener(new com.example.soundattract.perception.PerceptionProfiles());
+        event.addListener(new com.example.soundattract.perception.SoundResponses());
         event.addListener(new SoundDefinitionsReloadListener());
         event.addListener(new ArmorColorsReloadListener());
         event.addListener(new MobProfilesReloadListener(event.getRegistryAccess()));

@@ -72,7 +72,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
                 SoundTracker.SoundRecord rec = new SoundTracker.SoundRecord(
                         null,
                         relay.soundId,
-                        new BlockPos((int) relay.x, (int) relay.y, (int) relay.z),
+                        BlockPos.containing(relay.x, relay.y, relay.z),
                         200,
                         this.mob.level().dimension().location().toString(),
                         relay.range,
@@ -88,6 +88,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
 
     @Override
     public boolean canUse() {
+        if (com.example.soundattract.integration.WatdMovementBridge.managed(this.mob)) return false;
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return false;
         }
@@ -168,6 +169,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
 
     @Override
     public boolean canContinueToUse() {
+        if (com.example.soundattract.integration.WatdMovementBridge.managed(this.mob)) return false;
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return false;
         }
@@ -223,7 +225,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
                 double switchRatio = SoundAttractConfig.COMMON.soundSwitchRatio.get();
                 if (weight > this.currentTargetWeight * switchRatio) {
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-                        SoundAttractMod.LOGGER.info("[LeaderAttractionGoal] {} switching target due to better relay ({} > {}).", this.mob.getName().getString(), weight, this.currentTargetWeight);
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[LeaderAttractionGoal] {} switching target due to better relay ({} > {}).", this.mob.getName().getString(), weight, this.currentTargetWeight);
                     }
                     return false;
                 }
@@ -250,7 +252,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
         this.highWeightOverrideActive = false;
         this.cluePath = null;
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-            SoundAttractMod.LOGGER.info("LeaderAttractionGoal stop: {}", mob.getName().getString());
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "LeaderAttractionGoal stop: {}", mob.getName().getString());
         }
     }
 
@@ -324,7 +326,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
                     double switchRatio = SoundAttractConfig.COMMON.soundSwitchRatio.get();
                     if (relay.weight > this.currentTargetWeight * switchRatio) {
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-                            SoundAttractMod.LOGGER.info("[LeaderAttractionGoal] {} found better relay while breaking. Stopping block breaking.", this.mob.getName().getString());
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[LeaderAttractionGoal] {} found better relay while breaking. Stopping block breaking.", this.mob.getName().getString());
                         }
                         BlockBreakerManager.scheduleRemove(this.mob, this.blockBreakerGoal);
                         this.blockBreakerGoal = null;
@@ -349,12 +351,12 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
                 double switchRatio = SoundAttractConfig.COMMON.soundSwitchRatio.get();
                 if (relay.weight > this.currentTargetWeight * switchRatio) {
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-                        SoundAttractMod.LOGGER.info("[LeaderAttractionGoal] {} switching to relayed sound at ({}, {}, {}) (w:{}, r:{})", this.mob.getName().getString(), relay.x, relay.y, relay.z, relay.weight, relay.range);
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[LeaderAttractionGoal] {} switching to relayed sound at ({}, {}, {}) (w:{}, r:{})", this.mob.getName().getString(), relay.x, relay.y, relay.z, relay.weight, relay.range);
                     }
                     this.cachedSound = new SoundTracker.SoundRecord(
                         null,
                         relay.soundId,
-                        new BlockPos((int) relay.x, (int) relay.y, (int) relay.z),
+                        BlockPos.containing(relay.x, relay.y, relay.z),
                         200,
                         this.mob.level().dimension().location().toString(),
                         relay.range,
@@ -387,7 +389,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
         }
         if (stuckTicks >= 40 && SoundAttractConfig.COMMON.enableBlockBreaking.get()) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS) && stuckTicks == 40) {
-                SoundAttractMod.LOGGER.info("[LeaderAttractionGoal DEBUG] {} truly stuck. isStuck(): {}", mob.getName().getString(), this.mob.getNavigation().isStuck());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[LeaderAttractionGoal DEBUG] {} truly stuck. isStuck(): {}", mob.getName().getString(), this.mob.getNavigation().isStuck());
             }
             if (this.blockBreakerGoal == null) {
                 BlockPos destination = this.targetSoundPos;
@@ -456,7 +458,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
 
         if (mob.position().distanceToSqr(Vec3.atCenterOf(targetSoundPos)) < getArrivalDistance() * getArrivalDistance()) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-                SoundAttractMod.LOGGER.info("[LeaderAttractionGoal] {} arrived near {}.", mob.getName().getString(), targetSoundPos);
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[LeaderAttractionGoal] {} arrived near {}.", mob.getName().getString(), targetSoundPos);
             }
         }
     }

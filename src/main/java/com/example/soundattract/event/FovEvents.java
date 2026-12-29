@@ -36,9 +36,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraftforge.event.entity.living.LivingEvent;
-import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
-import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -164,17 +163,14 @@ public class FovEvents {
         if (event.getVisibilityModifier() <= 0) {
             return;
         }
-        if (!(event.getEntity() instanceof Mob looker)) {
+        if (!(event.getLookingEntity() instanceof Mob looker)) {
             return;
         }
 
         if (SoundAttractConfig.isStealthBypassed(looker)) {
             return;
         }
-        Entity target = event.getLookingEntity();
-        if (target == null) {
-            return;
-        }
+        Entity target = event.getEntity();
 
         if (SoundAttractConfig.COMMON.enableXrayTargeting.get()) {
             double xrayRange = StealthDetectionEvents.getEffectiveXrayRange(looker);
@@ -187,12 +183,12 @@ public class FovEvents {
         }
 
         if (!isTargetInFov(looker, target, false)) {
-            event.setResult(Event.Result.DENY);
+            event.modifyVisibility(0.0);
         }
     }
 
     @SubscribeEvent
-    public static void onMobHurt(LivingHurtEvent event) {
+    public static void onMobHurt(LivingDamageEvent event) {
         if (!(event.getEntity() instanceof Mob mob)) {
             return;
         }
@@ -239,17 +235,18 @@ public class FovEvents {
         }
 
         FovData fov = CONFIG_FOV_CACHE.getOrDefault(lookerId, CONFIG_DEFAULT_FOV);
-        if (fov.horizontal() >= 360) {
+        var perception = com.example.soundattract.perception.PerceptionProfiles.resolve(looker, fov.horizontal(), fov.vertical());
+        if (perception.horizontal() >= 360 && perception.vertical() >= 360) {
             return true;
         }
 
-        return isWithinFieldOfView(looker, target, fov.horizontal(), fov.vertical());
+        return isWithinFieldOfView(looker, target, perception.horizontal(), perception.vertical());
     }
 
     public static boolean hasSmartLineOfSight(Mob looker, Entity target) {
         if (isSmokeBlockingLineOfSight(looker, target)) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
-                SoundAttractMod.LOGGER.debug("[Smoke] Blocking LOS for mob {} to target {}", looker.getName().getString(), target.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[Smoke] Blocking LOS for mob {} to target {}", looker.getName().getString(), target.getName().getString());
             }
             return false;
         }
@@ -509,7 +506,7 @@ public class FovEvents {
     }
 
     private static boolean isWithinFieldOfView(Mob looker, Entity target, double horizontalFovDegrees, double verticalFovDegrees) {
-        Vec3 lookVector = looker.getLookAngle();
+        Vec3 lookVector = Vec3.directionFromRotation(looker.getXRot(), looker.getYHeadRot());
         Vec3 toTargetVector = target.position()
                 .add(0, target.getEyeHeight() / 2.0, 0)
                 .subtract(looker.getEyePosition())

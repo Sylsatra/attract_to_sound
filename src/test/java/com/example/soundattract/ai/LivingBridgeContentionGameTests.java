@@ -1,5 +1,14 @@
 package com.example.soundattract.ai;
 
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.phys.Vec3;
+import java.util.Map;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.List;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -76,5 +85,133 @@ public final class LivingBridgeContentionGameTests {
 
     private static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
+    }
+
+    @GameTest(template = "empty")
+    public void assembledBridgeWorkerIsPromotedToNextLayerIntake(GameTestHelper helper) throws Exception {
+        LivingWallCoordinatorGameTests.Fixture fixture = null;
+        try {
+            fixture = LivingWallCoordinatorGameTests.newFixture(helper, "assembledBridgeWorkerIsPromotedToNextLayerIntake");
+            var level = fixture.level();
+            var worker = fixture.worker();
+            var formation = fixture.formation();
+            var ticket = fixture.assignment();
+            ticket.state = LivingWallCoordinator.MobTicketState.ASSEMBLED;
+            worker.setPos(Vec3.atBottomCenterOf(ticket.assemblySlot));
+            getMap(formation, "assemblySlotOwners").put(ticket.assemblySlot, worker.getUUID());
+            getMap(formation, "assemblySlotAssignments").put(worker.getUUID(), ticket.assemblySlot);
+
+            var promote = LivingWallCoordinator.class.getDeclaredMethod("grantReadyAssembledIntakeTickets",
+                    net.minecraft.server.level.ServerLevel.class, formation.getClass(), long.class);
+            promote.setAccessible(true);
+            promote.invoke(null, level, formation, level.getGameTime());
+
+            helper.assertTrue(ticket.state == LivingWallCoordinator.MobTicketState.MOVING_TO_FEEDER,
+                    "a current assembled worker with available next-layer capacity must receive an intake ticket");
+            helper.assertTrue(worker.getUUID().equals(getField(formation, "activeIntakeWorkerId")),
+                    "the promoted worker must own the formation's active intake slot");
+            helper.assertTrue(ticket.intakeWindow != null,
+                    "intake promotion must preserve the selected feeder window on its ticket");
+            helper.succeed();
+        } finally {
+            LivingWallCoordinatorGameTests.cleanupFixture(fixture, null);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<Object, Object> getMap(Object owner, String name) throws ReflectiveOperationException {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return (Map<Object, Object>) field.get(owner);
+    }
+
+    private static Object getField(Object owner, String name) throws ReflectiveOperationException {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    @GameTest(template = "empty")
+    public void assemblySurveyRequiresSupportAndDoesNotReuseProximityAfterTakeoff(GameTestHelper helper) throws Exception {
+        var fixture = LivingWallCoordinatorGameTests.newFixture(helper, "assemblySurveySupport");
+        try {
+            var survey = LivingWallCoordinator.class.getDeclaredMethod("hasReachableSurvey", ServerLevel.class,
+                    fixture.formation().getClass(), Mob.class, BlockPos.class, long.class);
+            survey.setAccessible(true);
+            var stateMethod = LivingWallCoordinator.class.getDeclaredMethod("state", ServerLevel.class);
+            stateMethod.setAccessible(true);
+            Object state = stateMethod.invoke(null, fixture.level());
+            var budget = state.getClass().getDeclaredField("pathSurveysRemaining");
+            budget.setAccessible(true);
+            int previousBudget = budget.getInt(state);
+            budget.setInt(state, 0);
+            try {
+                Mob worker = fixture.worker();
+                BlockPos slot = fixture.assignment().assemblySlot;
+                Vec3 center = Vec3.atBottomCenterOf(slot);
+                long now = fixture.level().getGameTime();
+                worker.setPos(center.add(-1.0D, 2.625D, 0.4D));
+                require(worker.position().distanceToSqr(center) < 9.0D,
+                        "the incident position must fit inside the old three-block radius");
+                require(!(boolean) survey.invoke(null, fixture.level(), fixture.formation(), worker, slot, now),
+                        "the airborne incident pose must require a real path survey");
+
+                Vec3 standing = center.add(-1.0D, 0.0D, 0.4D);
+                Vec3 jumping = standing.add(0.0D, 0.5D, 0.0D);
+                worker.setPos(jumping);
+                require(!(boolean) survey.invoke(null, fixture.level(), fixture.formation(), worker, slot, now),
+                        "an unsupported worker inside the proximity envelope must spend real path budget");
+
+                worker.setPos(standing);
+                BlockPos standingBlock = worker.blockPosition();
+                require((boolean) survey.invoke(null, fixture.level(), fixture.formation(), worker, slot, now),
+                        "a supported worker near the assembly slot may proceed without spending path budget");
+
+                worker.setPos(jumping);
+                require(standingBlock.equals(worker.blockPosition()),
+                        "takeoff must occur within the same cache source block");
+                require(!(boolean) survey.invoke(null, fixture.level(), fixture.formation(), worker, slot, now),
+                        "standing proximity must no longer count after the same worker takes off");
+
+                worker.setPos(standing);
+                require((boolean) survey.invoke(null, fixture.level(), fixture.formation(), worker, slot, now),
+                        "a supported worker may use proximity again after returning to the floor");
+            } finally {
+                budget.setInt(state, previousBudget);
+            }
+            helper.succeed();
+        } finally {
+            LivingWallCoordinatorGameTests.cleanupFixture(fixture, null);
+        }
+    }
+
+    @GameTest(template = "empty")
+    public void safeExistingThreatRouteSkipsBridgeTargetScan(GameTestHelper helper) throws Exception {
+        ServerLevel level = helper.getLevel();
+        for (int x = 1; x <= 8; x++) {
+            for (int z = 1; z <= 5; z++) helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+        }
+        Mob worker = helper.spawn(EntityType.ZOMBIE, 2.5F, 1.0F, 2.5F);
+        worker.setNoAi(true);
+        worker.setPersistenceRequired();
+        BlockPos threat = helper.absolutePos(new BlockPos(6, 1, 2));
+
+        Method findTargets = LivingWallCoordinator.class.getDeclaredMethod("findClusterTargets",
+                ServerLevel.class, List.class, BlockPos.class);
+        findTargets.setAccessible(true);
+        List<?> firstScan = (List<?>) findTargets.invoke(null, level, List.of(worker), threat);
+        helper.assertTrue(firstScan.isEmpty(), "a safe walkable route to the threat should suppress bridge scanning");
+
+        Method stateMethod = LivingWallCoordinator.class.getDeclaredMethod("state", ServerLevel.class);
+        stateMethod.setAccessible(true);
+        Object state = stateMethod.invoke(null, level);
+        Field routeCacheField = state.getClass().getDeclaredField("safeThreatRoutes");
+        routeCacheField.setAccessible(true);
+        Map<?, ?> routeCache = (Map<?, ?>) routeCacheField.get(state);
+        helper.assertTrue(!routeCache.isEmpty(), "the safe threat route result should be cached");
+
+        List<?> cachedScan = (List<?>) findTargets.invoke(null, level, List.of(worker), threat);
+        helper.assertTrue(cachedScan.isEmpty(), "the cached safe route should keep bridge scanning suppressed");
+        helper.succeed();
     }
 }

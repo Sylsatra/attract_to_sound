@@ -105,7 +105,7 @@ public class GeneralConfig {
                 .defineInRange("soundNoveltyTimeTicks", 100, 1, 200);
 
         CONFIG_SCHEMA_VERSION = BUILDER.comment("Internal schema version for config migrations. Do not change.")
-                .defineInRange("configSchemaVersion", 19, 0, Integer.MAX_VALUE);
+                .defineInRange("configSchemaVersion", 20, 0, Integer.MAX_VALUE);
 
         BUILDER.pop();
 
@@ -908,7 +908,12 @@ public class GeneralConfig {
                                      "spore:assassin_shot1;48;30", "spore:assassin_shot2;48;30",
                                      "soundattract:wooden_floor_creek;20;20",
                                      "soundattract:arrow_miss;16;10",
-                                     "soundattract:arrow_impact;24;15"
+                                     "soundattract:arrow_impact;24;15",
+                                     "csgrenades:he_explode;64;20",
+                                     "csgrenades:flash_bang_explode;32;8",
+                                     "csgrenades:smoke_explode;12;3",
+                                     "csgrenades:incendiary_explode;24;6",
+                                     "csgrenades:molotov_explode;24;6"
                 ), obj -> obj instanceof String && ((String) obj).split(";").length == 3);
         SOUND_ID_BLACKLIST = BUILDER.comment("List of sound IDs that are explicitly ignored by mobs, even if loud.")
                 .defineList("soundIdBlacklist", Arrays.asList(), obj -> obj instanceof String && net.minecraft.resources.ResourceLocation.tryParse((String) obj) != null);
@@ -1657,7 +1662,9 @@ public class GeneralConfig {
                             "spore:infected_gear_equip", "spore:pci_inject", "spore:shield_bash", "spore:syringegun_reload", "spore:syringegun_spin",
                             "spore:syringegun_shot", "spore:syringegun_inject", "spore:tumoroid_nuke", "spore:mistmaker_deploy", "spore:mistmaker_shot1",
                             "spore:mistmaker_shot2", "spore:bile_blaster_shot1", "spore:bile_blaster_shot2", "spore:assassin_shot1", "spore:assassin_shot2",
-                            "soundattract:wooden_floor_creek", "soundattract:arrow_miss", "soundattract:arrow_impact"
+                            "soundattract:wooden_floor_creek", "soundattract:arrow_miss", "soundattract:arrow_impact",
+                            "csgrenades:he_explode", "csgrenades:flash_bang_explode", "csgrenades:smoke_explode",
+                            "csgrenades:incendiary_explode", "csgrenades:molotov_explode"
                 ), obj -> obj instanceof String && net.minecraft.resources.ResourceLocation.tryParse((String) obj) != null);
         BUILDER.pop();
 

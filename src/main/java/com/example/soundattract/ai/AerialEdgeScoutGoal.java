@@ -4,10 +4,12 @@ import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.scents.ScentManager;
 import com.example.soundattract.scents.ScentNode;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.navigation.FlyingPathNavigation;
-import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 
@@ -20,6 +22,10 @@ public final class AerialEdgeScoutGoal extends Goal {
     private static final long SWOOP_YIELD_TICKS = 30L;
     private static final long MOVE_RETRY_TICKS = 10L;
     private static final long MOVE_TIMEOUT_TICKS = 80L;
+    private static final int PATROL_HEIGHT = 8;
+    private static final double PATROL_STEP = 16.0;
+    private static final int MAX_CLIMB = 16;
+    private static final int MAX_DESCENT = 32;
 
     private final Mob mob;
     private long nextScoutTick;
@@ -46,7 +52,17 @@ public final class AerialEdgeScoutGoal extends Goal {
         if (!SoundAttractConfig.COMMON.edgeMobSmartBehavior.get()
                 || LivingWallCoordinator.isControlled(mob)
                 || !(mob.getNavigation() instanceof FlyingPathNavigation)
-                || !mob.isAlive()
+                || !mob.isAlive()) {
+            return false;
+        }
+
+        long now = mob.level().getGameTime();
+        if (!initialized) {
+            nextScoutTick = now + Math.floorMod(mob.getId(), (int) PATROL_INTERVAL_TICKS);
+            nextSwoopTick = now + PATROL_INTERVAL_TICKS + Math.floorMod(mob.getId(), 40);
+            initialized = true;
+        }
+        if (now < nextScoutTick
                 || mob.isVehicle()
                 || mob.isSleeping()
                 || hasLiveTarget()
@@ -61,18 +77,10 @@ public final class AerialEdgeScoutGoal extends Goal {
         }
         assignedLeader = leader;
 
-        long now = mob.level().getGameTime();
-        if (!initialized) {
-            nextScoutTick = now + Math.floorMod(mob.getId(), (int) PATROL_INTERVAL_TICKS);
-            nextSwoopTick = now + PATROL_INTERVAL_TICKS + Math.floorMod(mob.getId(), 40);
-            initialized = true;
-        }
-        if (now < nextScoutTick) {
-            return false;
-        }
-
-        swooping = canFollowScent() && now >= nextSwoopTick;
-        destination = swooping ? getSwoopDestination() : getSectorPatrolDestination(leader);
+        destination = now >= nextSwoopTick && canReportScent() ? getSwoopDestination() : null;
+        swooping = destination != null;
+        if (!swooping) destination = getSectorPatrolDestination(leader);
+        if (destination == null) nextScoutTick = now + PATROL_INTERVAL_TICKS;
         return destination != null;
     }
 
@@ -122,7 +130,7 @@ public final class AerialEdgeScoutGoal extends Goal {
         if (ownsNavigation && ownedNavigationPath != null && mob.getNavigation().getPath() == ownedNavigationPath) {
             mob.getNavigation().stop();
         }
-        if (SoundAttractConfig.COMMON.enableSecondBrain.get() && swooping && arrived && !sampleAttempted
+        if (swooping && arrived && !sampleAttempted
                 && MobGroupManager.isEdgeMob(mob) && MobGroupManager.getLeader(mob) == assignedLeader
                 && mob.level().hasChunkAt(mob.blockPosition())) {
             sampleAttempted = true;
@@ -152,10 +160,34 @@ public final class AerialEdgeScoutGoal extends Goal {
         ownsNavigation = ownsNavigation && ownedNavigationPath != null;
     }
 
+    /** The ground below the scout, or null where it cannot land safely, so that it tries again elsewhere. */
     private Vec3 getSwoopDestination() {
-        BlockPos current = mob.blockPosition();
-        int groundY = mob.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, current.getX(), current.getZ());
-        return new Vec3(mob.getX(), groundY, mob.getZ());
+        BlockPos.MutableBlockPos pos = mob.blockPosition().mutable();
+        for (int i = 0; i <= MAX_DESCENT; i++, pos.move(0, -1, 0)) {
+            BlockState state = mob.level().getBlockState(pos);
+            if (!state.getFluidState().isEmpty() || state.is(BlockTags.FIRE) || state.is(BlockTags.CAMPFIRES)
+                    || state.is(Blocks.MAGMA_BLOCK) || state.is(Blocks.CACTUS)) return null;
+            if (isBlocked(pos)) return i == 0 ? null : new Vec3(mob.getX(), pos.getY() + 1, mob.getZ());
+        }
+        return null;
+    }
+
+    /** A height above the ground, or below a low ceiling, near the scout's own height. */
+    private Integer getPatrolY(double x, double z) {
+        BlockPos.MutableBlockPos pos = BlockPos.containing(x, mob.getY(), z).mutable();
+        if (!mob.level().hasChunkAt(pos)) return null;
+        for (int i = 0; isBlocked(pos); i++, pos.move(0, 1, 0)) {
+            if (i == MAX_CLIMB) return null;
+        }
+        for (int i = 0; i < MAX_DESCENT && !isBlocked(pos.below()); i++) pos.move(0, -1, 0);
+        // Leave a block of headroom.
+        for (int i = 0; i < PATROL_HEIGHT && !isBlocked(pos.above(2)); i++) pos.move(0, 1, 0);
+        return pos.getY();
+    }
+
+    private boolean isBlocked(BlockPos pos) {
+        BlockState state = mob.level().getBlockState(pos);
+        return !state.getFluidState().isEmpty() || !state.getCollisionShape(mob.level(), pos).isEmpty();
     }
 
     private Vec3 getSectorPatrolDestination(Mob leader) {
@@ -171,22 +203,24 @@ public final class AerialEdgeScoutGoal extends Goal {
         int sector = Math.floorMod((int) Math.floor(((angle + Math.PI) / (Math.PI * 2.0)) * sectorCount), sectorCount);
         double sectorWidth = (Math.PI * 2.0) / sectorCount;
         double sectorCenter = -Math.PI + (sector + 0.5) * sectorWidth;
-        patrolSide = !patrolSide;
         double patrolAngle = sectorCenter + sectorWidth * (patrolSide ? 0.25 : -0.25);
         double groupRadius = Math.max(2.0, SoundAttractConfig.COMMON.leaderGroupRadius.get());
-        radius = Math.max(2.0, Math.min(radius, groupRadius * 0.9));
+        // Move outward step by step to the edge of the group, then sweep the sector from side to side.
+        radius = Math.max(2.0, Math.min(radius + PATROL_STEP, groupRadius * 0.9));
 
-        double x = leader.getX() + Math.cos(patrolAngle) * radius;
-        double z = leader.getZ() + Math.sin(patrolAngle) * radius;
-        BlockPos targetChunkPos = BlockPos.containing(x, mob.getY(), z);
-        if (!mob.level().hasChunkAt(targetChunkPos)) {
-            return null;
-        }
-        return new Vec3(x, mob.getY(), z);
+        double moveX = leader.getX() + Math.cos(patrolAngle) * radius - mob.getX();
+        double moveZ = leader.getZ() + Math.sin(patrolAngle) * radius - mob.getZ();
+        double distance = Math.sqrt(moveX * moveX + moveZ * moveZ);
+        double part = distance <= PATROL_STEP ? 1.0 : PATROL_STEP / distance;
+        double x = mob.getX() + moveX * part;
+        double z = mob.getZ() + moveZ * part;
+        Integer y = getPatrolY(x, z);
+        if (part == 1.0 || y == null) patrolSide = !patrolSide;
+        return y == null ? null : new Vec3(x, y, z);
     }
 
-    private boolean canFollowScent() {
-        if (!SoundAttractConfig.COMMON.enableScentSystem.get()) {
+    private boolean canReportScent() {
+        if (!SoundAttractConfig.COMMON.enableSecondBrain.get() || !SoundAttractConfig.COMMON.enableScentSystem.get()) {
             return false;
         }
         List<? extends String> eligibleTypes = SoundAttractConfig.COMMON.scentEligibleMobs.get();
@@ -195,12 +229,13 @@ public final class AerialEdgeScoutGoal extends Goal {
     }
 
     private void sampleScentAtLanding() {
-        if (!canFollowScent() || !FollowScentGoal.tryConsumeScentScanBudget(mob)) return;
+        if (!canReportScent() || !FollowScentGoal.tryConsumeScentScanBudget(mob)) return;
         ScentManager manager = mob.level().getCapability(ScentManager.INSTANCE).orElse(null);
         if (manager == null) return;
         long now = mob.level().getGameTime();
-        long maxAge = SoundAttractConfig.COMMON.scentNodeDurationTicks.get();
-        double radius = SoundAttractConfig.COMMON.scentDetectionRadius.get();
+        double radius = com.example.soundattract.scents.MobSmell.range(mob);
+        if (radius <= 0.0) return;
+        long maxAge = com.example.soundattract.scents.MobSmell.maxAge(mob);
         ScentNode node = manager.findFreshPlayerScentAt(mob.blockPosition(), now, maxAge, radius);
         if (node == null) return;
         ClueDirector.reportScoutScent(mob, node);

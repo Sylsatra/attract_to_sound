@@ -221,8 +221,17 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
                         if (dimension == null) {
                             dimension = dimensionFor(snapshot, r.mobUuid());
                         }
+                        long revision = r.soundRevision();
+                        if (revision == -1) {
+                            for (WorkerScheduler.SoundScoreRequest request : snapshot) {
+                                if (request.mobUuid.equals(r.mobUuid())) {
+                                    revision = request.soundRevision;
+                                    break;
+                                }
+                            }
+                        }
                         this.soundResults.offer(new WorkerScheduler.SoundScoreResult(
-                                r.mobUuid(), r.soundId(), r.score(), dimension));
+                                r.mobUuid(), r.soundId(), r.score(), dimension, revision));
                     }
                 }
             }
@@ -450,7 +459,7 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
             return "null";
         }
         StringBuilder builder = new StringBuilder(512);
-        builder.append(bucket(req.mobX)).append('|')
+        builder.append(req.mobUuid).append('|').append(bucket(req.mobX)).append('|')
             .append(bucket(req.mobY)).append('|')
             .append(bucket(req.mobZ)).append('|')
             .append(req.currentTargetSoundId == null ? "" : req.currentTargetSoundId).append('|')

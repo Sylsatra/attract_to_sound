@@ -34,7 +34,7 @@ public class ScentManager {
     private static final int MAX_NODES_PER_CHUNK = 512;
     private static final int MAX_PERSISTED_CHUNKS = 4096;
     private static final int CLEANUP_CHUNKS_PER_PASS = 64;
-    private record AreaQueryKey(int chunkX, int chunkZ, long revision) {}
+    private record AreaQueryKey(int chunkX, int chunkZ, int chunks, long revision) {}
 
     private final Level level;
     private int scentCleanupCursor;
@@ -133,26 +133,41 @@ public class ScentManager {
 
 
     public List<ScentNode> getNodesInArea(ChunkPos centerChunk) {
+        return getNodesInArea(centerChunk, 16.0);
+    }
+
+    /** Scents in every chunk that a circle of this radius around a mob in the centre chunk can touch. */
+    public List<ScentNode> getNodesInArea(ChunkPos centerChunk, double radius) {
         if (centerChunk == null) {
             return List.of();
         }
-        AreaQueryKey key = new AreaQueryKey(centerChunk.x, centerChunk.z, revision);
-        return areaQueryCache.get(key, ignored -> collectNodesInArea(centerChunk));
+        int chunks = chunksAround(radius);
+        AreaQueryKey key = new AreaQueryKey(centerChunk.x, centerChunk.z, chunks, revision);
+        return areaQueryCache.get(key, ignored -> collectNodesInArea(centerChunk, chunks));
+    }
+
+    private static int chunksAround(double radius) {
+        return Math.max(1, (int) Math.ceil(Math.min(radius, MobSmell.MAX_RANGE) / 16.0));
     }
 
     @Nullable
     public ScentNode findFreshPlayerScentAt(BlockPos samplePosition, long now, long maxAge, double radius) {
         if (samplePosition == null || !Double.isFinite(radius) || radius < 0.0) return null;
-        ChunkPos chunk = new ChunkPos(samplePosition);
-        if (!level.isLoaded(chunk.getWorldPosition())) return null;
         double radiusSq = radius * radius;
         ScentNode best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
-        List<ConcurrentLinkedQueue<ScentNode>> nodeLists = new ArrayList<>(2);
-        ConcurrentLinkedQueue<ScentNode> stored = scentMap.get(chunk);
-        ConcurrentLinkedQueue<ScentNode> transientNodes = transientScentMap.get(chunk);
-        if (stored != null) nodeLists.add(stored);
-        if (transientNodes != null) nodeLists.add(transientNodes);
+        List<ConcurrentLinkedQueue<ScentNode>> nodeLists = new ArrayList<>();
+        int reach = (int) Math.ceil(radius);
+        for (int x = (samplePosition.getX() - reach) >> 4; x <= (samplePosition.getX() + reach) >> 4; x++) {
+            for (int z = (samplePosition.getZ() - reach) >> 4; z <= (samplePosition.getZ() + reach) >> 4; z++) {
+                ChunkPos chunk = new ChunkPos(x, z);
+                if (!level.isLoaded(chunk.getWorldPosition())) continue;
+                ConcurrentLinkedQueue<ScentNode> stored = scentMap.get(chunk);
+                ConcurrentLinkedQueue<ScentNode> transientNodes = transientScentMap.get(chunk);
+                if (stored != null) nodeLists.add(stored);
+                if (transientNodes != null) nodeLists.add(transientNodes);
+            }
+        }
         for (ConcurrentLinkedQueue<ScentNode> nodes : nodeLists) {
             for (ScentNode node : nodes) {
                 if (node.getOwnerUUID() == null || now < node.getTimestamp() || now - node.getTimestamp() > maxAge
@@ -169,11 +184,11 @@ public class ScentManager {
         return best;
     }
 
-    private List<ScentNode> collectNodesInArea(ChunkPos centerChunk) {
+    private List<ScentNode> collectNodesInArea(ChunkPos centerChunk, int chunks) {
         List<ScentNode> result = new ArrayList<>();
 
-        for (int x = -1; x <= 1; x++) {
-            for (int z = -1; z <= 1; z++) {
+        for (int x = -chunks; x <= chunks; x++) {
+            for (int z = -chunks; z <= chunks; z++) {
                 ChunkPos pos = new ChunkPos(centerChunk.x + x, centerChunk.z + z);
 
                 if (level.isLoaded(pos.getWorldPosition())) {
@@ -191,10 +206,11 @@ public class ScentManager {
         return List.copyOf(result);
     }
 
-    public void forEachNodeInArea(ChunkPos centerChunk, java.util.function.Consumer<ScentNode> consumer) {
+    public void forEachNodeInArea(ChunkPos centerChunk, double radius, java.util.function.Consumer<ScentNode> consumer) {
         if (centerChunk == null || consumer == null) return;
-        for (int x = -1; x <= 1; x++) {
-            for (int z = -1; z <= 1; z++) {
+        int chunks = chunksAround(radius);
+        for (int x = -chunks; x <= chunks; x++) {
+            for (int z = -chunks; z <= chunks; z++) {
                 ChunkPos pos = new ChunkPos(centerChunk.x + x, centerChunk.z + z);
                 if (!level.isLoaded(pos.getWorldPosition())) continue;
                 ConcurrentLinkedQueue<ScentNode> nodes = scentMap.get(pos);

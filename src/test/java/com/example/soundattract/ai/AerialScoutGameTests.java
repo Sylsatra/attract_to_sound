@@ -132,6 +132,8 @@ public final class AerialScoutGameTests {
                             + SoundAttractConfig.COMMON.scentEligibleMobs.get().contains("minecraft:parrot"));
                 }
                 if (phase[0] == 0 || phase[0] == 1 || phase[0] == 3) {
+                    // As its goals would do; an interest that is not renewed runs out when the server lags.
+                    if (phase[0] == 1) ClueDirector.registerInterest(leader);
                     if (phase[0] == 1 && ClueDirector.getActiveHint(leader) != null) {
                         ClueDirector.Hint hint = ClueDirector.getActiveHint(leader);
                         require(hint != null && hint.position().equals(landingPad),
@@ -306,6 +308,150 @@ public final class AerialScoutGameTests {
             }
             cleanup.run();
         });
+    }
+
+    @GameTest(template = "empty", batch = "scout_patrol")
+    public void patrolClimbsAndSweepsTheEdgeOfTheGroup(GameTestHelper helper) {
+        inScene(helper, scene -> {
+            Vec3 center = scene.leader.position();
+            Set<Boolean> sides = new java.util.HashSet<>();
+            for (int i = 0; i < 6; i++) {
+                Vec3 next = scene.nextDestination(false, Long.MAX_VALUE);
+                double height = next.y - scene.floorY;
+                require(height >= 6 && height <= 10, "a scout should patrol above the ground, but its height is " + height);
+                Path path = scene.scout.getNavigation().createPath(BlockPos.containing(next), 0);
+                require(path != null && path.canReach(), "the scout should be able to fly to " + next + " from " + scene.scout.position());
+                scene.scout.setPos(next);
+                if (i >= 2) sides.add((next.x - center.x) * scene.startZ > (next.z - center.z) * scene.startX);
+            }
+            double radius = Math.sqrt(scene.scout.position().subtract(center).multiply(1, 0, 1).lengthSqr());
+            require(radius > 8.5, "the scout should reach the edge of a group of radius 10, but got to " + radius);
+            require(sides.size() == 2, "the scout should sweep both sides of its sector");
+        });
+    }
+
+    @GameTest(template = "empty", batch = "scout_lava")
+    public void doesNotLandInLavaOrWater(GameTestHelper helper) {
+        inScene(helper, scene -> {
+            scene.scout.setPos(scene.scout.position().add(0, 6, 0));
+            for (var liquid : List.of(Blocks.LAVA, Blocks.WATER)) {
+                scene.level.setBlockAndUpdate(new BlockPos(scene.scout.getBlockX(), scene.floorY, scene.scout.getBlockZ()), liquid.defaultBlockState());
+                Vec3 next = scene.nextDestination(false);
+                require(next.y > scene.floorY + 2, "the scout should fly on instead of landing in " + liquid);
+            }
+            scene.level.setBlockAndUpdate(new BlockPos(scene.scout.getBlockX(), scene.floorY, scene.scout.getBlockZ()), Blocks.AIR.defaultBlockState());
+            require(scene.nextDestination(true).y == scene.floorY, "the scout should land on dry ground");
+        });
+    }
+
+    @GameTest(template = "empty", batch = "scout_roof")
+    public void landsUnderARoof(GameTestHelper helper) {
+        inScene(helper, scene -> {
+            for (BlockPos pos : BlockPos.betweenClosed(-14, 9, -14, 14, 9, 14)) {
+                scene.level.setBlockAndUpdate(pos.offset(scene.leader.getBlockX(), scene.floorY, scene.leader.getBlockZ()), Blocks.STONE.defaultBlockState());
+            }
+            scene.scout.setPos(scene.scout.position().add(0, 4, 0));
+            require(scene.nextDestination(true).y == scene.floorY, "the scout should land on the ground, not on the roof");
+            Vec3 patrol = scene.nextDestination(false, Long.MAX_VALUE);
+            require(patrol.y > scene.floorY + 4 && patrol.y < scene.floorY + 9, "the scout should patrol below the roof, not at " + patrol);
+        });
+    }
+
+    @GameTest(template = "empty", batch = "scout_scent")
+    public void smellsAcrossAChunkBorder(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        BlockPos landing = new BlockPos((origin.getX() | 15), origin.getY() + 2, origin.getZ());
+        ScentManager manager = level.getCapability(ScentManager.INSTANCE).orElseThrow(IllegalStateException::new);
+        long now = level.getGameTime();
+        ScentNode near = new ScentNode(Vec3.atCenterOf(landing.east(3)), now, 1.0F, UUID.randomUUID(), ScentSourceType.PLAYER_WALK);
+        level.getChunk(landing.east(3));
+        manager.addScentNode(near);
+        ScentNode found = manager.findFreshPlayerScentAt(landing, now, 1200, 8.0);
+        ScentNode tooFar = manager.findFreshPlayerScentAt(landing, now, 1200, 2.0);
+        helper.assertTrue(found != null && found.getOwnerUUID().equals(near.getOwnerUUID()), "a scent 3 blocks away in the next chunk should be found");
+        helper.assertTrue(tooFar == null, "a scent outside the radius should not be found");
+        helper.succeed();
+    }
+
+    private interface SceneTest {
+        void run(Scene scene) throws Exception;
+    }
+
+    /** A leader on flat ground, with a scout standing 4 blocks away in a group of radius 10. */
+    private static final class Scene {
+        final net.minecraft.server.level.ServerLevel level;
+        final Mob leader;
+        final Mob scout;
+        final AerialEdgeScoutGoal goal;
+        final int floorY;
+        final double startX;
+        final double startZ;
+
+        Scene(GameTestHelper helper) {
+            level = helper.getLevel();
+            BlockPos center = helper.absolutePos(new BlockPos(16, 100, 16));
+            floorY = center.getY();
+            for (BlockPos pos : BlockPos.betweenClosed(-14, -1, -14, 14, 14, 14)) {
+                level.setBlock(center.offset(pos), (pos.getY() < 0 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 2);
+            }
+            leader = helper.spawn(EntityType.ZOMBIE, 16, 100, 16);
+            scout = helper.spawn(EntityType.PARROT, 19, 100, 18);
+            scout.setNoGravity(true);
+            removeGoals(leader);
+            removeGoals(scout);
+            startX = scout.getX() - leader.getX();
+            startZ = scout.getZ() - leader.getZ();
+            goal = new AerialEdgeScoutGoal(scout);
+        }
+
+        Vec3 nextDestination(boolean swoop) throws Exception {
+            return nextDestination(swoop, 0L);
+        }
+
+        /** Lets the scout choose where to go next; {@code swoop} is what it should choose. */
+        Vec3 nextDestination(boolean swoop, long nextSwoopTick) throws Exception {
+            setGroup(leader, List.of(scout));
+            Field field = AerialEdgeScoutGoal.class.getDeclaredField("initialized");
+            field.setAccessible(true);
+            field.setBoolean(goal, true);
+            setSwoopSchedule(goal, 0L);
+            field = AerialEdgeScoutGoal.class.getDeclaredField("nextSwoopTick");
+            field.setAccessible(true);
+            field.setLong(goal, nextSwoopTick);
+            require(goal.canUse(), "the scout should have somewhere to go from " + scout.position());
+            require(field(goal, "swooping") == swoop, swoop ? "the scout should land" : "the scout should not land here");
+            return (Vec3) fieldValue(goal, "destination");
+        }
+    }
+
+    private static void inScene(GameTestHelper helper, SceneTest test) {
+        var config = SoundAttractConfig.COMMON;
+        boolean brain = config.enableSecondBrain.get();
+        boolean smartEdge = config.edgeMobSmartBehavior.get();
+        boolean scent = config.enableScentSystem.get();
+        double radius = config.leaderGroupRadius.get();
+        List<? extends String> eligible = config.scentEligibleMobs.get();
+        Scene scene = new Scene(helper);
+        try {
+            config.enableSecondBrain.set(true);
+            config.edgeMobSmartBehavior.set(true);
+            config.enableScentSystem.set(true);
+            config.leaderGroupRadius.set(10.0);
+            config.scentEligibleMobs.set(List.of("minecraft:parrot"));
+            test.run(scene);
+        } catch (Throwable failure) {
+            throw new net.minecraft.gametest.framework.GameTestAssertException(String.valueOf(failure.getMessage()));
+        } finally {
+            config.enableSecondBrain.set(brain);
+            config.edgeMobSmartBehavior.set(smartEdge);
+            config.enableScentSystem.set(scent);
+            config.leaderGroupRadius.set(radius);
+            config.scentEligibleMobs.set(eligible);
+            scene.leader.discard();
+            scene.scout.discard();
+        }
+        helper.succeed();
     }
 
     private static void setGroup(Mob leader, List<Mob> followers) throws Exception {

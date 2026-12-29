@@ -321,7 +321,7 @@ public final class HazardClassifier {
         long previous = LAST_METRICS_TICK.get();
         if (previous != Long.MIN_VALUE && now - previous < 200L) return;
         if (!LAST_METRICS_TICK.compareAndSet(previous, now)) return;
-        SoundAttractMod.LOGGER.info("[HazardClassifier] 200t requests={} recentHits={} cacheHits={} misses={} uncachedUs={}",
+        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, "[HazardClassifier] 200t requests={} recentHits={} cacheHits={} misses={} uncachedUs={}",
                 CLASSIFY_REQUESTS.sumThenReset(), RECENT_CACHE_HITS.sumThenReset(), CAFFEINE_CACHE_HITS.sumThenReset(),
                 CACHE_MISSES.sumThenReset(), UNCACHED_NANOS.sumThenReset() / 1_000L);
     }

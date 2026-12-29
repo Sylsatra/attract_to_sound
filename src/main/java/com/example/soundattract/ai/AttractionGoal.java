@@ -33,6 +33,8 @@ public class AttractionGoal extends Goal {
     private SoundTracker.SoundRecord soundResultCache = null;
     private long cacheTick = -1L;
     private long soundViewRevision = -1L;
+    private double cachedHearingScale = 1;
+    private java.util.List<com.example.soundattract.perception.SoundResponses.Rule> cachedResponses = java.util.List.of();
     private boolean scanBudgetGrantedForCurrentCall;
     private long lastMoveToTick = -1L;
     private BlockPos lastMoveToTarget = null;
@@ -83,7 +85,8 @@ public class AttractionGoal extends Goal {
 
     private boolean hasSoundAttractionPolicy() {
         return SoundAttractionEvents.getCachedAttractedEntityTypes().contains(this.mob.getType())
-                || SoundAttractConfig.getMatchingProfile(this.mob) != null;
+                || SoundAttractConfig.getMatchingProfile(this.mob) != null
+                || com.example.soundattract.perception.SoundResponses.hasAttractionProfile(this.mob.getType());
     }
 
     private double getArrivalDistance() {
@@ -97,6 +100,7 @@ public class AttractionGoal extends Goal {
 
     @Override
     public boolean canUse() {
+        if (!com.example.soundattract.integration.WatdMovementBridge.canScan(this.mob)) return false;
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return false;
         }
@@ -139,7 +143,7 @@ public class AttractionGoal extends Goal {
         if (!hasCurrentScan && !CueScanBudget.tryAcquire(this.mob)) {
             return false;
         }
-        scanCooldownCounter = scanCooldownTicks();
+        scanCooldownCounter = Math.max(0, scanCooldownTicks() - Math.floorMod(mob.getUUID().hashCode(), 3));
 
         SoundTracker.SoundRecord newSound;
         scanBudgetGrantedForCurrentCall = true;
@@ -154,7 +158,7 @@ public class AttractionGoal extends Goal {
 
         if (SoundAttractConfig.COMMON.scentOverrideSoundPriority.get()) {
             int maxAge = SoundAttractConfig.COMMON.arrowScentNodeDurationTicks.get();
-            double radius = SoundAttractConfig.COMMON.scentDetectionRadius.get();
+            double radius = com.example.soundattract.scents.MobSmell.range(this.mob);
             com.example.soundattract.util.ScentQueryCache.Result scent =
                 com.example.soundattract.util.ScentQueryHelper.computeFreshScentInfo(this.mob, maxAge, radius);
             if (scent != null && scent.hasFresh()) {
@@ -162,14 +166,14 @@ public class AttractionGoal extends Goal {
                 double multiplier = SoundAttractConfig.COMMON.scentVsSoundHybridMultiplier.get();
                 if (newSound.weight < threshold) {
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                        SoundAttractMod.LOGGER.info("[AttractionGoal] Scent overrides low-weight sound ({} < {}) for {}",
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[AttractionGoal] Scent overrides low-weight sound ({} < {}) for {}",
                                 newSound.weight, threshold, this.mob.getName().getString());
                     }
                     return false;
                 }
                 if (newSound.weight < scent.strongestStrength() * multiplier) {
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                        SoundAttractMod.LOGGER.info("[AttractionGoal] Scent strength {} beats sound weight {} for {}",
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[AttractionGoal] Scent strength {} beats sound weight {} for {}",
                                 scent.strongestStrength(), newSound.weight, this.mob.getName().getString());
                     }
                     return false;
@@ -177,11 +181,13 @@ public class AttractionGoal extends Goal {
             }
         }
 
+        if (com.example.soundattract.integration.WatdMovementBridge.offer(this.mob, newSound.pos)) return false;
+
         if (this.mob.getTarget() != null && this.mob.getTarget().isAlive()) {
             double threshold = SoundAttractConfig.COMMON.highSoundWeightTargetOverride.get();
             if (threshold > 0 && newSound.weight >= threshold && isEligibleForOverride()) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                    SoundAttractMod.LOGGER.info("[AttractionGoal] Mob {} dropping target for high-weight sound ({}).", this.mob.getName().getString(), newSound.weight);
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[AttractionGoal] Mob {} dropping target for high-weight sound ({}).", this.mob.getName().getString(), newSound.weight);
                 }
                 this.mob.setTarget(null);
                 this.highWeightOverrideActive = true;
@@ -193,7 +199,7 @@ public class AttractionGoal extends Goal {
         }
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-            SoundAttractMod.LOGGER.info(
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                     "[AttractionGoal] Mob {} found sound: pos={}, range={}, weight={}",
                     mob.getName().getString(),
                     newSound.pos,
@@ -209,6 +215,7 @@ public class AttractionGoal extends Goal {
 
     @Override
     public boolean canContinueToUse() {
+        if (com.example.soundattract.integration.WatdMovementBridge.managed(this.mob)) return false;
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return false;
         }
@@ -267,7 +274,7 @@ public class AttractionGoal extends Goal {
         double switchRatio = SoundAttractConfig.COMMON.soundSwitchRatio.get();
         if (bestSoundNow.weight > this.currentTargetWeight * switchRatio) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                SoundAttractMod.LOGGER.info("[AttractionGoal] Mob {} is switching from target {} (weight {}) to {} (weight {})", mob.getName().getString(), this.targetSoundPos, this.currentTargetWeight, bestSoundNow.pos, bestSoundNow.weight);
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[AttractionGoal] Mob {} is switching from target {} (weight {}) to {} (weight {})", mob.getName().getString(), this.targetSoundPos, this.currentTargetWeight, bestSoundNow.pos, bestSoundNow.weight);
             }
             return false;
         }
@@ -288,6 +295,14 @@ public class AttractionGoal extends Goal {
     }
 
     private SoundTracker.SoundRecord getCachedNearestSound(boolean budgetGranted) {
+        double hearingScale = com.example.soundattract.perception.PerceptionProfiles.hearing(this.mob);
+        var responses = com.example.soundattract.perception.SoundResponses.active(this.mob);
+        if (Double.compare(hearingScale, this.cachedHearingScale) != 0 || !responses.equals(this.cachedResponses)) {
+            this.cacheTick = -1;
+            this.soundResultCache = null;
+            this.cachedSound = null;
+            this.cachedResponses = responses;
+        }
         long currentTick = this.mob.level().getGameTime();
         long currentSoundRevision = SoundTracker.getSoundViewRevision(
                 this.mob.level().dimension().location().toString());
@@ -303,6 +318,7 @@ public class AttractionGoal extends Goal {
         }
 
         this.cacheTick = currentTick;
+        this.cachedHearingScale = hearingScale;
 
         this.soundResultCache = SoundTracker.findNearestSound(
             this.mob,
@@ -320,6 +336,7 @@ public class AttractionGoal extends Goal {
 
     @Override
     public void stop() {
+        com.example.soundattract.integration.GoalRouteAdapter.cancel(mob, this);
         if (!CombatTargetGuard.hasLiveTarget(this.mob)) this.mob.getNavigation().stop();
         this.targetSoundPos = null;
         this.currentTargetWeight = -1.0;
@@ -333,12 +350,13 @@ public class AttractionGoal extends Goal {
         this.lastMoveToTarget = null;
         this.highWeightOverrideActive = false;
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-            SoundAttractMod.LOGGER.info("AttractionGoal stop: " + mob.getName().getString());
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "AttractionGoal stop: " + mob.getName().getString());
         }
     }
 
     @Override
     public void tick() {
+        if (com.example.soundattract.integration.GoalRouteAdapter.enabled()) com.example.soundattract.integration.GoalRouteAdapter.advance(mob, this, path -> com.example.soundattract.pathfinding.PursuitMoveExecutor.isPathSafe(mob, path));
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return;
         }
@@ -353,7 +371,7 @@ public class AttractionGoal extends Goal {
                 if (bestPossibleSound.weight > this.cachedSound.weight * switchRatio) {
 
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                        SoundAttractMod.LOGGER.info("[AttractionGoal] Mining mob {} found a better sound ({} > {}). Stopping block breaking.", this.mob.getName().getString(), bestPossibleSound.weight, this.cachedSound.weight);
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[AttractionGoal] Mining mob {} found a better sound ({} > {}). Stopping block breaking.", this.mob.getName().getString(), bestPossibleSound.weight, this.cachedSound.weight);
                     }
                     BlockBreakerManager.scheduleRemove(this.mob, this.blockBreakerGoal);
                     this.blockBreakerGoal = null;
@@ -395,7 +413,7 @@ public class AttractionGoal extends Goal {
         }
         if (targetSoundPos == null) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                SoundAttractMod.LOGGER.info(
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                         "AttractionGoal tick: targetSoundPos is null for "
                         + mob.getName().getString() + ", goal will likely stop."
                 );
@@ -438,7 +456,7 @@ public class AttractionGoal extends Goal {
         if (stuckTicks >= 40 && SoundAttractConfig.COMMON.enableBlockBreaking.get()) {
 
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION) && stuckTicks == 40) {
-                SoundAttractMod.LOGGER.info("[AttractionGoal DEBUG] Mob {} truly stuck. stuckTicks: {}, navigation.isStuck(): {}", mob.getName().getString(), stuckTicks, this.mob.getNavigation().isStuck());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[AttractionGoal DEBUG] Mob {} truly stuck. stuckTicks: {}, navigation.isStuck(): {}", mob.getName().getString(), stuckTicks, this.mob.getNavigation().isStuck());
             }
 
             if (this.blockBreakerGoal == null) {
@@ -455,7 +473,7 @@ public class AttractionGoal extends Goal {
 
                             if (this.blockBreakerGoal == null) {
                                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                                    SoundAttractMod.LOGGER.info("[AttractionGoal] Mob {} navigation is DONE and it's far from its goal. Deploying BlockBreakerPosGoal.", mob.getName().getString());
+                                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[AttractionGoal] Mob {} navigation is DONE and it's far from its goal. Deploying BlockBreakerPosGoal.", mob.getName().getString());
                                 }
 
                                 double timeMultiplier = SoundAttractConfig.COMMON.blockBreakingTimeMultiplier.get();
@@ -489,7 +507,7 @@ public class AttractionGoal extends Goal {
         SoundTracker.SoundRecord currentPursuedSound = this.cachedSound;
         if (currentPursuedSound == null || !currentPursuedSound.pos.equals(this.targetSoundPos)) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                SoundAttractMod.LOGGER.info(
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                         "AttractionGoal tick: Cached sound mismatch for {} during expiration check. Target: {}, Cached: {}",
                         mob.getName().getString(),
                         targetSoundPos,
@@ -501,7 +519,7 @@ public class AttractionGoal extends Goal {
 
         if (currentPursuedSound == null || currentPursuedSound.ticksRemaining <= 0) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                SoundAttractMod.LOGGER.info(
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                         "AttractionGoal tick: Sound at " + targetSoundPos
                         + " (from cache) expired or removed for " + mob.getName().getString()
                 );
@@ -516,8 +534,9 @@ public class AttractionGoal extends Goal {
         boolean navDone = this.mob.getNavigation().isDone();
         boolean shouldRecalc = targetChanged || navDone || cooldownElapsed || this.mob.getNavigation().isStuck();
         if (shouldRecalc && this.targetSoundPos != null) {
-            com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(
-                    this.mob, Vec3.atCenterOf(targetSoundPos), this.moveSpeed);
+            if (com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(
+                    this.mob, Vec3.atCenterOf(targetSoundPos), this.moveSpeed))
+                com.example.soundattract.integration.GoalRouteAdapter.request(mob, this, this.moveSpeed);
             this.lastMoveToTick = nowTick;
             this.lastMoveToTarget = this.targetSoundPos;
         }
@@ -528,7 +547,7 @@ public class AttractionGoal extends Goal {
                 if (pursuingSoundTicksRemaining <= 0) {
                     isPursuingSound = false;
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                        SoundAttractMod.LOGGER.info(
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                 "AttractionGoal tick: " + mob.getName().getString()
                                 + " pursuit timer expired. Will re-evaluate sounds."
                         );
@@ -542,7 +561,7 @@ public class AttractionGoal extends Goal {
         if (mob.position().distanceToSqr(Vec3.atCenterOf(targetSoundPos))
                 < getArrivalDistance() * getArrivalDistance()) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                SoundAttractMod.LOGGER.info(
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                         "AttractionGoal tick: " + mob.getName().getString()
                         + " arrived at " + targetSoundPos
                         + ". Scan cooldown will apply if it re-evaluates canUse."

@@ -591,6 +591,7 @@ public final class ClueDirector {
         BlockPos mobPosition = mob.blockPosition();
         CellKey best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
+        double smell = -1.0;
         int cursor = interest.cellCursor;
         int originX = mobPosition.getX() >> 4;
         int originZ = mobPosition.getZ() >> 4;
@@ -612,7 +613,13 @@ public final class ClueDirector {
                 Backoff backoff = interest.backoffs == null ? null : interest.backoffs.get(key);
                 if (backoff != null && backoff.revision() == clue.revision() && backoff.deadline() > now) continue;
                 double distance = mobPosition.distSqr(clue.position());
-                double rangeSq = clue.range() * clue.range();
+                double range = clue.range();
+                if (key.type() == Type.SCENT) {
+                    if (smell < 0.0) smell = com.example.soundattract.scents.MobSmell.range(mob)
+                            / SoundAttractConfig.COMMON.scentDetectionRadius.get();
+                    range = Math.min(range * smell, LOCAL_RANGE);
+                }
+                double rangeSq = range * range;
                 if (distance > rangeSq) {
                     rangeRejected++;
                     continue;

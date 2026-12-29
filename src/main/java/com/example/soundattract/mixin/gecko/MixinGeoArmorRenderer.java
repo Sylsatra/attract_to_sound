@@ -44,7 +44,8 @@ public abstract class MixinGeoArmorRenderer<T extends net.minecraft.world.item.I
         if (!(entity instanceof LivingEntity living)) {
              return;
         }
-        if (living.isInvisible() && com.example.soundattract.config.SoundAttractConfig.shouldHideWornGearWhileInvisible()) return;
+        if (living.isInvisible() && !com.example.soundattract.client.FromTheFogVisualCompat.shouldKeepInvisibleEquipment(living)
+                && com.example.soundattract.config.SoundAttractConfig.shouldHideWornGearWhileInvisible()) return;
 
         ItemStack stack = getCurrentStack();
         if (stack.isEmpty() || !stack.hasTag()) {
@@ -63,10 +64,10 @@ public abstract class MixinGeoArmorRenderer<T extends net.minecraft.world.item.I
             com.example.soundattract.camo.ArmorValidationTracker.markSlotValidated(living, getCurrentSlot());
 
             float strength = blended.strength() * 2.0f;
-            if (strength > 0.05f) {
+            com.example.soundattract.camo.CamoLODUtil.LODResult lod = com.example.soundattract.camo.CamoLODUtil.getLOD(living);
+            if (strength > 0.05f && lod.shouldRender()) {
                 int color = blended.color().get();
 
-                com.example.soundattract.camo.CamoLODUtil.LODResult lod = com.example.soundattract.camo.CamoLODUtil.getLOD(living);
                 ResourceLocation smudgeTex = com.example.soundattract.camo.CamoTextureGenerator.getOrCreateSmudge(
                     blended.seed(),
                     color,

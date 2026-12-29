@@ -110,7 +110,7 @@ public abstract class CustomNpcsEntityAIMovingPathMixin extends Goal {
                 );
                 result = sr != null;
                 if (result && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    com.example.soundattract.SoundAttractMod.LOGGER.info("[CustomNPCs] Interrupting Return To Start for {} due to sound at {}",
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Interrupting Return To Start for {} due to sound at {}",
                         mob.getName().getString(), sr != null ? sr.pos : "unknown");
                 }
             } catch (Throwable ignored) {

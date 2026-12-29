@@ -36,6 +36,8 @@ final class WallProfileScanner {
     static final int MAX_LOGICAL_FALLBACK_RAYS = 48;
     private static final int MAX_SHAPE_CACHE_ENTRIES = 4096;
     private static final int SHAPE_CACHE_TTL_TICKS = 200;
+    private static Map<?, ?> lastExpiredCache;
+    private static long lastExpiryTick;
     private static final int REFINE_CURSOR_TTL_TICKS = 200;
     private static final int REFINE_CURSOR_MAX_ENTRIES = 256;
     private static final double[] VERTICAL_PITCHES = {-1.0D, -0.5D, 0.0D, 0.5D, 1.0D};
@@ -562,6 +564,7 @@ final class WallProfileScanner {
         private final int maxHorizontalDistance;
         private final int maxVerticalDistance;
         private final int offsetsPerLayer;
+        private final it.unimi.dsi.fastutil.longs.LongOpenHashSet seen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
         private boolean canonicalPending;
         private int distance = 1;
         private int vertical;
@@ -588,13 +591,9 @@ final class WallProfileScanner {
                 return canonical;
             }
             while (distance <= maxHorizontalDistance) {
-                if (offsetsPerLayer == 7 && distance == 2 && (offsetIndex == 5 || offsetIndex == 6)) {
-                    advanceOffset();
-                    continue;
-                }
                 BlockPos candidate = currentOffset();
                 advanceOffset();
-                if (!candidate.equals(canonical)) return candidate;
+                if (!candidate.equals(canonical) && seen.add(candidate.asLong())) return candidate;
             }
             return endOfData();
         }
@@ -626,6 +625,11 @@ final class WallProfileScanner {
                 distance++;
             }
         }
+    }
+
+    /** Which way {@link #exteriorLandingCandidates} searches for a ray with this direction. */
+    static int landingSide(Vec3 rayDirection) {
+        return rayDirection == null ? -1 : (directionSign(rayDirection.x) + 1) * 3 + directionSign(rayDirection.z) + 1;
     }
 
     private static int directionSign(double value) {
@@ -740,10 +744,21 @@ final class WallProfileScanner {
         if (level == null || cell == null) {
             return CollisionKind.UNKNOWN;
         }
-        return projectVoidExposure(cell, level::isLoaded, level::getBlockState,
-                (probeCell, state) -> state != null
-                        && state.getFluidState().isEmpty()
-                        && state.getCollisionShape(level, probeCell, CollisionContext.empty()).isEmpty());
+        if (!level.isLoaded(cell)) return CollisionKind.UNLOADED_BOUNDARY;
+        if (!isOpenAir(level, cell)) return CollisionKind.NONE;
+        BlockPos.MutableBlockPos below = cell.mutable();
+        for (int depth = 1; depth <= 4; depth++) {
+            below.move(net.minecraft.core.Direction.DOWN);
+            if (!level.isLoaded(below)) return CollisionKind.UNKNOWN;
+            if (!isOpenAir(level, below)) return CollisionKind.NONE;
+        }
+        return CollisionKind.VOID_EXPOSED;
+    }
+
+    private static boolean isOpenAir(ServerLevel level, BlockPos cell) {
+        BlockState state = level.getBlockState(cell);
+        return state.isAir() || state.getFluidState().isEmpty()
+                && state.getCollisionShape(level, cell, CollisionContext.empty()).isEmpty();
     }
 
     static CollisionKind projectVoidExposure(BlockPos cell, Predicate<BlockPos> loaded,
@@ -1062,6 +1077,16 @@ final class WallProfileScanner {
                 + state.getFluidState().getType() + ":" + shape.isEmpty();
     }
 
+    /** Everything {@link #stateFingerprint} is made of, without spelling it out; null if the block is not loaded. */
+    record CellLook(BlockState state, CollisionKind kind, boolean empty) {
+        static CellLook at(ServerLevel level, BlockPos cell) {
+            if (level == null || cell == null || !level.isLoaded(cell)) return null;
+            BlockState state = level.getBlockState(cell);
+            return new CellLook(state, classifyCollision(level, cell),
+                    state.getCollisionShape(level, cell, CollisionContext.empty()).isEmpty());
+        }
+    }
+
     static int shapeCacheSize(ResourceLocation dimension) {
         synchronized (SHAPE_CACHE) {
             LinkedHashMap<ShapeCacheKey, ShapeCacheEntry> cache = SHAPE_CACHE.get(dimension);
@@ -1086,6 +1111,10 @@ final class WallProfileScanner {
     }
 
     private static void expireShapeCache(LinkedHashMap<ShapeCacheKey, ShapeCacheEntry> cache, long now) {
+        // Entries always outlive the tick that adds them, so once per tick finds everything there is to find.
+        if (lastExpiredCache == cache && lastExpiryTick == now) return;
+        lastExpiredCache = cache;
+        lastExpiryTick = now;
         cache.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
     }
 

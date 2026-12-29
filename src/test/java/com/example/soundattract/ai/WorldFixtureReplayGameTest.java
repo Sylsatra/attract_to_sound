@@ -15,6 +15,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 
 import java.io.InputStream;
@@ -69,7 +70,7 @@ public final class WorldFixtureReplayGameTest {
         }
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
-                helper.setBlock(new BlockPos(x - minX + 1, 0, z - minZ + 1), Blocks.STONE.defaultBlockState());
+                replayLevel.setBlockAndUpdate(new BlockPos(x - minX + 1, 0, z - minZ + 1), Blocks.STONE.defaultBlockState());
             }
         }
         for (Mob mob : new ArrayList<>(replayLevel.getEntitiesOfClass(Mob.class,
@@ -79,8 +80,9 @@ public final class WorldFixtureReplayGameTest {
         for (int x = 1; x <= maxX - minX + 1; x++) {
             for (int y = 1; y <= 31; y++) {
                 for (int z = 1; z <= maxZ - minZ + 1; z++) {
-                    if (replayLevel.getBlockState(new BlockPos(x, y, z)).isAir()) {
-                        replayLevel.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), 3);
+                    BlockPos position = new BlockPos(x, y, z);
+                    if (!replayLevel.getBlockState(position).isAir()) {
+                        replayLevel.setBlockAndUpdate(position, Blocks.AIR.defaultBlockState());
                     }
                 }
             }
@@ -92,10 +94,10 @@ public final class WorldFixtureReplayGameTest {
         int placed = 0;
         List<BlockPos> candidates = new ArrayList<>();
         for (BlockEntry entry : fixture.blocks) {
-            Block block = BuiltInRegistries.BLOCK.get(new ResourceLocation(entry.state));
+            Block block = BuiltInRegistries.BLOCK.get(ResourceLocation.parse(entry.state));
             if (block == Blocks.AIR) continue;
             BlockPos position = new BlockPos(entry.pos[0] - minX + 1, entry.pos[1] - minY + 1, entry.pos[2] - minZ + 1);
-            helper.setBlock(position, applyProperties(block, entry.properties));
+            replayLevel.setBlockAndUpdate(position, applyProperties(block, entry.properties));
             if (!entry.state.equals("minecraft:command_block") && !entry.state.equals("minecraft:redstone_wire")
                     && !entry.state.equals("minecraft:repeater") && !entry.state.equals("minecraft:redstone_wall_torch")) {
                 candidates.add(position);
@@ -124,7 +126,7 @@ public final class WorldFixtureReplayGameTest {
             }
             replayLevel.setBlock(new BlockPos(7, 16, 16), Blocks.STONE.defaultBlockState(), 3);
         }
-        Zombie worker = helper.spawn(EntityType.ZOMBIE, player.getX(), player.getY(), player.getZ());
+        Zombie worker = spawnWorkerAt(replayLevel, Vec3.atBottomCenterOf(player));
         worker.setPersistenceRequired();
         worker.setNoGravity(true);
         worker.noPhysics = true;
@@ -187,8 +189,7 @@ public final class WorldFixtureReplayGameTest {
                     replayX = replayPosition.x;
                     double replayY = replayPosition.y;
                     replayZ = replayPosition.z;
-                    Mob mob = helper.spawn(EntityType.ZOMBIE,
-                            (float) replayX, (float) replayY, (float) replayZ);
+                    Mob mob = spawnWorkerAt(level, new Vec3(replayX, replayY, replayZ));
                     mob.setPersistenceRequired();
                     mob.setNoGravity(true);
                     mob.noPhysics = true;
@@ -303,6 +304,12 @@ public final class WorldFixtureReplayGameTest {
     }
 
     private static void stabilizeLowerEndpointAfterObservation(ServerLevel level) {
+        for (int x = 2; x <= 6; x++) {
+            for (int z = 15; z <= 19; z++) {
+                level.setBlock(new BlockPos(x, 9, z), Blocks.STONE.defaultBlockState(), 3);
+                level.setBlock(new BlockPos(x, 10, z), Blocks.STONE.defaultBlockState(), 3);
+            }
+        }
         for (int x = 4; x <= 10; x++) {
             for (int z = 13; z <= 19; z++) {
                 level.setBlock(new BlockPos(x, 17, z), Blocks.AIR.defaultBlockState(), 3);
@@ -447,6 +454,14 @@ public final class WorldFixtureReplayGameTest {
         } catch (Exception exception) {
             throw new IllegalStateException("cannot load fixture " + resource, exception);
         }
+    }
+
+    private static Zombie spawnWorkerAt(ServerLevel level, Vec3 position) {
+        Zombie worker = EntityType.ZOMBIE.create(level);
+        if (worker == null) throw new AssertionError("could not create replay worker at " + position);
+        worker.moveTo(position.x, position.y, position.z, 0.0F, 0.0F);
+        if (!level.addFreshEntity(worker)) throw new AssertionError("could not add replay worker at " + position);
+        return worker;
     }
 
     private static final class Fixture {

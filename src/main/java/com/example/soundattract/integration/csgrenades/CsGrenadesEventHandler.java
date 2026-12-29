@@ -300,6 +300,9 @@ public class CsGrenadesEventHandler {
         }
 
         Entity source = event.getSource().getEntity();
+        if (!isCsFireGrenade(source)) {
+            source = event.getSource().getDirectEntity();
+        }
         if (!isCsFireGrenade(source) || !(event.getEntity() instanceof PathfinderMob mob) || mob.fireImmune()) {
             return;
         }

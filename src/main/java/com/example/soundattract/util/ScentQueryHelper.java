@@ -38,7 +38,7 @@ public class ScentQueryHelper {
 
                 double[] strongest = {0.0};
                 boolean[] anyFresh = {false};
-                manager.forEachNodeInArea(new ChunkPos(mob.blockPosition()), node -> {
+                manager.forEachNodeInArea(new ChunkPos(mob.blockPosition()), radius, node -> {
                     if (node == null) return;
                     Vec3 np = node.getPosition();
                     if (np == null) return;

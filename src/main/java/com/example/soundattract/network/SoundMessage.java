@@ -127,13 +127,14 @@ public class SoundMessage {
                 com.example.soundattract.ai.LivingWallCoordinator.recordCombatThreat(preSender.serverLevel(), preSender);
             }
             if (!SoundAttractConfig.SOUND_ID_WHITELIST_CACHE.isEmpty()
+                    && !com.example.soundattract.perception.SoundResponses.recognizes(loc)
                     && (loc == null || !SoundAttractConfig.SOUND_ID_WHITELIST_CACHE.contains(loc))
                     && !msg.soundId.equals(VOICE_CHAT_SOUND_ID)
                     && !msg.soundId.equals(POINT_BLANK_SOUND_ID)
                     && !isIntegration) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_TRACKING)
                         && DROPPED_SOUND_LOG_CACHE.asMap().putIfAbsent(msg.dimension + ":" + loc, Boolean.TRUE) == null) {
-                    SoundAttractMod.LOGGER.info("[SoundMessage] Dropping sound {} because it is not in whitelist (dim={})", loc, msg.dimension);
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_TRACKING, "[SoundMessage] Dropping sound {} because it is not in whitelist (dim={})", loc, msg.dimension);
                 }
                 if (ctx != null && ctx.get() != null) ctx.get().setPacketHandled(true);
                 return;
@@ -178,7 +179,7 @@ public class SoundMessage {
                     Double w = SoundAttractConfig.PLAYER_ACTION_WEIGHTS_CACHE.get(msg.action);
                     if (r == null || w == null) {
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_TRACKING)) {
-                            SoundAttractMod.LOGGER.info("[SoundMessage] Unknown action {}, dropping", msg.action);
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_TRACKING, "[SoundMessage] Unknown action {}, dropping", msg.action);
                         }
                         return;
                     }
@@ -205,7 +206,7 @@ public class SoundMessage {
                             SoundAttractConfig.SOUND_DEFAULT_ENTRIES_CACHE.get(msg.soundId);
                     if (def == null) {
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_TRACKING)) {
-                            SoundAttractMod.LOGGER.info("[SoundMessage] No default entry for {}, dropping", msg.soundId);
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_TRACKING, "[SoundMessage] No default entry for {}, dropping", msg.soundId);
                         }
                         return;
                     }
@@ -216,7 +217,7 @@ public class SoundMessage {
                 range = Math.min(range, SoundAttractConfig.SERVER.maxClientSoundRange.get());
 
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_TRACKING)) {
-                    SoundAttractMod.LOGGER.info(
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_TRACKING, 
                             "[SoundMessage] resolved soundId={} action={} whispering={} intensity01={} -> range={} weight={}",
                             msg.soundId, msg.action, msg.whispering, msg.intensity01, range, weight);
                 }

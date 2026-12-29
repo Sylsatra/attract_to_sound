@@ -64,7 +64,7 @@ public class ScentEvents {
         lastScentTime.putAll(oldObj2);
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-            SoundAttractMod.LOGGER.info("[ScentEvents] Initialized Caffeine memory caches (max {}, {} mins)", max, mins);
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[ScentEvents] Initialized Caffeine memory caches (max {}, {} mins)", max, mins);
         }
     }
 
@@ -106,7 +106,7 @@ public class ScentEvents {
 
         if (distSq >= intervalSq) {
             float durationMod = ScentBiomeModifier.getDurationModifier(player.level(), player.blockPosition());
-            float baseStrength = 1.0f;
+            float baseStrength = durationMod;
 
 
             double blockFactor = player.getCapability(com.example.soundattract.camo.CamouflageCapability.INSTANCE)
@@ -120,7 +120,7 @@ public class ScentEvents {
 
             if (baseStrength <= 0.05f) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-                    SoundAttractMod.LOGGER.info("[ScentEvents] Scent for player {} fully blocked by camouflage.", player.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[ScentEvents] Scent for player {} fully blocked by camouflage.", player.getName().getString());
                 }
                 lastScentPos.put(playerId, currentPos);
                 return;
@@ -135,7 +135,7 @@ public class ScentEvents {
             lastScentPos.put(playerId, currentPos);
 
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
-                SoundAttractMod.LOGGER.info("[ScentEvents] Created scent node for player {} at {}. Strength: {}",
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[ScentEvents] Created scent node for player {} at {}. Strength: {}",
                     player.getName().getString(), currentPos, baseStrength);
             }
 

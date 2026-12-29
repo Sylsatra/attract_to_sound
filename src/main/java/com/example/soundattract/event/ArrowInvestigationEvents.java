@@ -73,7 +73,7 @@ public final class ArrowInvestigationEvents {
         if (ARROWS.size() >= MAX_TRACKED_ARROWS) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.ARROW_INVESTIGATION)) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.ARROW_INVESTIGATION)) {
-                    SoundAttractMod.LOGGER.debug("[ArrowInvestigation] ARROWS cap reached; dropping new projectile {}", projectile.getId());
+                    com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.ARROW_INVESTIGATION, "[ArrowInvestigation] ARROWS cap reached; dropping new projectile {}", projectile.getId());
                 }
             }
             return;
@@ -144,15 +144,13 @@ public final class ArrowInvestigationEvents {
             }
             Vec3 velocity = projectile.getDeltaMovement();
             double speedSqr = velocity.lengthSqr();
-            if (projectile instanceof AbstractArrow && speedSqr < 1.0e-4) {
-                return true;
-            }
-
             Vec3 curr = projectile.position();
+            // An arrow that has just stuck still has the last part of its flight to check.
+            boolean stopped = projectile instanceof AbstractArrow && speedSqr < 1.0e-4;
+            if (stopped && state.prevPos.distanceToSqr(curr) < 1.0e-8) return true;
 
             int arrowId = key.entityId();
-            if ((arrowId + (int)now) % checkInterval != 0) {
-                state.prevPos = curr;
+            if (!stopped && (arrowId + (int)now) % checkInterval != 0) {
                 return false;
             }
 
@@ -164,13 +162,14 @@ public final class ArrowInvestigationEvents {
                     break;
                 }
             }
-            if (!anyPlayerNearby && level.players().size() > 0) {
-                state.prevPos = curr;
-                return false;
-            }
             AABB segmentAabb = new AABB(state.prevPos, curr).inflate(radius + 1.0);
 
-            List<Mob> mobs = level.getEntitiesOfClass(Mob.class, segmentAabb, m -> m.isAlive() && hasSoundPursuitGoal(m));
+            List<Mob> mobs = level.getEntitiesOfClass(Mob.class, segmentAabb, m -> m.isAlive()
+                    && !m.getUUID().equals(state.shooterUuid) && hasSoundPursuitGoal(m));
+            if (!ArrowInvestigationHelper.shouldScanProjectileSegment(anyPlayerNearby, !mobs.isEmpty())) {
+                state.prevPos = curr;
+                return stopped;
+            }
             for (Mob mob : mobs) {
                 UUID mobId = mob.getUUID();
                 if (state.notifiedMobIds.contains(mobId)) continue;
@@ -213,7 +212,7 @@ public final class ArrowInvestigationEvents {
             }
 
             state.prevPos = curr;
-            return false;
+            return stopped;
         });
 
         COOLDOWNS.asMap().entrySet().removeIf(e -> e.getValue() == null || e.getValue() < now);
@@ -302,7 +301,7 @@ public final class ArrowInvestigationEvents {
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.ARROW_INVESTIGATION)) {
             Entity owner = projectile.getOwner();
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.ARROW_INVESTIGATION)) {
-            SoundAttractMod.LOGGER.debug("[ArrowInvestigation] {} -> mob={} at {} (kind={})",
+            com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.ARROW_INVESTIGATION, "[ArrowInvestigation] {} -> mob={} at {} (kind={})",
                     owner != null ? owner.getName().getString() : "unknown",
                     mob.getName().getString(), target, kind);
             }
@@ -366,7 +365,10 @@ public final class ArrowInvestigationEvents {
     }
 
     public static final class ArrowState {
+        /** Where the part of the flight not yet checked for near misses begins. */
         Vec3 prevPos;
+        /** The scent trail measures its distance on its own: it runs every tick, the check does not. */
+        Vec3 prevScentPos;
         public final Vec3 spawnPos;
         public final long spawnTick;
         public final Set<UUID> notifiedMobIds = ConcurrentHashMap.newKeySet();
@@ -378,6 +380,7 @@ public final class ArrowInvestigationEvents {
 
         public ArrowState(Vec3 spawn, long spawnTick, UUID shooter, boolean mobShooter) {
             this.prevPos = spawn;
+            this.prevScentPos = spawn;
             this.spawnPos = spawn;
             this.spawnTick = spawnTick;
             this.shooterUuid = shooter;

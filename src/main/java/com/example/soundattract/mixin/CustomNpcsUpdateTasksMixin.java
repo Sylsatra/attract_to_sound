@@ -40,7 +40,7 @@ public abstract class CustomNpcsUpdateTasksMixin {
             }
 
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                SoundAttractMod.LOGGER.info("[CustomNPCs] updateTasks() completed, re-adding sound attraction goals for {}", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] updateTasks() completed, re-adding sound attraction goals for {}", mob.getName().getString());
             }
 
             addCustomNpcsGoalsAfterUpdate(mob);
@@ -71,13 +71,13 @@ public abstract class CustomNpcsUpdateTasksMixin {
             if (!hasFollowerEdgeRelayGoal) {
                 mob.goalSelector.addGoal(attractionPriority, new FollowerEdgeRelayGoal(mob, moveSpeed));
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    SoundAttractMod.LOGGER.info("[CustomNPCs] Re-added FollowerEdgeRelayGoal to {}", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added FollowerEdgeRelayGoal to {}", mob.getName().getString());
                 }
             }
             if (!hasLeaderAttractionGoal) {
                 mob.goalSelector.addGoal(attractionPriority + 1, new LeaderAttractionGoal(mob, moveSpeed));
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    SoundAttractMod.LOGGER.info("[CustomNPCs] Re-added LeaderAttractionGoal to {}", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added LeaderAttractionGoal to {}", mob.getName().getString());
                 }
             }
         } else {
@@ -88,7 +88,7 @@ public abstract class CustomNpcsUpdateTasksMixin {
                         boolean hasTarget = (mob.getTarget() != null && mob.getTarget().isAlive());
                         boolean result = (!hasTarget || isHighWeightOverrideActive()) && super.canUse();
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS) && result) {
-                            SoundAttractMod.LOGGER.info("[CustomNPCs] AttractionGoal.canUse() returning true for {}", mob.getName().getString());
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] AttractionGoal.canUse() returning true for {}", mob.getName().getString());
                         }
                         return result;
                     }
@@ -98,13 +98,13 @@ public abstract class CustomNpcsUpdateTasksMixin {
                         boolean hasTarget = (mob.getTarget() != null && mob.getTarget().isAlive());
                         boolean result = (!hasTarget || isHighWeightOverrideActive()) && super.canContinueToUse();
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS) && result) {
-                            SoundAttractMod.LOGGER.info("[CustomNPCs] AttractionGoal.canContinueToUse() returning true for {}", mob.getName().getString());
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] AttractionGoal.canContinueToUse() returning true for {}", mob.getName().getString());
                         }
                         return result;
                     }
                 });
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    SoundAttractMod.LOGGER.info("[CustomNPCs] Re-added AttractionGoal to {}", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added AttractionGoal to {}", mob.getName().getString());
                 }
             }
         }
@@ -112,7 +112,7 @@ public abstract class CustomNpcsUpdateTasksMixin {
         if (!hasFollowLeaderGoal) {
             mob.goalSelector.addGoal(attractionPriority + 2, new FollowLeaderGoal(mob, moveSpeed));
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                SoundAttractMod.LOGGER.info("[CustomNPCs] Re-added FollowLeaderGoal to {}", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added FollowLeaderGoal to {}", mob.getName().getString());
             }
         }
     }

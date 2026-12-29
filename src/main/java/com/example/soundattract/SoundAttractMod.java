@@ -40,6 +40,7 @@ public class SoundAttractMod {
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
 
         ModEnchantments.register(modEventBus);
+        com.example.soundattract.registration.ModEntities.register(modEventBus);
         ModLootModifiers.register(modEventBus);
         com.example.soundattract.registration.ModParticles.register(modEventBus);
         com.example.soundattract.registration.ModSounds.register(modEventBus);
@@ -59,6 +60,7 @@ public class SoundAttractMod {
         MinecraftForge.EVENT_BUS.register(new com.example.soundattract.event.FloorCreekEvents());
         MinecraftForge.EVENT_BUS.register(new com.example.soundattract.event.ArrowInvestigationEvents());
         MinecraftForge.EVENT_BUS.register(this);
+        com.example.soundattract.integration.vehicle.VehicleCompat.init();
 
         modEventBus.addListener(this::onRegister);
 

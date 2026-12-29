@@ -90,4 +90,12 @@ public final class DebugLoggingConfig {
             return false;
         }
     }
+
+    public static boolean isLivingWallDebugEnabled() {
+        return isEnabled(Feature.LIVING_WALL_ADMISSION)
+                || isEnabled(Feature.LIVING_WALL_CONSTRUCTION)
+                || isEnabled(Feature.LIVING_WALL_ROUTING)
+                || isEnabled(Feature.LIVING_WALL_FORMATION)
+                || isEnabled(Feature.LIVING_WALL_RECOVERY);
+    }
 }

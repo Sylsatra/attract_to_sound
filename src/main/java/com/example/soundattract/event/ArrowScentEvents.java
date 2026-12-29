@@ -41,7 +41,7 @@ public class ArrowScentEvents {
             if (!(level.getEntity(key.entityId()) instanceof Projectile projectile) || !projectile.isAlive()) return true;
 
             Vec3 curr = projectile.position();
-            state.distanceSinceLastScent += state.prevPos.distanceTo(curr);
+            state.distanceSinceLastScent += state.prevScentPos.distanceTo(curr);
 
             if (state.lastScentTick == -1 || state.distanceSinceLastScent >= interval) {
                 if (GlobalScentRateLimiter.tryConsume(state.shooterUuid)) {
@@ -61,7 +61,7 @@ public class ArrowScentEvents {
                 }
             }
 
-            state.prevPos = curr;
+            state.prevScentPos = curr;
             return false;
         });
 

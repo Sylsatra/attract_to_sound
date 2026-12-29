@@ -69,8 +69,6 @@ public abstract class HumanoidArmorLayerMixin {
 
         s_IsRecording.set(false);
         if (entity.isInvisible() && SoundAttractConfig.shouldHideWornGearWhileInvisible()) return;
-        CamoLODUtil.LODResult lod = CamoLODUtil.getLOD(entity);
-        if (!lod.shouldRender()) return;
 
         java.util.List<ResourceLocation> captured = new java.util.ArrayList<>(s_CapturedTextures.get());
 
@@ -84,6 +82,8 @@ public abstract class HumanoidArmorLayerMixin {
         }
 
         if (captured.isEmpty()) return;
+        CamoLODUtil.LODResult lod = CamoLODUtil.getLOD(entity);
+        if (!lod.shouldRender()) return;
 
         ItemStack stack = entity.getItemBySlot(slot);
 

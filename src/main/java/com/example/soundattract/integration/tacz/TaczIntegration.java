@@ -49,7 +49,7 @@ public class TaczIntegration {
             double finalDetectionRange = Math.max(0, flashRange - reduction);
             StealthDetectionEvents.recordPlayerGunshot(player, finalDetectionRange);
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
-                SoundAttractMod.LOGGER.info(
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.TACZ, 
                         "[TaczIntegration] Gunshot Flash: BaseRange={}, Muzzle='{}', Reduction={}, FinalRange={}",
                         String.format("%.2f", flashRange),
                         muzzleId != null ? muzzleId.toString() : "None",
@@ -112,7 +112,7 @@ public class TaczIntegration {
             Pair<Double, Double> gunStats = SoundAttractConfig.TACZ_GUN_SHOOT_DB_CACHE.get(gunId);
 
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
-                SoundAttractMod.LOGGER.info("[TaczIntegration][DEBUG] gunId={}, statsInCache={}", gunId, gunStats);
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.TACZ, "[TaczIntegration][DEBUG] gunId={}, statsInCache={}", gunId, gunStats);
             }
 
             double gunRange;
@@ -137,7 +137,7 @@ public class TaczIntegration {
         double weight = finalRange / 10.0;
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
-            SoundAttractMod.LOGGER.info("[TaczIntegration] Shot: range={}, weight={}", finalRange, weight);
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.TACZ, "[TaczIntegration] Shot: range={}, weight={}", finalRange, weight);
         }
 
         return new double[]{finalRange, weight};
@@ -148,7 +148,7 @@ public class TaczIntegration {
         double weight = SoundAttractConfig.TACZ_RELOAD_WEIGHT_CACHE;
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
-            SoundAttractMod.LOGGER.info("[TaczIntegration] Reload: range={}, weight={}", range, weight);
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.TACZ, "[TaczIntegration] Reload: range={}, weight={}", range, weight);
         }
 
         return new double[]{range, weight};

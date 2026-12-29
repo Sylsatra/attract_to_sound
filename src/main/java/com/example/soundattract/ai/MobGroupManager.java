@@ -199,7 +199,7 @@ public class MobGroupManager {
       if (submitted == null) return false;
       data.inFlightGroupCompute = submitted;
       if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-        SoundAttractMod.LOGGER.info(
+        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.MOB_GROUPS, 
           "[MobGroupManager] Submitted async group compute for {} mobs in dimension {}",
           snapshots.size(),
           level.dimension().location()
@@ -255,6 +255,7 @@ public class MobGroupManager {
       resolveMob(level, uuidToMob, entry.getKey());
       for (UUID mobId : entry.getValue()) resolveMob(level, uuidToMob, mobId);
     }
+    Map<UUID, UUID> successors = successorsOfLostLeaders(result.mobUuidToLeaderUuid(), uuidToMob);
     data.uuidToLeader.clear();
     data.followersByLeader.clear();
     data.leaders.clear();
@@ -263,7 +264,7 @@ public class MobGroupManager {
     Set<UUID> leaderUuids = new HashSet<>();
     for (Map.Entry<UUID, UUID> e : result.mobUuidToLeaderUuid().entrySet()) {
       UUID mobId = e.getKey();
-      UUID leaderId = e.getValue();
+      UUID leaderId = successors.getOrDefault(e.getValue(), e.getValue());
       Mob mob = uuidToMob.get(mobId);
       Mob leader = uuidToMob.get(leaderId);
       if (mob == null || leader == null) continue;
@@ -280,25 +281,81 @@ public class MobGroupManager {
       }
     }
     for (Map.Entry<UUID, java.util.Set<UUID>> e : result.edgeMobsByLeaderUuid().entrySet()) {
-      UUID lid = e.getKey();
+      UUID lid = successors.getOrDefault(e.getKey(), e.getKey());
       Mob leader = uuidToMob.get(lid);
       if (leader == null) continue;
       Set<Mob> edges = new HashSet<>();
       for (UUID mid : e.getValue()) {
         Mob mm = uuidToMob.get(mid);
-        if (mm != null) edges.add(mm);
+        if (mm != null && mm != leader) edges.add(mm);
       }
       data.lastEdgeMobMap.put(leader, edges);
     }
     data.deserterUuids.addAll(result.deserterUuids());
     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-      SoundAttractMod.LOGGER.info(
+      com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.MOB_GROUPS, 
         "[MobGroupManager] Applied group result for dimension {}: leaders={}, deserters={}",
         level.dimension().location(),
         leaderUuids.size(),
         data.deserterUuids.size()
       );
     }
+  }
+
+  /** Leaders may have died since the groups were computed. */
+  private static Map<UUID, UUID> successorsOfLostLeaders(Map<UUID, UUID> leaderByMob, Map<UUID, Mob> living) {
+    Map<UUID, List<Mob>> orphans = new HashMap<>();
+    leaderByMob.forEach((mobId, leaderId) -> {
+      Mob mob = living.get(mobId);
+      if (mob != null && !living.containsKey(leaderId)) orphans.computeIfAbsent(leaderId, id -> new ArrayList<>()).add(mob);
+    });
+    Map<UUID, UUID> successors = new HashMap<>();
+    orphans.forEach((leaderId, members) -> successors.put(leaderId, chooseLeader(members).getUUID()));
+    return successors;
+  }
+
+  /** The same order in which new groups choose their leader. */
+  private static Mob chooseLeader(List<Mob> members) {
+    return Collections.min(members, Comparator.comparing(MobGroupManager::isAerialScoutCandidate)
+      .thenComparing(Comparator.comparingDouble(Mob::getHealth).reversed())
+      .thenComparing(Mob::getUUID));
+  }
+
+  @net.minecraftforge.eventbus.api.SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+  public static void onLivingDeath(net.minecraftforge.event.entity.living.LivingDeathEvent event) {
+    if (event.getEntity() instanceof Mob mob && mob.level() instanceof ServerLevel level) replaceLeader(level, mob);
+  }
+
+  @net.minecraftforge.eventbus.api.SubscribeEvent
+  public static void onEntityLeave(net.minecraftforge.event.entity.EntityLeaveLevelEvent event) {
+    if (event.getEntity() instanceof Mob mob && event.getLevel() instanceof ServerLevel level) replaceLeader(level, mob);
+  }
+
+  /** Without this, the pack would have no leader until the next group update. */
+  private static void replaceLeader(ServerLevel level, Mob lost) {
+    PerWorldData data = worldData.get(level.dimension().location());
+    if (data == null || !level.getServer().isSameThread() || data.uuidToLeader.get(lost.getUUID()) != lost) return;
+    List<UUID> followers;
+    synchronized (data.followersByLeader) {
+      followers = List.copyOf(data.followersByLeader.getOrDefault(lost.getUUID(), List.of()));
+    }
+    Map<UUID, Mob> living = new HashMap<>();
+    for (UUID id : followers) resolveMob(level, living, id);
+    data.uuidToLeader.remove(lost.getUUID());
+    Set<Mob> edges = data.lastEdgeMobMap.remove(lost);
+    List<SoundRelay> relays = data.mobToRelayedSounds.remove(lost);
+    followers.forEach(data.uuidToLeader::remove);
+    if (!living.isEmpty()) {
+      Mob successor = chooseLeader(new ArrayList<>(living.values()));
+      living.keySet().forEach(id -> data.uuidToLeader.put(id, successor));
+      data.leaders.add(new WeakReference<>(successor));
+      if (edges != null) {
+        edges.remove(successor);
+        data.lastEdgeMobMap.put(successor, edges);
+      }
+      if (relays != null) data.mobToRelayedSounds.put(successor, relays);
+    }
+    rebuildFollowerIndex(data);
   }
 
   private static void resolveMob(ServerLevel level, Map<UUID, Mob> resolved, UUID id) {
@@ -441,7 +498,7 @@ public class MobGroupManager {
           }
           serverGeneration.incrementAndGet();
           if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-              SoundAttractMod.LOGGER.info("[MobGroupManager] Cleared cluster memory for unloaded dimension: {}", dimension);
+              com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.MOB_GROUPS, "[MobGroupManager] Cleared cluster memory for unloaded dimension: {}", dimension);
           }
       }
   }
@@ -470,7 +527,7 @@ public class MobGroupManager {
       DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS) &&
       (time % 100 == 0)
     ) {
-      SoundAttractMod.LOGGER.info(
+      com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.MOB_GROUPS, 
         "[MobGroupManager] Updating groups for dimension: {}",
         level.dimension().location()
       );
@@ -595,6 +652,15 @@ public class MobGroupManager {
   }
 
   public record GroupRoster(long epoch, Set<UUID> members, List<UUID> followers) {}
+
+  /** Calls the action with the leader's id and roster of every group in the level. */
+  public static void forEachRoster(ServerLevel level, java.util.function.BiConsumer<UUID, GroupRoster> action) {
+    PerWorldData data = worldData.get(level.dimension().location());
+    if (data == null) return;
+    synchronized (data.followersByLeader) {
+      data.sharingRosters.forEach(action);
+    }
+  }
 
   public static GroupRoster getGroupRoster(Mob leader) {
     if (leader == null) return null;

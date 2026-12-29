@@ -1,5 +1,6 @@
 package com.example.soundattract.ai;
 
+import net.minecraft.server.level.ServerLevel;
 import com.example.soundattract.SoundAttractMod;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -330,6 +331,13 @@ public class LivingBridgeSafeBaseRouteGameTests {
     private static String validateBuilderCrossing(GameTestHelper helper, Mob worker, Object formation,
                                                   Object request, UUID formationId, BlockPos crossing,
                                                   BlockPos staging, Path path, Method validation) throws Exception {
+        Object reservation = builderRouteReservation(helper, worker, formation, request, formationId, staging, path);
+        return ((LivingBridgeSafeBaseRoute.Result) validation.invoke(null, helper.getLevel(), worker,
+                formation, reservation, path)).rejection().name();
+    }
+
+    private static Object builderRouteReservation(GameTestHelper helper, Mob worker, Object formation, Object request,
+                                                   UUID formationId, BlockPos staging, Path path) throws Exception {
         Vec3 forward = new Vec3(1.0D, 0.0D, 0.0D);
         List<BlockPos> nodes = new ArrayList<>(path.getNodeCount());
         for (int index = 0; index < path.getNodeCount(); index++) {
@@ -343,14 +351,12 @@ public class LivingBridgeSafeBaseRouteGameTests {
                         net.minecraft.resources.ResourceLocation.class, Vec3.class, AABB.class,
                         net.minecraft.world.entity.Pose.class, String.class);
         constructor.setAccessible(true);
-        Object reservation = constructor.newInstance(formationId, worker.getUUID(), 0, 0,
-                phase("ASSEMBLE"), 7L,
+        return constructor.newInstance(formationId, worker.getUUID(), 0, 0,
+                phase("ASSEMBLE"), (long) getField(request, "revision"),
                 Vec3.atBottomCenterOf((BlockPos) getField(formation, "pivot")), forward,
                 (Vec3) getField(request, "sourceCenter"), (BlockPos) getField(request, "sourceBucket"),
                 staging, nodes, path, helper.getLevel().dimension().location(), worker.position(),
                 worker.getBoundingBox(), worker.getPose(), "test-certificate");
-        return ((LivingBridgeSafeBaseRoute.Result) validation.invoke(null, helper.getLevel(), worker,
-                formation, reservation, path)).rejection().name();
     }
 
     @SuppressWarnings("unchecked")
@@ -1468,5 +1474,79 @@ public class LivingBridgeSafeBaseRouteGameTests {
     }
 
     private record ServerLevelView(Mob worker, Object formation) {
+    }
+
+    @GameTest(template = "empty", batch = "safe_base_start_sweep")
+    public void safeBaseCertificationMatchesLiveFootingAtOffCenterStart(GameTestHelper helper) throws Exception {
+        var fixture = LivingWallCoordinatorGameTests.newFixture(helper, "safeBaseStartSweep");
+        try {
+            ServerLevel level = helper.getLevel();
+            Mob worker = fixture.worker();
+            Object formation = fixture.formation();
+            setField(formation, "assembledSlots", 0);
+            setField(formation, "activeStructuralSlot", 0);
+            @SuppressWarnings("unchecked")
+            List<UUID> members = (List<UUID>) getField(formation, "members");
+            members.add(worker.getUUID());
+            @SuppressWarnings("unchecked")
+            Set<UUID> builders = (Set<UUID>) getField(formation, "structuralBuilderIds");
+            builders.add(worker.getUUID());
+
+            BlockPos first = helper.absolutePos(new BlockPos(3, 1, 4));
+            BlockPos staging = helper.absolutePos(new BlockPos(2, 1, 4));
+            for (int x = 2; x <= 5; x++) {
+                for (int z = 3; z <= 6; z++) {
+                    for (int y = 0; y <= 3; y++) {
+                        helper.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState());
+                    }
+                }
+            }
+            level.setBlock(first.below(), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(staging.below(), Blocks.STONE.defaultBlockState(), 3);
+            Path path = new Path(List.of(new Node(first.getX(), first.getY(), first.getZ()),
+                    new Node(staging.getX(), staging.getY(), staging.getZ())), staging, true);
+            Vec3 nodeCenter = Vec3.atBottomCenterOf(first);
+            Vec3 supportedStart = nodeCenter.add(0.731D, 0.0D, 0.337D);
+            worker.setPos(supportedStart);
+            BlockPos centerColumnSupport = BlockPos.containing(supportedStart).below();
+            helper.assertTrue(level.isEmptyBlock(centerColumnSupport)
+                            && worker.getBoundingBox().minX < first.getX() + 1.0D,
+                    "the incident pose must overhang an empty center column while still overlapping solid ground");
+
+            Object request = getField(formation, "request");
+            UUID formationId = (UUID) getField(formation, "id");
+            Object reservation = builderRouteReservation(helper, worker, formation, request, formationId, staging, path);
+            Method certify = LivingWallCoordinator.class.getDeclaredMethod("safeBasePathValidation",
+                    ServerLevel.class, Mob.class, formation.getClass(), reservation.getClass(), Path.class);
+            certify.setAccessible(true);
+            Method liveEdge = LivingWallCoordinator.class.getDeclaredMethod("safeBaseNavigationEdgeResult",
+                    ServerLevel.class, Mob.class, formation.getClass(), reservation.getClass(), Vec3.class, Vec3.class);
+            liveEdge.setAccessible(true);
+            var certified = (LivingBridgeSafeBaseRoute.Result) certify.invoke(null, level, worker, formation, reservation, path);
+            var live = (LivingBridgeSafeBaseRoute.Result) liveEdge.invoke(null, level, worker, formation, reservation,
+                    supportedStart, nodeCenter);
+            helper.assertTrue(certified.safe() && live.safe(),
+                    "certification and the live edge must both accept real dry footing at the incident pose: "
+                            + certified + " / " + live);
+
+            Vec3 unsupportedStart = supportedStart.add(0.25D, 0.0D, 0.0D);
+            worker.setPos(unsupportedStart);
+            Object unsupportedRoute = builderRouteReservation(helper, worker, formation, request, formationId, staging, path);
+            var rejected = (LivingBridgeSafeBaseRoute.Result) certify.invoke(null, level, worker, formation, unsupportedRoute, path);
+            helper.assertTrue(rejected.rejection() == LivingBridgeSafeBaseRoute.Rejection.UNSUPPORTED
+                            && centerColumnSupport.equals(rejected.firstUnsafeCell()),
+                    "certification must reject a start without any footprint contact even when all path nodes are safe: " + rejected);
+
+            worker.setPos(supportedStart);
+            level.setBlock(centerColumnSupport, Blocks.WATER.defaultBlockState(), 3);
+            var fluid = (LivingBridgeSafeBaseRoute.Result) liveEdge.invoke(null, level, worker, formation, reservation,
+                    supportedStart, nodeCenter);
+            helper.assertTrue(fluid.rejection() == LivingBridgeSafeBaseRoute.Rejection.UNSUPPORTED
+                            && centerColumnSupport.equals(fluid.firstUnsafeCell()),
+                    "nearby dry footing must not bypass a fluid center column: " + fluid);
+            helper.succeed();
+        } finally {
+            LivingWallCoordinatorGameTests.cleanupFixture(fixture, null);
+        }
     }
 }

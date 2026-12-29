@@ -83,7 +83,9 @@ public class LivingBridgeTraversalGameTests {
                     if (!workers.get(0).getUUID().equals(field(formation, "plannerId"))) continue;
                     LivingWallCoordinator.SitePlan plan = (LivingWallCoordinator.SitePlan) field(formation, "plan");
                     var execution = (LivingWallCoordinator.CommittedBridgeExecution) field(formation, "committedExecution");
-                    helper.assertTrue(execution.admission().roster().size() == workers.size(),
+                    // The planner is kept apart from the roster it plans for.
+                    helper.assertTrue(execution.admission().roster().equals(workers.stream().skip(1)
+                                    .map(Mob::getUUID).collect(java.util.stream.Collectors.toSet())),
                             "admission must commit the discovered roster before assigning workers");
                     helper.assertTrue(Math.abs(plan.forward().x) > 0.05D && Math.abs(plan.forward().z) > 0.05D,
                             "formation must use a diagonal corridor");

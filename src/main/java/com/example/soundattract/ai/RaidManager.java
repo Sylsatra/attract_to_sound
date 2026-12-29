@@ -59,7 +59,7 @@ public class RaidManager {
         }
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
             int countdown = SoundAttractConfig.COMMON.raidCountdownTicks.get();
-            SoundAttractMod.LOGGER.info("[RaidManager] Scheduled RAID for leader {} at {} (countdown {} ticks). Made {} participants persistent.",
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] Scheduled RAID for leader {} at {} (countdown {} ticks). Made {} participants persistent.",
                     leader.getName().getString(), targetPos, countdown, raid.persistentParticipants.size());
         }
     }
@@ -98,7 +98,7 @@ public class RaidManager {
         com.example.soundattract.raid.RaidReinforcementManager.clearState(leader);
         LivingWallCoordinator.clearRaid(leader);
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
-            SoundAttractMod.LOGGER.info("[RaidManager] Cleared RAID for leader {}", leader.getName().getString());
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] Cleared RAID for leader {}", leader.getName().getString());
         }
     }
 
@@ -119,7 +119,7 @@ public class RaidManager {
         if (r == null || !r.advancing) return;
         r.target = newTarget;
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
-            SoundAttractMod.LOGGER.info("[RaidManager] RAID target updated for leader {} to {}",
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] RAID target updated for leader {} to {}",
                     leader.getName().getString(), newTarget);
         }
     }
@@ -167,6 +167,7 @@ public class RaidManager {
                            clearPersistence(level, raid);
                        }
                        com.example.soundattract.raid.RaidReinforcementManager.clearState(leader);
+                       LivingWallCoordinator.clearRaid(leader);
                        return true;
                     }
                     return false;
@@ -184,6 +185,7 @@ public class RaidManager {
                         clearPersistence(level, raid);
                     }
                     com.example.soundattract.raid.RaidReinforcementManager.clearState(leader);
+                    LivingWallCoordinator.clearRaid(leader);
                     it.remove();
                     continue;
                 }
@@ -192,7 +194,7 @@ public class RaidManager {
                     if (raid.ticksRemaining > 0) {
                         raid.ticksRemaining--;
                         if (raid.ticksRemaining % 20 == 0 && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
-                            SoundAttractMod.LOGGER.info("[RaidManager] RAID ticking for leader {}: {} ticks remaining",
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] RAID ticking for leader {}: {} ticks remaining",
                                     leader.getName().getString(), raid.ticksRemaining);
                         }
                         if (d.lastReinforcementTick != now) {
@@ -204,7 +206,7 @@ public class RaidManager {
                         raid.ticksRemaining = 0;
                         raid.advancing = true;
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
-                            SoundAttractMod.LOGGER.info("[RaidManager] RAID READY: leader {} advancing to {}",
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] RAID READY: leader {} advancing to {}",
                                     leader.getName().getString(), raid.target);
                         }
                     }

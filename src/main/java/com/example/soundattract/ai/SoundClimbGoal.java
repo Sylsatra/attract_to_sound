@@ -233,7 +233,7 @@ public class SoundClimbGoal extends Goal {
         this.initialTargetY = foundTarget.getY();
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-            com.example.soundattract.SoundAttractMod.LOGGER.info("SoundClimbGoal starting for {} at {} with target {}",
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "SoundClimbGoal starting for {} at {} with target {}",
                 this.mob, this.mob.blockPosition(), foundTarget);
         }
         return true;
@@ -299,7 +299,7 @@ public class SoundClimbGoal extends Goal {
             com.example.soundattract.tracking.SoundTracker.SoundRecord best = com.example.soundattract.tracking.SoundTracker.findNearestSound(this.mob, this.mob.level(), this.mob.blockPosition(), this.mob.getEyePosition());
             if (best != null && !best.pos.equals(this.targetSoundPos)) {
                  if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                     com.example.soundattract.SoundAttractMod.LOGGER.info("SoundClimbGoal aborting: found better sound at {}", best.pos);
+                     com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "SoundClimbGoal aborting: found better sound at {}", best.pos);
                  }
                  this.forceStop = true;
                  return;
@@ -318,7 +318,7 @@ public class SoundClimbGoal extends Goal {
 
         if (this.isStandingOnHorde()) {
            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION) && this.mob.tickCount % 20 == 0) {
-                com.example.soundattract.SoundAttractMod.LOGGER.info("SoundClimbGoal: {} standing on horde, climbing...", this.mob);
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "SoundClimbGoal: {} standing on horde, climbing...", this.mob);
            }
            this.mob.getNavigation().stop();
            double xzVel = 0.05D;

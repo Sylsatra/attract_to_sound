@@ -8,10 +8,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -19,6 +21,46 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class HazardClassifierReadReuseGameTests {
     private static final Method CLASSIFY_UNCACHED = classifierMethod();
+
+    @GameTest(template = "empty", batch = "hazardCollisionPush", timeoutTicks = 40)
+    public void mobCollisionPreservesSafePushAndRejectsLavaPush(GameTestHelper helper) {
+        BlockPos localFeet = new BlockPos(4, 8, 4);
+        for (int x = -2; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                BlockPos cell = localFeet.offset(x, 0, z);
+                helper.setBlock(cell.below(), x == 1 ? Blocks.LAVA : Blocks.STONE);
+                helper.setBlock(cell, Blocks.AIR);
+                helper.setBlock(cell.above(), Blocks.AIR);
+            }
+        }
+        var victim = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, localFeet);
+        var neighbor = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, localFeet.west());
+        try {
+            Vec3 edge = Vec3.atBottomCenterOf(helper.absolutePos(localFeet)).add(0.16D, 0.0D, 0.0D);
+            victim.setPos(edge);
+            require(!HazardClassifier.isSafeGround(helper.getLevel(), victim.blockPosition()),
+                    "fixture must place the victim on the edge of safe ground");
+            require(!HazardClassifier.isDangerous(helper.getLevel(), victim, edge)
+                            && HazardClassifier.isDangerous(helper.getLevel(), victim, edge.add(0.25D, 0.0D, 0.0D)),
+                    "the victim's footprint must be dry now and overlap lava after the projected push");
+            require(victim.isPushable() && neighbor.isPushable(), "fixture mobs must be pushable");
+
+            neighbor.setPos(edge.add(0.5D, 0.0D, 0.0D));
+            victim.setDeltaMovement(Vec3.ZERO);
+            neighbor.push(victim);
+            require(victim.getDeltaMovement().x < 0.0D, "an ordinary push away from lava must still work");
+
+            neighbor.setPos(edge.add(-0.5D, 0.0D, 0.0D));
+            victim.setDeltaMovement(Vec3.ZERO);
+            neighbor.push(victim);
+            require(victim.getDeltaMovement().x == 0.0D,
+                    "collision must not add velocity toward lava: " + victim.getDeltaMovement());
+            helper.succeed();
+        } finally {
+            neighbor.discard();
+            victim.discard();
+        }
+    }
 
     @GameTest(template = "empty", batch = "hazardReadReuse", timeoutTicks = 40)
     public void preservesHazardsAndReadsEachColumnCellOnce(GameTestHelper helper) throws Exception {

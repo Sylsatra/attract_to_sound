@@ -10,8 +10,12 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 @Mixin(ItemStack.class)
 public abstract class ItemStackMixin {
+    private static final AtomicBoolean CONCEAL_REGISTRY_REPORTED = new AtomicBoolean();
+    private static final AtomicBoolean CONCEAL_MISSING_REPORTED = new AtomicBoolean();
 
     @Inject(method = "hasFoil", at = @At("RETURN"), cancellable = true)
     private void soundattract_modifyGlintOnReturn(CallbackInfoReturnable<Boolean> cir) {
@@ -26,16 +30,12 @@ public abstract class ItemStackMixin {
                 }
             } else {
                 if (ModEnchantments.CONCEAL == null) {
-                    if (SoundAttractMod.LOGGER != null) {
+                    if (SoundAttractMod.LOGGER != null && CONCEAL_REGISTRY_REPORTED.compareAndSet(false, true)) {
                         SoundAttractMod.LOGGER.error("[ItemStackMixin @RETURN] ModEnchantments.CONCEAL RegistryObject is null! Critical mod setup issue.");
-                    } else {
-                        System.err.println("[ItemStackMixin @RETURN] CRITICAL: ModEnchantments.CONCEAL RegistryObject is null!");
                     }
                 } else {
-                    if (SoundAttractMod.LOGGER != null) {
+                    if (SoundAttractMod.LOGGER != null && CONCEAL_MISSING_REPORTED.compareAndSet(false, true)) {
                         SoundAttractMod.LOGGER.warn("[ItemStackMixin @RETURN] ModEnchantments.CONCEAL is not present. This might be a loading order issue or registration failure.");
-                    } else {
-                        System.err.println("[ItemStackMixin @RETURN] WARN: ModEnchantments.CONCEAL is not present!");
                     }
                 }
             }

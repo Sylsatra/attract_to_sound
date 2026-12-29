@@ -121,6 +121,7 @@ public class StealthDetectionEvents {
     private record OutOfRangeState(UUID targetId, int ticks) {}
 
     public record PlayerStealthBaseline(
+            net.minecraft.resources.ResourceKey<Level> dimension,
             long gameTime,
             PlayerStance stance,
             Optional<Double> gunshotRangeOpt,
@@ -176,6 +177,7 @@ public class StealthDetectionEvents {
         playerGunshotInfo.clear();
         XRAY_RANGE_CACHE.clear();
         PLAYER_STEALTH_CACHE.clear();
+        FRIENDLY_FIRE_LOG_CACHE.invalidateAll();
         suppressedEdgeDetections.invalidateAll();
         pendingRouteProbes.clear();
         routeEvidence.clear();
@@ -399,7 +401,7 @@ public class StealthDetectionEvents {
         if (!skipExpensive && SoundAttractConfig.COMMON.enableEnvironmentalCamouflage.get()) {
             int finalColor = CamoUtil.getFinalPerceptionColor(target);
             if (DebugLogLimiter.allow(DebugLogLimiter.Channel.CAMOUFLAGE_PERCEPTION)) {
-                SoundAttractMod.LOGGER.info("[EnvCamo_Mob] {} finalColor=0x{}",
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[EnvCamo_Mob] {} finalColor=0x{}",
                         target.getName().getString(), Integer.toHexString(finalColor).toUpperCase(java.util.Locale.ROOT));
             }
             java.util.Optional<Integer> envColorOpt = com.example.soundattract.util.EnvironmentalCamoColor.getEnvironmentalColor(
@@ -614,6 +616,10 @@ public class StealthDetectionEvents {
 
         LivingEntity newTarget = event.getNewTarget();
         boolean mobTarget = event.getTargetType() == LivingChangeTargetEvent.LivingTargetType.MOB_TARGET;
+        if (newTarget != null && isFlashbangBlind(mob)) {
+            event.setCanceled(true);
+            return;
+        }
         if (newTarget == null || (mobTarget && GroupTargetSharingManager.isShareAssignment(mob, newTarget))) return;
         if (mobTarget && mob.getTarget() == newTarget
                 && !GroupTargetSharingManager.tryDirectReacquisition(mob, newTarget)) return;
@@ -690,10 +696,12 @@ public class StealthDetectionEvents {
 
         if (event.isCanceled()) return;
         if (!visibility.clearSight()) {
-            if (scout || !canRouteTowardTarget(mob, newTarget)) event.setCanceled(true);
+            // A mob that already has this target keeps it either way, so spare it the path search.
+            boolean alreadyTargeted = mobTarget && mob.getTarget() == newTarget;
+            if (scout || !alreadyTargeted && !canRouteTowardTarget(mob, newTarget)) event.setCanceled(true);
             return;
         }
-        boolean directSight = !isFlashbangBlind(mob) && !FovEvents.isSmokeBlockingLineOfSight(mob, newTarget)
+        boolean directSight = !FovEvents.isSmokeBlockingLineOfSight(mob, newTarget)
                 && visibility.withinFov();
         if (scout) {
             if (directSight && mobTarget && event.getOriginalTarget() == newTarget) {
@@ -707,6 +715,7 @@ public class StealthDetectionEvents {
     }
 
     private static boolean hasClearTargetSight(Mob mob, LivingEntity target) {
+        if (FovEvents.isSmokeBlockingLineOfSight(mob, target)) return false;
         Vec3 eye = mob.getEyePosition();
         boolean ignoreEntityBlockers = hasActiveXrayOnTarget(mob, target);
         return isPathClear(mob, target, eye, target.getEyePosition(), ignoreEntityBlockers)
@@ -714,7 +723,7 @@ public class StealthDetectionEvents {
                 || isPathClear(mob, target, eye, target.position().add(0, Math.max(0.1, target.getBbHeight() * 0.15), 0), ignoreEntityBlockers);
     }
 
-    private static boolean isFlashbangBlind(Mob mob) {
+    public static boolean isFlashbangBlind(Mob mob) {
         return isFlashbangBlind(mob, mob.level());
     }
 
@@ -849,6 +858,11 @@ public class StealthDetectionEvents {
         return canMobDetectLivingEntity(mob, target, true);
     }
 
+    /** Whether this mob itself notices the target, whatever its role in a group. */
+    public static boolean canMobSense(Mob mob, LivingEntity target) {
+        return canMobDetectLivingEntity(mob, target, false);
+    }
+
     private static boolean canMobDetectLivingEntity(Mob mob, LivingEntity target, boolean respectGroupRoles) {
         return canMobDetectLivingEntity(mob, target, respectGroupRoles, null);
     }
@@ -862,9 +876,11 @@ public class StealthDetectionEvents {
             return true;
         }
 
+        if (isFlashbangBlind(mob)) return false;
+
         if (com.example.soundattract.ai.MobGroupManager.isMobInHighWeightOverride(mob)) {
             if (DebugLogLimiter.allow(DebugLogLimiter.Channel.STEALTH_QUERY)) {
-                SoundAttractMod.LOGGER.info("[CanDetect] Mob {} is blind due to high-weight sound override.", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[CanDetect] Mob {} is blind due to high-weight sound override.", mob.getName().getString());
             }
             return false;
         }
@@ -884,7 +900,7 @@ public class StealthDetectionEvents {
         if (target instanceof Player player) {
             if (player.isCreative() || player.isSpectator() || !player.isAlive()) {
                 if (DebugLogLimiter.allow(DebugLogLimiter.Channel.STEALTH_QUERY)) {
-                    SoundAttractMod.LOGGER.info("[CanDetect] Player {} is creative/spectator/dead. Bypassing stealth. Mob {}.", player.getName().getString(), mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[CanDetect] Player {} is creative/spectator/dead. Bypassing stealth. Mob {}.", player.getName().getString(), mob.getName().getString());
                 }
                 return true;
             }
@@ -916,7 +932,7 @@ public class StealthDetectionEvents {
             double distSqXray = mob.distanceToSqr(target);
             if (distSqXray <= xrayRange * xrayRange) {
                 if (DebugLogLimiter.allow(DebugLogLimiter.Channel.STEALTH_QUERY)) {
-                    SoundAttractMod.LOGGER.info(
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                         "[XRAY] Mob {} detects {} within XRAY range {} (distSq {}).",
                         mob.getName().getString(), target.getName().getString(), String.format("%.2f", xrayRange), String.format("%.2f", distSqXray)
                     );
@@ -938,7 +954,7 @@ public class StealthDetectionEvents {
 
         if (distSq > detectionRange * detectionRange) {
             if (DebugLogLimiter.allow(DebugLogLimiter.Channel.STEALTH_QUERY)) {
-                SoundAttractMod.LOGGER.info(
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                         "[StealthQuery] {} is OUT OF RANGE for mob {} (distSq: {}, rangeSq: {}).",
                         target.getName().getString(), mob.getName().getString(),
                         String.format("%.2f", distSq),
@@ -952,7 +968,7 @@ public class StealthDetectionEvents {
                 : visibility.inFov(true);
         if (!visible) {
             if (DebugLogLimiter.allow(DebugLogLimiter.Channel.STEALTH_QUERY)) {
-                SoundAttractMod.LOGGER.info(
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                         "[StealthQuery] {} is IN RANGE for mob {} but OUTSIDE FOV. Denying detection.",
                         target.getName().getString(), mob.getName().getString()
                 );
@@ -967,7 +983,7 @@ public class StealthDetectionEvents {
                 if (isEdge && !isDeserter) {
                     recordSuppressedEdgeDetection(mob);
                     if (DebugLogLimiter.allow(DebugLogLimiter.Channel.STEALTH_QUERY)) {
-                        SoundAttractMod.LOGGER.info("[CanDetect] Suppressing EDGE mob {} (non-deserter) despite detectability; signaling RAID.", mob.getName().getString());
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[CanDetect] Suppressing EDGE mob {} (non-deserter) despite detectability; signaling RAID.", mob.getName().getString());
                     }
                     return false;
                 }
@@ -978,7 +994,7 @@ public class StealthDetectionEvents {
             }
         }
         if (DebugLogLimiter.allow(DebugLogLimiter.Channel.STEALTH_QUERY)) {
-            SoundAttractMod.LOGGER.info(
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                     "[StealthQuery] {} IS DETECTABLE by mob {} (in range and in FOV).",
                     target.getName().getString(), mob.getName().getString()
             );
@@ -1040,7 +1056,7 @@ public class StealthDetectionEvents {
             boolean blind = com.example.soundattract.integration.csgrenades.FlashbangEffect.isMobBlind(mob, mob.level().getGameTime());
             if (blind) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CS_GRENADES)) {
-                    com.example.soundattract.SoundAttractMod.LOGGER.debug("[CSGrenades] shouldSuppressTargeting: mob {} is blind, suppressing", mob.getUUID());
+                    com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[CSGrenades] shouldSuppressTargeting: mob {} is blind, suppressing", mob.getUUID());
                 }
                 return true;
             }
@@ -1062,7 +1078,7 @@ public class StealthDetectionEvents {
             boolean blind = com.example.soundattract.integration.csgrenades.FlashbangEffect.isMobBlind(mob, mob.level().getGameTime());
             if (blind) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CS_GRENADES)) {
-                    com.example.soundattract.SoundAttractMod.LOGGER.debug("[CSGrenades] shouldSuppressTargeting(mob,target): mob {} is blind, suppressing", mob.getUUID());
+                    com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[CSGrenades] shouldSuppressTargeting(mob,target): mob {} is blind, suppressing", mob.getUUID());
                 }
                 return true;
             }
@@ -1153,7 +1169,7 @@ public class StealthDetectionEvents {
                 if (canMobDetectLivingEntity(mob, target, false)) {
                     if (mobOutOfRangeTicks.remove(mobId) != null) {
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
-                            SoundAttractMod.LOGGER.info(
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                                     "[TickCheck] Mob {} regained direct detection of {}. Grace period reset.",
                                     mob.getName().getString(), target.getName().getString()
                             );
@@ -1167,7 +1183,7 @@ public class StealthDetectionEvents {
                             && com.example.soundattract.integration.csgrenades.FlashbangEffect.isMobBlind(mob, gameTime);
                     if (flashbangBlind) {
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
-                            SoundAttractMod.LOGGER.info(
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                                     "[TickCheck] Mob {} is BLIND - bypassing grace period, clearing target {}",
                                     mob.getName().getString(), target.getName().getString()
                             );
@@ -1188,17 +1204,18 @@ public class StealthDetectionEvents {
                                 : stealthCheckInterval;
                         OutOfRangeState state = new OutOfRangeState(target.getUUID(), ticks);
                         if (ticks >= SoundAttractConfig.COMMON.stealthGracePeriodTicks.get()) {
-                            if (shouldRetainUnreachableTarget(mob, target)) {
+                            if (shouldRetainUnreachableTarget(mob, target)
+                                    && !com.example.soundattract.integration.taczhostiles.TaczHostilesTargetGate.isShooter(mob)) {
                                 mobOutOfRangeTicks.put(mobId, state);
                                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
-                                    SoundAttractMod.LOGGER.info(
+                                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                                             "[TickCheck] Retaining nearby elevated target {} for ground-navigation mob {}.",
                                             target.getName().getString(), mob.getName().getString());
                                 }
                                 continue;
                             }
                             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
-                                SoundAttractMod.LOGGER.info(
+                                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                                         "[TickCheck] Mob {} ({}) at {} lost target {} ({}) at {} due to stealth grace period timeout; horizontalDistance={} verticalGap={} leader={}",
                                         mob.getName().getString(), mob.getUUID(), mob.position(),
                                         target.getName().getString(), target.getUUID(), target.position(),
@@ -1217,7 +1234,7 @@ public class StealthDetectionEvents {
                         } else {
                             mobOutOfRangeTicks.put(mobId, state);
                             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
-                                SoundAttractMod.LOGGER.info(
+                                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                                         "[TickCheck] Mob {} cannot detect {}. In grace period ({}/{}).",
                                         mob.getName().getString(), target.getName().getString(),
                                         ticks, SoundAttractConfig.COMMON.stealthGracePeriodTicks.get()
@@ -1286,7 +1303,7 @@ public class StealthDetectionEvents {
         float playerHeight = player.getDimensions(currentPose).height;
 
         if (DebugLogLimiter.allow(DebugLogLimiter.Channel.PLAYER_STANCE)) {
-            SoundAttractMod.LOGGER.info(
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                     "[DetermineStanceDetails] Player: {}, Pose: {}, isVisuallyCrawling: {}, isCrouching: {}, Height: {}",
                     player.getName().getString(),
                     currentPose,
@@ -1298,7 +1315,7 @@ public class StealthDetectionEvents {
 
         if (isVisuallyCrawling || playerHeight <= 1.0F) {
             if (DebugLogLimiter.allow(DebugLogLimiter.Channel.PLAYER_STANCE)) {
-                SoundAttractMod.LOGGER.info("[DetermineStance] Player {} is CRAWLING (VisualCrawl: true, Pose: {}, Height: {})",
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[DetermineStance] Player {} is CRAWLING (VisualCrawl: true, Pose: {}, Height: {})",
                         player.getName().getString(), currentPose, String.format("%.2f", playerHeight));
             }
             return PlayerStance.CRAWLING;
@@ -1306,14 +1323,14 @@ public class StealthDetectionEvents {
 
         if (isCrouching) {
             if (DebugLogLimiter.allow(DebugLogLimiter.Channel.PLAYER_STANCE)) {
-                SoundAttractMod.LOGGER.info("[DetermineStance] Player {} is SNEAKING (Pose: {}, Crouching: {}, Height: {})",
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[DetermineStance] Player {} is SNEAKING (Pose: {}, Crouching: {}, Height: {})",
                         player.getName().getString(), currentPose, isCrouching, String.format("%.2f", playerHeight));
             }
             return PlayerStance.SNEAKING;
         }
 
         if (DebugLogLimiter.allow(DebugLogLimiter.Channel.PLAYER_STANCE)) {
-            SoundAttractMod.LOGGER.info("[DetermineStance] Player {} is STANDING (Pose: {}, Height: {})",
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[DetermineStance] Player {} is STANDING (Pose: {}, Height: {})",
                     player.getName().getString(), currentPose, String.format("%.2f", playerHeight));
         }
         return PlayerStance.STANDING;
@@ -1388,11 +1405,11 @@ public class StealthDetectionEvents {
 
     public static PlayerStealthBaseline getOrComputePlayerStealthBaseline(Player player, Level level) {
         if (player == null || level == null) {
-            return new PlayerStealthBaseline(0L, PlayerStance.STANDING, Optional.empty(), 16.0, 1.0, 0);
+            return new PlayerStealthBaseline(null, 0L, PlayerStance.STANDING, Optional.empty(), 16.0, 1.0, 0);
         }
         long now = level.getGameTime();
         PlayerStealthBaseline cached = PLAYER_STEALTH_CACHE.get(player.getUUID());
-        if (cached != null && cached.gameTime() == now) {
+        if (cached != null && cached.gameTime() == now && level.dimension().equals(cached.dimension())) {
             return cached;
         }
 
@@ -1540,7 +1557,7 @@ public class StealthDetectionEvents {
             finalColor = CamoUtil.getFinalPerceptionColor(player);
         }
 
-        PlayerStealthBaseline baseline = new PlayerStealthBaseline(now, currentStance, gunshotRangeOpt, baseRange, multiplier, finalColor);
+        PlayerStealthBaseline baseline = new PlayerStealthBaseline(level.dimension(), now, currentStance, gunshotRangeOpt, baseRange, multiplier, finalColor);
         PLAYER_STEALTH_CACHE.put(player.getUUID(), baseline);
         return baseline;
     }
@@ -1664,7 +1681,7 @@ public class StealthDetectionEvents {
 
         if (numColors == 0) {
              if (DebugLogLimiter.allow(DebugLogLimiter.Channel.CAMOUFLAGE_PERCEPTION)) {
-                 SoundAttractMod.LOGGER.info("[GetEnvColor] No block map colors found in sampling area.");
+                 com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[GetEnvColor] No block map colors found in sampling area.");
             }
             return Optional.empty();
         }
@@ -1675,7 +1692,7 @@ public class StealthDetectionEvents {
         int finalAvgColor = (avgR << 16) | (avgG << 8) | avgB;
 
         if (DebugLogLimiter.allow(DebugLogLimiter.Channel.CAMOUFLAGE_PERCEPTION)) {
-            SoundAttractMod.LOGGER.info("[GetEnvColor] Average environment color: 0x{} from {} blocks.",
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[GetEnvColor] Average environment color: 0x{} from {} blocks.",
                     Integer.toHexString(finalAvgColor).toUpperCase(java.util.Locale.ROOT), numColors);
         }
         return Optional.of(finalAvgColor);
@@ -1724,7 +1741,7 @@ public class StealthDetectionEvents {
                      && FRIENDLY_FIRE_LOG_CACHE.asMap().putIfAbsent(
                              looker.getUUID() + ":" + target.getUUID() + ":" + hit.getEntity().getUUID(), Boolean.TRUE) == null) {
                  Entity blocker = hit.getEntity();
-                 SoundAttractMod.LOGGER.info("[FriendlyFire] Path from {} to {} blocked by {}",
+                 com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, "[FriendlyFire] Path from {} to {} blocked by {}",
                      looker.getName().getString(), target.getName().getString(), blocker.getName().getString());
              }
              return true;

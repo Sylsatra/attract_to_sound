@@ -43,7 +43,7 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
         }
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-            SoundAttractMod.LOGGER.info("[CustomNPCs] updateTasks called for {}, checking goals", mob.getName().getString());
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] updateTasks called for {}, checking goals", mob.getName().getString());
         }
 
         Set<EntityType<?>> blacklisted = SoundAttractionEvents.getCachedBlacklistedEntityTypes();
@@ -53,14 +53,14 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
 
         if (!SoundAttractionEvents.isCustomNpcsMob(mob)) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                SoundAttractMod.LOGGER.info("[CustomNPCs] {} is not detected as CustomNPCs mob", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] {} is not detected as CustomNPCs mob", mob.getName().getString());
             }
             return;
         }
 
         if (mob.goalSelector == null) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                SoundAttractMod.LOGGER.info("[CustomNPCs] {} has null goalSelector", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] {} has null goalSelector", mob.getName().getString());
             }
             return;
         }
@@ -83,13 +83,13 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
             if (!hasFollowerEdgeRelayGoal) {
                 mob.goalSelector.addGoal(attractionPriority, new FollowerEdgeRelayGoal(mob, moveSpeed));
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    com.example.soundattract.SoundAttractMod.LOGGER.info("[CustomNPCs] Re-added FollowerEdgeRelayGoal to {}", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added FollowerEdgeRelayGoal to {}", mob.getName().getString());
                 }
             }
             if (!hasLeaderAttractionGoal) {
                 mob.goalSelector.addGoal(attractionPriority + 1, new LeaderAttractionGoal(mob, moveSpeed));
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    com.example.soundattract.SoundAttractMod.LOGGER.info("[CustomNPCs] Re-added LeaderAttractionGoal to {}", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added LeaderAttractionGoal to {}", mob.getName().getString());
                 }
             }
         } else {
@@ -106,7 +106,7 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
                     }
                 });
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    com.example.soundattract.SoundAttractMod.LOGGER.info("[CustomNPCs] Re-added AttractionGoal to {}", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added AttractionGoal to {}", mob.getName().getString());
                 }
             }
         }
@@ -120,7 +120,7 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
     private void soundattract$onReadSpawnData(CallbackInfo ci) {
         if (SoundAttractConfig.COMMON == null || !SoundAttractConfig.COMMON.enableCustomNpcsIntegration.get()) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                SoundAttractMod.LOGGER.info("[CustomNPCs] Integration disabled, skipping readSpawnData");
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Integration disabled, skipping readSpawnData");
             }
             return;
         }
@@ -137,12 +137,12 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
         }
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-            SoundAttractMod.LOGGER.info("[CustomNPCs] readSpawnData called for {}, checking if CustomNPCs", mob.getName().getString());
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] readSpawnData called for {}, checking if CustomNPCs", mob.getName().getString());
         }
 
         if (!SoundAttractionEvents.isCustomNpcsMob(mob)) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                SoundAttractMod.LOGGER.info("[CustomNPCs] {} is not detected as CustomNPCs mob", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] {} is not detected as CustomNPCs mob", mob.getName().getString());
             }
             return;
         }
@@ -150,7 +150,7 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
         SoundAttractionEvents.invalidateCachedEntityTypes();
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-            SoundAttractMod.LOGGER.info("[CustomNPCs] Spawn data read for {}, forcing goal registration", mob.getName().getString());
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Spawn data read for {}, forcing goal registration", mob.getName().getString());
         }
 
         soundattract$afterUpdateTasks(ci);

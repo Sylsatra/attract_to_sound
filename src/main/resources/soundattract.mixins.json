@@ -21,7 +21,10 @@
     "SharedMeleeAttackGoalMixin",
     "MobGoalContextMixin",
     "WrappedGoalProfilerMixin",
-    "PathNavigationProfilerMixin"
+    "PathNavigationProfilerMixin",
+    "PiledUpMobMixin",
+    "ClingingLivingEntityMixin",
+    "ClingingMobMixin"
   ],
   "client": [
     "HumanoidArmorLayerMixin",
@@ -29,7 +32,8 @@
     "SimpleTextureMixin",
     "HttpTextureMixin",
     "NativeImageAccessor",
-    "AddLayersRendererMapAccessor"
+    "AddLayersRendererMapAccessor",
+    "ClingerPoseMixin"
   ],
   "server": [],
   "injectors": {

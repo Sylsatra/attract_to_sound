@@ -41,12 +41,14 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.phys.AABB;
+import net.minecraftforge.event.TagsUpdatedEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraftforge.server.ServerLifecycleHooks;
 
 @Mod.EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class SoundAttractionEvents {
@@ -96,7 +98,7 @@ public class SoundAttractionEvents {
             ResourceLocation entityTypeKey = EntityType.getKey(mob.getType());
             if (entityTypeKey != null && "customnpcs".equals(entityTypeKey.getNamespace())) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                    SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Detected CustomNPCs by namespace: {}", entityTypeKey);
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Detected CustomNPCs by namespace: {}", entityTypeKey);
                 }
                 return true;
             }
@@ -137,12 +139,24 @@ public class SoundAttractionEvents {
         NavLimiter.clear();
         serverTickCounter = 0L;
         initialDelayHasPassed = false;
+        lastMobCountUpdateTime_ServerTick = -1;
+        cachedAttractedMobCount_ServerTick = 0;
         invalidateCachedEntityTypes();
     }
 
     public static void invalidateCachedEntityTypes() {
         CACHED_ATTRACTED_ENTITY_TYPES = null;
         CACHED_BLACKLISTED_ENTITY_TYPES = null;
+    }
+
+    @SubscribeEvent
+    public static void onTagsUpdated(TagsUpdatedEvent event) {
+        invalidateCachedEntityTypes();
+    }
+
+    /** Whether an entity type that is missing now can still appear. Mods register theirs before any server starts. */
+    private static boolean canEntityTypesStillAppear() {
+        return ServerLifecycleHooks.getCurrentServer() == null;
     }
 
     private static Set<EntityType<?>> getEntityTypesForTag(TagKey<EntityType<?>> tagKey) {
@@ -165,8 +179,9 @@ public class SoundAttractionEvents {
     }
 
     public static Set<EntityType<?>> getCachedAttractedEntityTypes() {
-        if (CACHED_ATTRACTED_ENTITY_TYPES != null) {
-            return CACHED_ATTRACTED_ENTITY_TYPES;
+        Set<EntityType<?>> cached = CACHED_ATTRACTED_ENTITY_TYPES;
+        if (cached != null) {
+            return cached;
         }
 
         Set<EntityType<?>> configSet = new HashSet<>();
@@ -228,7 +243,7 @@ public class SoundAttractionEvents {
 
         result.removeAll(getCachedBlacklistedEntityTypes());
 
-        if (shouldRetryLater) {
+        if (shouldRetryLater && canEntityTypesStillAppear()) {
             return result;
         }
 
@@ -238,10 +253,10 @@ public class SoundAttractionEvents {
             String resultingTypes = result.stream()
                     .map(et -> ForgeRegistries.ENTITY_TYPES.getKey(et).toString())
                     .collect(Collectors.joining(", "));
-            SoundAttractMod.LOGGER.info("[DIAGNOSTIC] Final attracted EntityType cache contains: [{}]", resultingTypes);
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[DIAGNOSTIC] Final attracted EntityType cache contains: [{}]", resultingTypes);
         }
 
-        return CACHED_ATTRACTED_ENTITY_TYPES;
+        return result;
     }
 
     private static Set<EntityType<?>> getEntityTypesForNamespace(String namespace) {
@@ -256,8 +271,9 @@ public class SoundAttractionEvents {
     }
 
     public static Set<EntityType<?>> getCachedBlacklistedEntityTypes() {
-        if (CACHED_BLACKLISTED_ENTITY_TYPES != null) {
-            return CACHED_BLACKLISTED_ENTITY_TYPES;
+        Set<EntityType<?>> cached = CACHED_BLACKLISTED_ENTITY_TYPES;
+        if (cached != null) {
+            return cached;
         }
 
         Set<EntityType<?>> configSet = new HashSet<>();
@@ -298,7 +314,7 @@ public class SoundAttractionEvents {
             }
         }
 
-        if (shouldRetryLater) {
+        if (shouldRetryLater && canEntityTypesStillAppear()) {
             return result;
         }
 
@@ -308,10 +324,10 @@ public class SoundAttractionEvents {
             String resultingTypes = result.stream()
                     .map(et -> ForgeRegistries.ENTITY_TYPES.getKey(et).toString())
                     .collect(Collectors.joining(", "));
-            SoundAttractMod.LOGGER.info("[DIAGNOSTIC] Final blacklisted EntityType cache contains: [{}]", resultingTypes);
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[DIAGNOSTIC] Final blacklisted EntityType cache contains: [{}]", resultingTypes);
         }
 
-        return CACHED_BLACKLISTED_ENTITY_TYPES;
+        return result;
     }
 
     @SubscribeEvent
@@ -323,7 +339,7 @@ public class SoundAttractionEvents {
                 if (serverTickCounter >= delay) {
                     initialDelayHasPassed = true;
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-                        SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Initial group computation delay of {} ticks has passed. Enabling group updates.", delay);
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Initial group computation delay of {} ticks has passed. Enabling group updates.", delay);
                     }
                 }
             }
@@ -357,6 +373,7 @@ public class SoundAttractionEvents {
                         for (Mob mob : mobsNearPlayer) {
                             boolean eligible = attractedEntityTypes.contains(mob.getType())
                                     || SoundAttractConfig.getMatchingProfile(mob) != null
+                                    || com.example.soundattract.perception.SoundResponses.hasAttractionProfile(mob.getType())
                                     || isCustomNpcsMob(mob);
                             if (mob.isAlive() && !mob.isRemoved() && eligible) {
                                 if (countedMobsInTick.add(mob)) {
@@ -369,7 +386,7 @@ public class SoundAttractionEvents {
                 cachedAttractedMobCount_ServerTick = currentMobCount;
                 lastMobCountUpdateTime_ServerTick = currentTime;
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                    SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Updated attracted mob count for DynamicScanCooldownManager: {}", cachedAttractedMobCount_ServerTick);
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Updated attracted mob count for DynamicScanCooldownManager: {}", cachedAttractedMobCount_ServerTick);
                 }
             }
             mobCountForCooldownManager = cachedAttractedMobCount_ServerTick;
@@ -410,7 +427,7 @@ public class SoundAttractionEvents {
                             if (!goalExists) {
                                 mob.goalSelector.addGoal(def.priority, def.goalInstance);
                                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                                    SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Added goal {} to mob {}", def.goalClass.getSimpleName(), mob.getName().getString());
+                                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Added goal {} to mob {}", def.goalClass.getSimpleName(), mob.getName().getString());
                                 }
                             }
                         }
@@ -439,31 +456,32 @@ public class SoundAttractionEvents {
         if (event.getLevel().isClientSide()) return;
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-            SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Mob joined: {} of type {}, isCustomNpcs: {}",
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Mob joined: {} of type {}, isCustomNpcs: {}",
                 mob.getName().getString(), EntityType.getKey(mob.getType()), isCustomNpcsMob(mob));
         }
 
         Set<EntityType<?>> blacklistedEntityTypes = getCachedBlacklistedEntityTypes();
         if (blacklistedEntityTypes.contains(mob.getType())) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Mob {} is on the blacklist, ignoring.", EntityType.getKey(mob.getType()));
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Mob {} is on the blacklist, ignoring.", EntityType.getKey(mob.getType()));
             }
             return;
         }
 
         Set<EntityType<?>> attractedEntityTypes = getCachedAttractedEntityTypes();
         boolean isAttractedByType = attractedEntityTypes.contains(mob.getType());
-        boolean hasMatchingprofile = SoundAttractConfig.getMatchingProfile(mob) != null;
+        boolean hasMatchingprofile = SoundAttractConfig.getMatchingProfile(mob) != null
+            || com.example.soundattract.perception.SoundResponses.hasAttractionProfile(mob.getType());
         boolean isCustomNpcs = isCustomNpcsMob(mob);
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-            SoundAttractMod.LOGGER.info("[SoundAttractionEvents] {} eligibility - type:{}, profile:{}, customNpcs:{}",
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] {} eligibility - type:{}, profile:{}, customNpcs:{}",
                 mob.getName().getString(), isAttractedByType, hasMatchingprofile, isCustomNpcs);
         }
 
         if (!isAttractedByType && !hasMatchingprofile && !isCustomNpcs) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Mob {} not eligible - type:{}, profile:{}, customNpcs:{}",
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Mob {} not eligible - type:{}, profile:{}, customNpcs:{}",
                     mob.getName().getString(), isAttractedByType, hasMatchingprofile, isCustomNpcs);
             }
             return;
@@ -476,7 +494,7 @@ public class SoundAttractionEvents {
 
         if (isCustomNpcs && SoundAttractConfig.COMMON.enableCustomNpcsIntegration.get()) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Adding CustomNPCs goals immediately for {}", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Adding CustomNPCs goals immediately for {}", mob.getName().getString());
             }
             addCustomNpcsGoals(mob);
             return;
@@ -485,7 +503,7 @@ public class SoundAttractionEvents {
         if (SoundAttractConfig.COMMON.enableSmartBrainLibIntegration.get()) {
             if (SmartBrainLibCompat.tryAttachSoundAttractBrain(mob)) {
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SMART_BRAIN_LIB)) {
-                    SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Using SmartBrainLib integration for mob {} of type {}", mob.getName().getString(), EntityType.getKey(mob.getType()));
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Using SmartBrainLib integration for mob {} of type {}", mob.getName().getString(), EntityType.getKey(mob.getType()));
                 }
                 return;
             }
@@ -527,21 +545,26 @@ public class SoundAttractionEvents {
         if (RelentlessUndeadIntegration.isMobEligibleForClimbing(mob)) {
              scheduleAddGoal(mob, 0, new com.example.soundattract.ai.SoundClimbGoal(mob));
               if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-                  SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Scheduled SoundClimbGoal for mob {}", mob.getName().getString());
+                  com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Scheduled SoundClimbGoal for mob {}", mob.getName().getString());
              }
         }
 
-        if (SoundAttractConfig.COMMON.edgeMobSmartBehavior.get()) {
+        boolean watdManaged = com.example.soundattract.integration.WatdMovementBridge.managed(mob);
+        if (watdManaged || com.example.soundattract.perception.SoundResponses.hasAttractionProfile(mob.getType())) {
+            scheduleAddGoal(mob, 3, new AttractionGoal(mob, moveSpeed));
+        } else if (SoundAttractConfig.COMMON.edgeMobSmartBehavior.get()) {
             scheduleAddGoal(mob, 3, new LeaderAttractionGoal(mob, moveSpeed));
             scheduleAddGoal(mob, 1, new FollowerEdgeRelayGoal(mob, moveSpeed));
         } else {
             scheduleAddGoal(mob, 3, new AttractionGoal(mob, moveSpeed));
         }
-        scheduleAddGoal(mob, 4, new FollowLeaderGoal(mob, moveSpeed));
-        scheduleAddGoal(mob, 6, new com.example.soundattract.ai.ClueInvestigationGoal(mob));
+        if (!watdManaged && !com.example.soundattract.perception.SoundResponses.hasAttractionProfile(mob.getType())) {
+            scheduleAddGoal(mob, 4, new FollowLeaderGoal(mob, moveSpeed));
+            scheduleAddGoal(mob, 6, new com.example.soundattract.ai.ClueInvestigationGoal(mob));
+        }
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
-            SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Scheduled goals for mob {} of type {}", mob.getName().getString(), EntityType.getKey(mob.getType()));
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Scheduled goals for mob {} of type {}", mob.getName().getString(), EntityType.getKey(mob.getType()));
         }
 
         if (event.getLevel() instanceof ServerLevel serverLevel) {
@@ -554,15 +577,15 @@ public class SoundAttractionEvents {
     private static void addCustomNpcsGoals(Mob mob) {
         if (mob.goalSelector == null) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                SoundAttractMod.LOGGER.info("[SoundAttractionEvents] CustomNPCs {} has null goalSelector", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] CustomNPCs {} has null goalSelector", mob.getName().getString());
             }
             return;
         }
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-            SoundAttractMod.LOGGER.info("[SoundAttractionEvents] CustomNPCs {} existing goals:", mob.getName().getString());
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] CustomNPCs {} existing goals:", mob.getName().getString());
             mob.goalSelector.getAvailableGoals().forEach(wrapped -> {
-                SoundAttractMod.LOGGER.info("  - Priority {}: {}", wrapped.getPriority(), wrapped.getGoal().getClass().getSimpleName());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "  - Priority {}: {}", wrapped.getPriority(), wrapped.getGoal().getClass().getSimpleName());
             });
         }
 
@@ -590,13 +613,13 @@ public class SoundAttractionEvents {
             if (!hasFollowerEdgeRelayGoal) {
                 mob.goalSelector.addGoal(attractionPriority, new FollowerEdgeRelayGoal(mob, moveSpeed));
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Added FollowerEdgeRelayGoal to CustomNPCs {}", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Added FollowerEdgeRelayGoal to CustomNPCs {}", mob.getName().getString());
                 }
             }
             if (!hasLeaderAttractionGoal) {
                 mob.goalSelector.addGoal(attractionPriority + 1, new LeaderAttractionGoal(mob, moveSpeed));
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Added LeaderAttractionGoal to CustomNPCs {}", mob.getName().getString());
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Added LeaderAttractionGoal to CustomNPCs {}", mob.getName().getString());
                 }
             }
         } else {
@@ -607,7 +630,7 @@ public class SoundAttractionEvents {
                         boolean hasTarget = (mob.getTarget() != null && mob.getTarget().isAlive());
                         boolean result = (!hasTarget || isHighWeightOverrideActive()) && super.canUse();
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS) && result) {
-                            SoundAttractMod.LOGGER.info("[CustomNPCs] AttractionGoal.canUse() returning true for {}", mob.getName().getString());
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[CustomNPCs] AttractionGoal.canUse() returning true for {}", mob.getName().getString());
                         }
                         return result;
                     }
@@ -617,20 +640,20 @@ public class SoundAttractionEvents {
                         boolean hasTarget = (mob.getTarget() != null && mob.getTarget().isAlive());
                         boolean result = (!hasTarget || isHighWeightOverrideActive()) && super.canContinueToUse();
                         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS) && result) {
-                            SoundAttractMod.LOGGER.info("[CustomNPCs] AttractionGoal.canContinueToUse() returning true for {}", mob.getName().getString());
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[CustomNPCs] AttractionGoal.canContinueToUse() returning true for {}", mob.getName().getString());
                         }
                         return result;
                     }
                 });
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                    SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Added AttractionGoal to CustomNPCs {} at priority {}", mob.getName().getString(), attractionPriority);
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Added AttractionGoal to CustomNPCs {} at priority {}", mob.getName().getString(), attractionPriority);
                 }
             }
 
         if (!hasFollowLeaderGoal) {
             mob.goalSelector.addGoal(attractionPriority + 2, new FollowLeaderGoal(mob, moveSpeed));
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-                SoundAttractMod.LOGGER.info("[SoundAttractionEvents] Added FollowLeaderGoal to CustomNPCs {}", mob.getName().getString());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] Added FollowLeaderGoal to CustomNPCs {}", mob.getName().getString());
             }
         }
 
@@ -641,9 +664,9 @@ public class SoundAttractionEvents {
         }
 
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
-            SoundAttractMod.LOGGER.info("[SoundAttractionEvents] CustomNPCs {} goals after adding:", mob.getName().getString());
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[SoundAttractionEvents] CustomNPCs {} goals after adding:", mob.getName().getString());
             mob.goalSelector.getAvailableGoals().forEach(wrapped -> {
-                SoundAttractMod.LOGGER.info("  - Priority {}: {}", wrapped.getPriority(), wrapped.getGoal().getClass().getSimpleName());
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "  - Priority {}: {}", wrapped.getPriority(), wrapped.getGoal().getClass().getSimpleName());
             });
         }
     }

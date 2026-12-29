@@ -13,6 +13,11 @@ mixin {
     add sourceSets.main, "soundattract.refmap.json"
     config "soundattract.mixins.json"
     config "soundattract.taczhostiles.mixins.json"
+    config "soundattract.pointblank.mixins.json"
+    config "soundattract.customnpcs.mixins.json"
+    config "soundattract.tacznpcs.mixins.json"
+    config "soundattract.hotbath.mixins.json"
+    config "soundattract.mixins.gecko.json"
     defaultObfuscationEnv = "searge"
     debug.verbose     = true
     debug.export      = true
@@ -41,7 +46,7 @@ minecraft {
             workingDirectory project.file('run')
             property 'forge.logging.markers', 'REGISTRIES'
             property 'forge.logging.console.level', 'debug'
-            property "mixin.config", "soundattract.mixins.json,soundattract.customnpcs.mixins.json,soundattract.tacznpcs.mixins.json,soundattract.mixins.gecko.json,soundattract.hotbath.mixins.json"
+            property "mixin.config", "soundattract.mixins.json,soundattract.customnpcs.mixins.json,soundattract.tacznpcs.mixins.json,soundattract.mixins.gecko.json,soundattract.hotbath.mixins.json,soundattract.pointblank.mixins.json,soundattract.taczhostiles.mixins.json"
             mods {
                 "${project.property('mod_id')}" {
                     source sourceSets.main
@@ -50,7 +55,7 @@ minecraft {
         }
         client {
             property 'forge.enabledGameTestNamespaces', project.property('mod_id')
-            property "mixin.config", "soundattract.mixins.json,soundattract.customnpcs.mixins.json,soundattract.tacznpcs.mixins.json,soundattract.mixins.gecko.json,soundattract.hotbath.mixins.json"
+            property "mixin.config", "soundattract.mixins.json,soundattract.customnpcs.mixins.json,soundattract.tacznpcs.mixins.json,soundattract.mixins.gecko.json,soundattract.hotbath.mixins.json,soundattract.pointblank.mixins.json,soundattract.taczhostiles.mixins.json"
             jvmArgs += [
         "-Dmixin.env.remapRefMap=true",
         "-Dmixin.debug.verbose=true",
@@ -63,7 +68,7 @@ minecraft {
         }
         server {
             property 'forge.enabledGameTestNamespaces', project.property('mod_id')
-            property "mixin.config", "soundattract.mixins.json,soundattract.customnpcs.mixins.json,soundattract.tacznpcs.mixins.json,soundattract.mixins.gecko.json,soundattract.hotbath.mixins.json"
+            property "mixin.config", "soundattract.mixins.json,soundattract.customnpcs.mixins.json,soundattract.tacznpcs.mixins.json,soundattract.mixins.gecko.json,soundattract.hotbath.mixins.json,soundattract.pointblank.mixins.json,soundattract.taczhostiles.mixins.json"
             args '--nogui'
             jvmArgs += [
         "-Dmixin.env.remapRefMap=true",
@@ -104,6 +109,13 @@ repositories {
     mavenCentral()
     maven { name = "henkelmax.public"; url = 'https://maven.maxhenkel.de/repository/public' }
     maven { name = "Modrinth"; url = "https://api.modrinth.com/maven"; content { includeGroup "maven.modrinth" } }
+    maven { name = "Create"; url = "https://maven.createmod.net"; content {
+        includeGroup "com.simibubi.create"
+        includeGroup "net.createmod.ponder"
+        includeGroup "dev.engine-room.flywheel"
+    } }
+    // Registrate is only published inside Create's jar. Take it out of there for the tests with Create.
+    if (project.hasProperty('withCreate')) flatDir { dirs project.property('withCreate') }
     mavenLocal()
     maven { name = "Curse Maven"; url = "https://www.cursemaven.com"; content { includeGroup "curse.maven" } }
     maven {
@@ -138,6 +150,7 @@ dependencies {
     compileOnly "su.plo.voice.api:server:2.1.5"
     compileOnly "su.plo.voice.api:client:2.1.5"
     compileOnly "maven.modrinth:smartbrainlib:1.15"
+    testCompileOnly "maven.modrinth:smartbrainlib:1.15"
     compileOnly files(quantifiedApiJar)
     compileOnly fg.deobf('local.weather2:weather2-1.20.1:2.8.3')
     compileOnly fg.deobf('local.projectatmosphere:Forge-projectatmosphere:0.9.4')
@@ -154,10 +167,24 @@ dependencies {
     jarJar(group: 'com.github.ben-manes.caffeine', name: 'caffeine', version: '[3.1.8,4.0)') {
         jarJar.pin(it, '3.1.8')
     }
+    // Create: mobs cling to its trains and minecart contraptions.
+    // -PwithCreate=<folder with Registrate-MC1.20-1.3.3.jar> also runs it, for those tests.
+    def create = ['com.simibubi.create:create-1.20.1:6.0.8-289:slim', 'net.createmod.ponder:Ponder-Forge-1.20.1:1.0.91',
+                  'dev.engine-room.flywheel:flywheel-forge-1.20.1:1.0.5']
+    create.each { library ->
+        compileOnly(fg.deobf(library)) { transitive = false }
+        testCompileOnly(fg.deobf(library)) { transitive = false }
+        if (project.hasProperty('withCreate')) runtimeOnly(fg.deobf(library)) { transitive = false }
+    }
+    if (project.hasProperty('withCreate')) {
+        runtimeOnly fg.deobf('local.registrate:Registrate-MC1.20:1.3.3')
+        runtimeOnly 'io.github.llamalad7:mixinextras-forge:0.4.1'
+    }
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
 }
 
 tasks.named('test', Test).configure {
+    exclude '**/integration/vehicle/Train*.class'
     useJUnitPlatform()
 }
 
@@ -221,6 +248,15 @@ tasks.named('compileTestJava').configure {
 
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     dependsOn tasks.named('syncGameTestStructuresToRun')
+    // The tests are built for a flat world. In generated terrain they would run inside solid rock.
+    doFirst {
+        def runDirectory = file(project.findProperty('livingBridgeGameTestDirectory') ?: 'run')
+        def serverProperties = new File(runDirectory, 'server.properties')
+        if (!serverProperties.exists()) {
+            serverProperties.parentFile.mkdirs()
+            serverProperties.text = 'level-type=minecraft\\:flat\ngenerate-structures=false\nlevel-seed=1\n'
+        }
+    }
     if (project.hasProperty('livingBridgeGameTestDirectory')) {
         def isolatedRoot = file(project.property('livingBridgeGameTestDirectory'))
         def repoRoot = project.projectDir.canonicalFile.toPath()
@@ -252,7 +288,7 @@ tasks.named('jar', Jar).configure {
                 'Implementation-Version'  : project.property('mod_version'), 
                 'Implementation-Vendor'   : project.property('mod_authors'),
                 'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ"),
-                'MixinConfigs'            : "soundattract.mixins.json,soundattract.customnpcs.mixins.json,soundattract.tacznpcs.mixins.json,soundattract.mixins.gecko.json,soundattract.hotbath.mixins.json"
+                'MixinConfigs'            : "soundattract.mixins.json,soundattract.customnpcs.mixins.json,soundattract.tacznpcs.mixins.json,soundattract.mixins.gecko.json,soundattract.hotbath.mixins.json,soundattract.pointblank.mixins.json,soundattract.taczhostiles.mixins.json"
         ])
     }
     finalizedBy 'reobfJar'

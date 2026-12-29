@@ -116,6 +116,7 @@ public final class ElevatedPursuitGameTests {
         level.addNewPlayer(player);
         try {
             zombie.setYRot(90.0F);
+            zombie.setYHeadRot(90.0F);
             zombie.setLastHurtByMob(player);
             Vec3 fleePosition = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(12, 1, 16)));
             FleeFromUnseenAttackerGoal fleeGoal = new FleeFromUnseenAttackerGoal(zombie, 1.25D) {

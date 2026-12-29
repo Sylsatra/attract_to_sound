@@ -26,6 +26,8 @@ public final class PursuitMoveExecutor {
         if (!PathTaskScheduler.tryConsumePathAttempt(mob.level(), priority)) {
             return false;
         }
+        if (com.example.soundattract.integration.GoalRouteAdapter.tryMove(mob, BlockPos.containing(destination), speed,
+            path -> isPathSafe(mob, path))) return true;
         Path path = navigation.createPath(BlockPos.containing(destination), 0);
         if (path == null || !isPathSafe(mob, path)) {
             navigation.stop();
@@ -46,7 +48,7 @@ public final class PursuitMoveExecutor {
         return mob.getNavigation().moveTo(path, speed);
     }
 
-    private static boolean isPathSafe(Mob mob, Path path) {
+    public static boolean isPathSafe(Mob mob, Path path) {
         if (mob == null || path == null || mob.level() == null) {
             return false;
         }

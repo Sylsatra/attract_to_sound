@@ -213,7 +213,7 @@ public final class AwarenessServerEvents {
             if (spoiledOdor != null) {
                 spoiledOdor.add(player.getOffhandItem(), spoiledOdorPerItem);
                 if (spoiledOdor.stacks > 0 && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SPOILED)) {
-                    SoundAttractMod.LOGGER.info("[Spoiled] Added {} odor for player {} from {} tagged stack(s) ({} item(s)).",
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[Spoiled] Added {} odor for player {} from {} tagged stack(s) ({} item(s)).",
                             spoiledOdor.odor, player.getName().getString(), spoiledOdor.stacks, spoiledOdor.items);
                 }
             }
@@ -234,7 +234,7 @@ public final class AwarenessServerEvents {
             Long previousLog = LAST_SCENT_DEBUG_LOG.getIfPresent(player.getUUID());
             if (previousLog == null || now - previousLog >= 100L) {
                 int scentLevel = calculateScentLevel(effective);
-                SoundAttractMod.LOGGER.info("[Scent] Player {} odor: baseFoodItems={}, spoiledFood={}, scentBlockMultiplier={}, hotBathMultiplier={}, temperatureMultiplier={}, effective={}, HUD level={}",
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[Scent] Player {} odor: baseFoodItems={}, spoiledFood={}, scentBlockMultiplier={}, hotBathMultiplier={}, temperatureMultiplier={}, effective={}, HUD level={}",
                         player.getName().getString(), cached.rawFoodOdor(), cached.spoiledOdor(), scentBlockMultiplier,
                         hotBathMultiplier, temperatureMultiplier, effective, scentLevel);
                 LAST_SCENT_DEBUG_LOG.put(player.getUUID(), now);
@@ -301,7 +301,7 @@ public final class AwarenessServerEvents {
                     || previousState.active() != active;
             if (stateChanged || previousLog == null || level.getGameTime() - previousLog >= 100L) {
                 String reason = active ? "protected" : !speedSufficient ? "wind_below_minimum" : "coverage_below_threshold";
-                SoundAttractMod.LOGGER.info("[Wind Integration] Windshield for {} in {}: state={}, reason={}, source={}, speed={}, minimumSpeed={}, direction={}, laneCoverage=[{},{},{}], strength={}, threshold={}, canSeeSky={}",
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[Wind Integration] Windshield for {} in {}: state={}, reason={}, source={}, speed={}, minimumSpeed={}, direction={}, laneCoverage=[{},{},{}], strength={}, threshold={}, canSeeSky={}",
                         player.getName().getString(), dimension, active, reason,
                         windSample.source().label(), windSpeed, minimumWindSpeed,
                         windSample.direction(), coverage.firstLane(), coverage.middleLane(), coverage.lastLane(),
@@ -443,7 +443,7 @@ public final class AwarenessServerEvents {
         if (scentGoal != null && scentGoal.isFollowingScent()) {
             Vec3 targetPosition = scentGoal.getTargetPosition();
             double targetDistance = targetPosition == null ? 0.0 : mob.position().distanceTo(targetPosition);
-            float progress = clamp((float) (1.0 - targetDistance / Math.max(1.0, SoundAttractConfig.COMMON.scentDetectionRadius.get())));
+            float progress = clamp((float) (1.0 - targetDistance / Math.max(1.0, com.example.soundattract.scents.MobSmell.range(mob))));
             return new AwarenessSnapshotMessage.Alert(mobId, mob.getId(), ALERT_SCENT,
                     blendColor(0xFFFFFF30, 0xFFFF3030, progress), progress);
         }

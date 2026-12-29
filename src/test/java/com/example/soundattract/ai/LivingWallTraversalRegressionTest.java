@@ -125,6 +125,9 @@ public class LivingWallTraversalRegressionTest {
         prepareFlat(helper, 0, 10, 0, 10);
         Fixture fixture = createFixture(helper, LivingWallCoordinator.ConstructionScenario.WALL_LEDGE, true);
         Mob crosser = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, 1, 1, 2);
+        Mob baseSupport = fixture.members.get(0);
+        double startingX = baseSupport.getX() - 0.55D;
+        crosser.setPos(startingX, baseSupport.getBoundingBox().maxY, baseSupport.getZ());
         crosser.setNoGravity(false);
         crosser.noPhysics = false;
         LivingWallCoordinator.SitePlan plan = getField(fixture.formation, "plan");
@@ -143,6 +146,7 @@ public class LivingWallTraversalRegressionTest {
         double pivotX = Vec3.atBottomCenterOf(getField(fixture.formation, "pivot")).x;
         require(crosser.getX() > intakeX && crosser.getX() < pivotX,
                 "capture should make bounded progress toward the pivot instead of teleporting");
+        require(crosser.getX() > startingX, "capture should move the crosser along its supported approach");
         helper.succeed();
     }
 
@@ -236,8 +240,9 @@ public class LivingWallTraversalRegressionTest {
         Fixture fixture = createFixture(helper, LivingWallCoordinator.ConstructionScenario.WALL_LEDGE, true);
         BlockPos releaseCell = releaseCell(fixture);
         clearFallColumns(fixture.level, releaseCell);
+        BlockPos support = releaseCell.below(6);
         for (int z = releaseCell.getZ() - 2; z <= releaseCell.getZ() + 2; z++) {
-            fixture.level.setBlock(new BlockPos(releaseCell.getX(), releaseCell.getY() - 6, z),
+            fixture.level.setBlock(new BlockPos(releaseCell.getX(), support.getY(), z),
                     Blocks.STONE.defaultBlockState(), 3);
         }
 
@@ -249,13 +254,13 @@ public class LivingWallTraversalRegressionTest {
                 new Class<?>[]{ServerLevel.class, fixture.formation.getClass()},
                 fixture.level, fixture.formation);
         require(first != null, "expected first tilt projection: releaseCell=" + releaseCell
-                + ", support6=" + fixture.level.getBlockState(releaseCell.below(6))
+                + ", support=" + support + ":" + fixture.level.getBlockState(support)
                 + ", pivot=" + getField(fixture.formation, "pivot")
                 + ", anchor=" + getField(fixture.formation, "anchor")
                 + ", spanEnd=" + getField(fixture.formation, "spanEnd"));
         require(first == second, "expected cached identity: releaseCell=" + releaseCell
                 + ", first=" + first + ", second=" + second
-                + ", support6=" + fixture.level.getBlockState(releaseCell.below(6)));
+                + ", support=" + support + ":" + fixture.level.getBlockState(support));
 
         clearFallColumns(fixture.level, releaseCell);
         setLong(fixture.formation, "lastValidationTick", 20L);
@@ -267,7 +272,7 @@ public class LivingWallTraversalRegressionTest {
     }
 
     @GameTest(template = "empty", timeoutTicks = 100)
-    static void lateralDismountReachesFallAndKeepsTransitWhileAirborne(GameTestHelper helper) throws Exception {
+    public static void lateralDismountReachesFallAndKeepsTransitWhileAirborne(GameTestHelper helper) throws Exception {
         prepareFlat(helper, 0, 14, 0, 14);
         Fixture fixture = createFixture(helper, LivingWallCoordinator.ConstructionScenario.WALL_LEDGE, true);
         Mob crosser = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, 4, 5, 2);
@@ -279,10 +284,7 @@ public class LivingWallTraversalRegressionTest {
 
         BlockPos releaseCell = releaseCell(fixture);
         clearFallColumns(fixture.level, releaseCell);
-        for (int z = releaseCell.getZ() - 2; z <= releaseCell.getZ() + 2; z++) {
-            fixture.level.setBlock(new BlockPos(releaseCell.getX(), releaseCell.getY() - 6, z),
-                    Blocks.STONE.defaultBlockState(), 3);
-        }
+        placeTiltExitLandingSupport(fixture, releaseCell);
         setLong(fixture.formation, "lastValidationTick", fixture.level.getGameTime());
         Object resolved = invoke("resolveTiltThreatExit",
                 new Class<?>[]{ServerLevel.class, fixture.formation.getClass()},
@@ -327,6 +329,15 @@ public class LivingWallTraversalRegressionTest {
                 "1.2-block lateral release failed to enter FALLING; position=" + crosser.position());
         require(!crosser.isNoGravity() && !crosser.noPhysics,
                 "starting the fall did not restore gravity and collision");
+        invoke("driveCrossers",
+                new Class<?>[]{ServerLevel.class, fixture.formation.getClass(), long.class},
+                fixture.level, fixture.formation, fixture.level.getGameTime());
+        require(getField(transit, "state").toString().equals("FALLING"),
+                "airborne crosser left FALLING during the coordinator update");
+        require(getMap(fixture.formation, "crosserTransit").containsKey(crosser.getUUID()),
+                "airborne transit was discarded during the coordinator update");
+        require(getMobOwners(fixture.level).containsKey(crosser.getUUID()),
+                "airborne crosser ownership was released during the coordinator update");
         double releaseY = crosser.getY();
 
         helper.runAfterDelay(3, () -> {
@@ -334,15 +345,6 @@ public class LivingWallTraversalRegressionTest {
                 require(crosser.getY() < releaseY - 0.1D,
                         "crosser did not descend after the lateral release; releaseY=" + releaseY
                                 + ", currentY=" + crosser.getY());
-                invoke("driveCrossers",
-                        new Class<?>[]{ServerLevel.class, fixture.formation.getClass(), long.class},
-                        fixture.level, fixture.formation, fixture.level.getGameTime());
-                require(getField(transit, "state").toString().equals("FALLING"),
-                        "airborne crosser left FALLING before contact");
-                require(getMap(fixture.formation, "crosserTransit").containsKey(crosser.getUUID()),
-                        "airborne crosser transit was discarded");
-                require(getMobOwners(fixture.level).containsKey(crosser.getUUID()),
-                        "airborne crosser ownership was released");
                 helper.succeed();
             } catch (Exception | AssertionError e) {
                 helper.fail("lateral dismount regression failed: " + e.getMessage());
@@ -602,14 +604,11 @@ public class LivingWallTraversalRegressionTest {
                 new Class<?>[]{ServerLevel.class, fixture.formation.getClass()},
                 fixture.level, fixture.formation);
         if (projection == null) {
-            Method waypointMethod = LivingWallCoordinator.class.getDeclaredMethod("walkwayWaypoint",
-                    ServerLevel.class, fixture.formation.getClass(), Mob.class, int.class);
-            waypointMethod.setAccessible(true);
-            Object waypoint = waypointMethod.invoke(null, fixture.level, fixture.formation, fixture.members.get(2), 2);
-            Method positionMethod = waypoint.getClass().getDeclaredMethod("position");
-            positionMethod.setAccessible(true);
-            Vec3 fallback = (Vec3) positionMethod.invoke(waypoint);
-            return BlockPos.containing(fallback.x, fallback.y, fallback.z);
+            Method slotMethod = LivingWallCoordinator.class.getDeclaredMethod("formationSlotPosition",
+                    fixture.formation.getClass(), int.class, double.class);
+            slotMethod.setAccessible(true);
+            Vec3 slot = (Vec3) slotMethod.invoke(null, fixture.formation, 2, 1.0D);
+            return BlockPos.containing(slot.x, slot.y, slot.z);
         }
         Method waypoint = projection.getClass().getDeclaredMethod("dismountWaypoint");
         waypoint.setAccessible(true);
@@ -624,6 +623,17 @@ public class LivingWallTraversalRegressionTest {
                         Blocks.AIR.defaultBlockState(), 3);
             }
         }
+    }
+
+    private static BlockPos placeTiltExitLandingSupport(Fixture fixture, BlockPos releaseCell) throws Exception {
+        Object request = getField(fixture.formation, "request");
+        BlockPos threat = getField(request, "threatDestination");
+        int supportY = threat.getY() - 1;
+        for (int z = releaseCell.getZ() - 2; z <= releaseCell.getZ() + 2; z++) {
+            fixture.level.setBlock(new BlockPos(releaseCell.getX(), supportY, z),
+                    Blocks.STONE.defaultBlockState(), 3);
+        }
+        return new BlockPos(releaseCell.getX(), supportY, releaseCell.getZ());
     }
 
     private static void installCanonicalCrosserRequest(Fixture fixture, Mob crosser) throws Exception {

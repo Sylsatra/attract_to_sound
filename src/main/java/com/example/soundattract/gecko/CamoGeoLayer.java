@@ -27,7 +27,8 @@ public class CamoGeoLayer<T extends GeoAnimatable> extends GeoRenderLayer<T> {
         if (!(animatable instanceof LivingEntity living)) {
             return;
         }
-        if (living.isInvisible()) {
+        com.example.soundattract.camo.CamoLODUtil.LODResult lod = com.example.soundattract.camo.CamoLODUtil.getLOD(living);
+        if (!lod.shouldRender() || living.isInvisible()) {
             return;
         }
 
@@ -58,7 +59,6 @@ public class CamoGeoLayer<T extends GeoAnimatable> extends GeoRenderLayer<T> {
         int color = colorOpt.get();
         long seed = capability.getDisplaySeed();
 
-        com.example.soundattract.camo.CamoLODUtil.LODResult lod = com.example.soundattract.camo.CamoLODUtil.getLOD(living);
         ResourceLocation maskLoc = getTextureResource(animatable);
 
         ResourceLocation camoTex = com.example.soundattract.camo.CamoTextureGenerator.getOrCreateMaskedSmudge(

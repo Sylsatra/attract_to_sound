@@ -1,6 +1,6 @@
 package com.example.soundattract.mixin.tacznpcs;
 
-import com.example.soundattract.event.StealthDetectionEvents;
+import com.example.soundattract.integration.taczhostiles.TaczHostilesTargetGate;
 import com.example.soundattract.integration.tacznpcs.TaczNpcDebug;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
@@ -55,7 +55,7 @@ public abstract class TaczShootAttackMixin {
 
     private boolean shouldSuppress(Mob mob, String hook) {
         LivingEntity currentTarget = this.target;
-        boolean suppressed = StealthDetectionEvents.shouldSuppressTargeting(mob, currentTarget);
+        boolean suppressed = TaczHostilesTargetGate.shouldSuppress(mob, currentTarget);
         TaczNpcDebug.logDecision(mob, currentTarget, hook, suppressed);
         return suppressed;
     }

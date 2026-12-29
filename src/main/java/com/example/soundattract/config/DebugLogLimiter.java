@@ -48,6 +48,26 @@ public final class DebugLogLimiter {
         return false;
     }
 
+    public static void info(DebugLoggingConfig.Feature feature, String message, Object... arguments) {
+        if (DebugLoggingConfig.isEnabled(feature)) SoundAttractMod.LOGGER.info(message, arguments);
+    }
+
+    public static void debug(DebugLoggingConfig.Feature feature, String message, Object... arguments) {
+        if (DebugLoggingConfig.isEnabled(feature)) SoundAttractMod.LOGGER.debug(message, arguments);
+    }
+
+    public static void livingWallInfo(String message, Object... arguments) {
+        if (DebugLoggingConfig.isLivingWallDebugEnabled()) SoundAttractMod.LOGGER.info(message, arguments);
+    }
+
+    public static void livingWallDebug(String message, Object... arguments) {
+        if (DebugLoggingConfig.isLivingWallDebugEnabled()) SoundAttractMod.LOGGER.debug(message, arguments);
+    }
+
+    public static void livingWallWarn(String message, Object... arguments) {
+        if (DebugLoggingConfig.isLivingWallDebugEnabled()) SoundAttractMod.LOGGER.warn(message, arguments);
+    }
+
     private static final class Bucket {
         private final AtomicLong lastLogNanos = new AtomicLong();
         private final AtomicInteger suppressed = new AtomicInteger();

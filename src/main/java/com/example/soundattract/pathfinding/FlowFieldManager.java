@@ -112,7 +112,7 @@ public class FlowFieldManager {
     }
 
     private static String getKey(Mob mob, int groupId, Vec3 target) {
-        BlockPos p = new BlockPos((int) target.x, (int) target.y, (int) target.z);
+        BlockPos p = BlockPos.containing(target);
         String dimension = mobDimension(mob);
         return dimension + "_" + groupId + "_" + p.getX() + "_" + p.getY() + "_" + p.getZ();
     }
@@ -131,7 +131,7 @@ public class FlowFieldManager {
         long generation = LIFECYCLE_GENERATION.get();
         GenerationRequest request = new GenerationRequest(
                 key, mob, level, target,
-                new BlockPos((int) target.x, (int) target.y, (int) target.z),
+                BlockPos.containing(target),
                 level.dimension(), generation, mob.getId());
         synchronized (SCAN_QUEUE_LOCK) {
             if (!acceptingWork || PENDING_SCANS.containsKey(key)
@@ -172,7 +172,7 @@ public class FlowFieldManager {
             } catch (RuntimeException ex) {
                 PENDING_SCANS.remove(request.key, request);
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING)) {
-                    SoundAttractMod.LOGGER.debug("[FlowField] Snapshot rejected for {}", request.key, ex);
+                    com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, "[FlowField] Snapshot rejected for {}", request.key, ex);
                 }
             }
         }
@@ -186,7 +186,7 @@ public class FlowFieldManager {
             dimensions = SCAN_QUEUES.size();
         }
         com.github.benmanes.caffeine.cache.stats.CacheStats stats = FIELDS.stats();
-        SoundAttractMod.LOGGER.debug(
+        com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, 
                 "[FlowField] pending={} dimensions={} cached={} cacheHits={} cacheMisses={} evictions={}",
                 PENDING_SCANS.size(), dimensions, FIELDS.estimatedSize(), stats.hitCount(),
                 stats.missCount(), stats.evictionCount());
@@ -295,14 +295,14 @@ public class FlowFieldManager {
         } catch (RuntimeException ex) {
             PENDING_SCANS.remove(request.key, request);
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING)) {
-                SoundAttractMod.LOGGER.debug("[FlowField] Quantified rejected field {}", request.key, ex);
+                com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, "[FlowField] Quantified rejected field {}", request.key, ex);
             }
             return;
         }
         if (future == null) {
             PENDING_SCANS.remove(request.key, request);
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING)) {
-                SoundAttractMod.LOGGER.debug("[FlowField] Quantified returned no future for {}", request.key);
+                com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, "[FlowField] Quantified returned no future for {}", request.key);
             }
             return;
         }

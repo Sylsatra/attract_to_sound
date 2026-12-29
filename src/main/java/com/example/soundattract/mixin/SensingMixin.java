@@ -36,7 +36,7 @@ public abstract class SensingMixin {
                 double distSq = mob.distanceToSqr(target);
                 if (distSq <= xrayRange * xrayRange) {
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
-                        com.example.soundattract.SoundAttractMod.LOGGER.info(
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                             "[SensingMixin] {} can see {} through walls with X-ray (range: {}, distSq: {})",
                             mob.getName().getString(),
                             target.getName().getString(),

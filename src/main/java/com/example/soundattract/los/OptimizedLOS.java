@@ -134,7 +134,7 @@ public final class OptimizedLOS {
             long last = DEBUG_LAST_LOG_GAME_TIME.get();
             if (last < 0L || (now - last) >= 200L) {
                 if (DEBUG_LAST_LOG_GAME_TIME.compareAndSet(last, now)) {
-                    SoundAttractMod.LOGGER.info(
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, 
                             "[OptimizedLOS] canSee active. calls={} enableOptimized={} pairCache={} pairCacheSize={} queue={} inFlight={}",
                             Integer.valueOf(DEBUG_CANSEE_CALLS.get()),
                             Boolean.valueOf(enableOptimized),

@@ -73,7 +73,9 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
         if (scentManager == null) return;
 
         ChunkPos chunkPos = entity.chunkPosition();
-        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos);
+        double radius = com.example.soundattract.scents.MobSmell.range(entity);
+        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos, radius).stream()
+                .filter(node -> node.getPosition().distanceToSqr(entity.position()) <= radius * radius).toList();
 
         if (nodes.isEmpty()) {
 
@@ -82,7 +84,7 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
         }
 
         long currentTime = level.getGameTime();
-        long maxDuration = SoundAttractConfig.COMMON.scentNodeDurationTicks.get();
+        long maxDuration = com.example.soundattract.scents.MobSmell.maxAge(entity);
         ScentNode bestNode = null;
 
         if (targetScentOwner == null) {

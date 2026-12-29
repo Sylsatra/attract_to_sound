@@ -102,7 +102,7 @@ public class StealthConfig {
         DEFAULT_VERTICAL_FOV = BUILDER.comment("Default vertical Field of View (degrees). Mobs can detect entities within this vertical arc.")
                 .defineInRange("defaultVerticalFov", 135.0, 0.0, 360.0);
         CUSTOM_FOV_OVERRIDES = BUILDER.comment("List of custom FOV overrides. Format: 'modid:mob_id, horizontal_fov, vertical_fov'", "Example: 'minecraft:spider, 360.0, 360.0'")
-                .defineList("customFovOverrides", Arrays.asList(
+                .defineList("customFovOverrides", FossilFovDefaults.append(Arrays.asList(
                         "minecraft:spider, 360.0, 360.0",
                         "minecraft:cave_spider, 360.0, 360.0",
                         "minecraft:phantom, 200.0, 280.0",
@@ -165,7 +165,7 @@ public class StealthConfig {
                         "minecraft:hoglin, 160.0, 100.0",
                         "minecraft:zoglin, 160.0, 100.0",
                         "minecraft:shulker, 270.0, 45.0"
-                ), obj -> obj instanceof String && ((String) obj).split(",").length == 3);
+                )), obj -> obj instanceof String && ((String) obj).split(",").length == 3);
         FOV_EXCLUSION_LIST = BUILDER.comment("List of mobs that will COMPLETELY IGNORE the FOV system (e.g. Warden). They will have 360-degree vision.")
                 .defineList("fovExclusionList", Collections.singletonList("minecraft:warden"), obj -> obj instanceof String && net.minecraft.resources.ResourceLocation.tryParse((String) obj) != null);
         NON_BLOCKING_VISION_ALLOW_LIST = BUILDER.comment("List of blocks that DO NOT block line-of-sight checks (e.g. glass, bars).")
@@ -178,7 +178,7 @@ public class StealthConfig {
         STEALTH_CHECK_INTERVAL = BUILDER.comment("How often (in ticks) to check stealth logic.")
                 .defineInRange("stealthCheckInterval", 40, 5, 100);
         STEALTH_GRACE_PERIOD_TICKS = BUILDER.comment("Grace period (ticks) before losing aggro after stealth check fails.")
-                .defineInRange("stealthGracePeriodTicks", 100, 0, 200);
+                .defineInRange("stealthGracePeriodTicks", 100, 0, 2000);
         BUILDER.pop();
 
         BUILDER.comment("Base detection ranges for players based on stance.").push("player_stance_detection_ranges");

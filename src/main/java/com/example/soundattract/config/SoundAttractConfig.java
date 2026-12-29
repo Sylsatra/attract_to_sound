@@ -324,7 +324,7 @@ public class SoundAttractConfig {
     public static final Set<String> ATTRACTED_ENTITY_TYPES_CACHE = ConcurrentHashMap.newKeySet();
     public static final Set<ResourceLocation> STEALTH_BYPASS_ENTITY_TYPES_CACHE = ConcurrentHashMap.newKeySet();
     public static final Set<String> STEALTH_BYPASS_MOD_NAMESPACES_CACHE = ConcurrentHashMap.newKeySet();
-    public static final Set<String> FLEE_FROM_FIRE_ELIGIBLE_SET = ConcurrentHashMap.newKeySet();
+    public static volatile Set<String> FLEE_FROM_FIRE_ELIGIBLE_SET = Set.of();
 
     public static volatile boolean PLAYER_ACTION_SOUNDS_ENABLED_CACHE = true;
     public static volatile Map<String, Integer> PLAYER_ACTION_RANGES_CACHE = Map.of();
@@ -1131,6 +1131,22 @@ public class SoundAttractConfig {
             saveConfigSpec(GeneralConfig.SPEC, "general");
         }
 
+        // Configs created at v17 or later never got these, because they were missing from the defaults.
+        if (COMMON.configSchemaVersion.get() < 20) {
+            List<String> whitelist = new ArrayList<>(COMMON.soundIdWhitelist.get());
+            List<String> defaults = new ArrayList<>(COMMON.rawSoundDefaults.get());
+            for (String entry : GeneralConfig.SOUND_DEFAULTS.getDefault()) {
+                if (!entry.startsWith("csgrenades:")) continue;
+                String id = entry.substring(0, entry.indexOf(';'));
+                if (!whitelist.contains(id)) whitelist.add(id);
+                if (defaults.stream().noneMatch(rule -> rule.startsWith(id + ";"))) defaults.add(entry);
+            }
+            COMMON.soundIdWhitelist.set(whitelist);
+            COMMON.rawSoundDefaults.set(defaults);
+            COMMON.configSchemaVersion.set(20);
+            saveConfigSpec(GeneralConfig.SPEC, "general");
+        }
+
         ensureToughAsNailsArmorColorConfigEntries();
 
         SOUND_ID_WHITELIST_CACHE.clear();
@@ -1648,15 +1664,10 @@ public class SoundAttractConfig {
             );
         }
 
-        FLEE_FROM_FIRE_ELIGIBLE_SET.clear();
-        List<? extends String> fleeMobs = COMMON.fleeFromFireEligibleMobs.get();
-        if (fleeMobs != null) {
-            for (String raw : fleeMobs) {
-                if (raw != null && !raw.trim().isEmpty()) {
-                    FLEE_FROM_FIRE_ELIGIBLE_SET.add(raw.trim());
-                }
-            }
-        }
+        FLEE_FROM_FIRE_ELIGIBLE_SET = COMMON.fleeFromFireEligibleMobs.get().stream()
+                .map(String::trim)
+                .filter(id -> !id.isEmpty())
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     public static com.example.soundattract.config.MobProfile2 getMatchingProfile(Mob mob) {

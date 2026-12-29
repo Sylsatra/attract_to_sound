@@ -27,5 +27,9 @@ public final class ArrowInvestigationHelper {
         return (rng.nextDouble() * 2.0 - 1.0) * maxOffset;
     }
 
+    public static boolean shouldScanProjectileSegment(boolean playerNearby, boolean eligibleMobNearby) {
+        return playerNearby || eligibleMobNearby;
+    }
+
     private ArrowInvestigationHelper() {}
 }

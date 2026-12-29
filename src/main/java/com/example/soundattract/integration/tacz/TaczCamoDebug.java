@@ -94,7 +94,7 @@ public final class TaczCamoDebug {
 
     private static void log(DebugLoggingConfig.Feature feature, String message, Object... args) {
         String integration = feature == DebugLoggingConfig.Feature.TACZ_NPCS ? "TACZ NPCs" : "TACZ Hostiles";
-        SoundAttractMod.LOGGER.info("[{}] " + message, prepend(integration, args));
+        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CAMOUFLAGE, "[{}] " + message, prepend(integration, args));
     }
 
     private static Object[] prepend(String first, Object[] rest) {

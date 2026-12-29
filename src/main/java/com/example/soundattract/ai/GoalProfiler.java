@@ -71,7 +71,7 @@ public final class GoalProfiler {
         return true;
     }
 
-    public static synchronized boolean isActive() {
+    public static boolean isActive() {
         return session != null;
     }
 

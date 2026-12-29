@@ -124,6 +124,20 @@ class WorkerComputationsTest {
     }
 
     @Test
+    void soundScoreCacheKeySeparatesMobs() {
+        List<WorkerScheduler.SoundCandidate> sounds = List.of(new WorkerScheduler.SoundCandidate(
+                "safe", 0.0, 0.0, 0.0, 0L, 4.0, 1.0, 1.0));
+        WorkerScheduler.SoundScoreRequest first = new WorkerScheduler.SoundScoreRequest(
+                new UUID(0, 1), 0.0, 0.0, 0.0, 0L, null, "minecraft:overworld", sounds, 1.0, 0.0, 0);
+        WorkerScheduler.SoundScoreRequest second = new WorkerScheduler.SoundScoreRequest(
+                new UUID(0, 2), 0.0, 0.0, 0.0, 0L, null, "minecraft:overworld", sounds, 1.0, 0.0, 0);
+
+        assertNotEquals(
+                com.example.soundattract.quantified.QuantifiedWorkScheduler.soundScoreCacheKeyForTests(first),
+                com.example.soundattract.quantified.QuantifiedWorkScheduler.soundScoreCacheKeyForTests(second));
+    }
+
+    @Test
     void soundScoreCacheKeySeparatesDimensions() {
         WorkerScheduler.SoundCandidate candidate = new WorkerScheduler.SoundCandidate(
                 "safe", 0.0, 0.0, 0.0, 0L, 4.0, 1.0, 1.0);
@@ -203,6 +217,15 @@ class WorkerComputationsTest {
 
         scheduler.clearResults();
         assertThrows(java.util.concurrent.ExecutionException.class, completion::get);
+    }
+
+    @Test
+    void soundScoringRejectsSoundsOutsideVerticalRange() {
+        var request = new WorkerScheduler.SoundScoreRequest(UUID.randomUUID(), 0, 0, 0, 0L, null,
+            List.of(new WorkerScheduler.SoundCandidate("above", 0, 20, 0, 0L, 4, 10, 1),
+                    new WorkerScheduler.SoundCandidate("near", 2, 0, 0, 0L, 4, 1, 1)),
+            1.0, 0.0, 0);
+        assertEquals("near", WorkerComputations.computeSoundScore(request, Long.MAX_VALUE).soundId());
     }
 
     @Test

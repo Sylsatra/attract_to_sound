@@ -140,14 +140,14 @@ public final class EnvironmentalCamoColor {
         int minSamples = Math.max(1, SoundAttractConfig.COMMON.envBackdropMinSamples.get());
         if (sampleCount < minSamples) {
             if (DebugLogLimiter.allow(DebugLogLimiter.Channel.CAMOUFLAGE_BACKDROP)) {
-                SoundAttractMod.LOGGER.info("[EnvBackdrop] Found {} backdrop samples, need {}.", sampleCount, minSamples);
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CAMOUFLAGE, "[EnvBackdrop] Found {} backdrop samples, need {}.", sampleCount, minSamples);
             }
             return Optional.empty();
         }
 
         int average = ((r / sampleCount) << 16) | ((g / sampleCount) << 8) | (b / sampleCount);
         if (DebugLogLimiter.allow(DebugLogLimiter.Channel.CAMOUFLAGE_BACKDROP)) {
-            SoundAttractMod.LOGGER.info("[EnvBackdrop] Backdrop color: 0x{} from {} samples.",
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CAMOUFLAGE, "[EnvBackdrop] Backdrop color: 0x{} from {} samples.",
                     Integer.toHexString(average).toUpperCase(java.util.Locale.ROOT), sampleCount);
         }
         return Optional.of(average);
@@ -251,7 +251,7 @@ public final class EnvironmentalCamoColor {
 
     private static void logFallback(String reason, double tps) {
         if (DebugLogLimiter.allow(DebugLogLimiter.Channel.CAMOUFLAGE_FALLBACK)) {
-            SoundAttractMod.LOGGER.info("[EnvBackdrop] Using average-area fallback: {} at {} TPS.", reason, tps);
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CAMOUFLAGE, "[EnvBackdrop] Using average-area fallback: {} at {} TPS.", reason, tps);
         }
     }
 }

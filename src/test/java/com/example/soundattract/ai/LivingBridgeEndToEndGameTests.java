@@ -80,7 +80,7 @@ public final class LivingBridgeEndToEndGameTests {
 
     @GameTest(template = "livingwallcoordinatorgametests.empty", timeoutTicks = 5600, batch = "combat_target")
     public void wallLedgeBridgeBuildsWithFourBlockElevatedCombatTarget(GameTestHelper helper) {
-        if ("bridge_persistence".equals(System.getProperty("livingBridgeFixture"))
+        if (LivingBridgeParityFixture.selected() || "bridge_persistence".equals(System.getProperty("livingBridgeFixture"))
                 || "supplemental_recruitment".equals(System.getProperty("livingBridgeFixture"))
                 || "committed_offset_foundation".equals(System.getProperty("livingBridgeFixture"))) {
             helper.succeed();
@@ -153,13 +153,19 @@ public final class LivingBridgeEndToEndGameTests {
         level.getEntitiesOfClass(Mob.class, fixtureArea, mob -> true).forEach(Entity::discard);
         level.setDayTime(18000L);
 
-        prepareDryFixtureTerrain(level, origin);
-        for (int z = 1; z <= 14; z++) {
-            level.setBlockAndUpdate(origin.offset(9, 1, z), Blocks.STONE.defaultBlockState());
-        }
-        for (int x = 10; x <= 11; x++) {
+        if (LivingBridgeParityFixture.selected()) {
+            LivingBridgeParityFixture.prepareTerrain(level, origin);
+        } else {
+            prepareDryFixtureTerrain(level, origin);
             for (int z = 1; z <= 14; z++) {
-                level.setBlockAndUpdate(origin.offset(x, 2, z), Blocks.STONE.defaultBlockState());
+                for (int y = 1; y <= 3; y++) {
+                    level.setBlockAndUpdate(origin.offset(9, y, z), Blocks.STONE.defaultBlockState());
+                }
+            }
+            for (int x = 10; x <= 11; x++) {
+                for (int z = 1; z <= 14; z++) {
+                    level.setBlockAndUpdate(origin.offset(x, 4, z), Blocks.STONE.defaultBlockState());
+                }
             }
         }
         FakePlayer player = null;
@@ -186,6 +192,7 @@ public final class LivingBridgeEndToEndGameTests {
                 helper.fail("could not create a bridge worker");
                 return;
             }
+            if (LivingBridgeParityFixture.selected()) LivingBridgeParityFixture.seedWorker(worker, i);
             worker.setPos(origin.getX() + 2.5F + (i % 4) * 1.35F, origin.getY() + 1.0F,
                     origin.getZ() + 2.5F + (i / 4) * 1.35F);
             level.addFreshEntity(worker);
@@ -196,7 +203,8 @@ public final class LivingBridgeEndToEndGameTests {
             worker.setOnGround(true);
             workers.add(worker);
         }
-        BlockPos threat = origin.offset(10, 3, 11);
+        BlockPos threat = LivingBridgeParityFixture.selected()
+                ? LivingBridgeParityFixture.threat(origin) : origin.offset(10, 3, 11);
         if (player != null) {
             threat = player.blockPosition();
         }
@@ -404,6 +412,7 @@ public final class LivingBridgeEndToEndGameTests {
                                       boolean verifyBridgePersistence, Mob firstCrosser, Mob secondCrosser,
                                       SupplementalProbe supplementalProbe, boolean verifyCommittedOffset) {
         try {
+            if (LivingBridgeParityFixture.selected()) LivingBridgeParityFixture.assertWorkersStayDry(helper, workers);
             if (player != null && !elevatedTargetRetentionChecked) {
                 Mob controlled = workers.stream().filter(LivingWallCoordinator::isControlled).findFirst().orElse(null);
                 Mob unclaimed = workers.stream().filter(worker -> !LivingWallCoordinator.isControlled(worker))
@@ -507,6 +516,11 @@ public final class LivingBridgeEndToEndGameTests {
                 }
             }
             if (fullyAssembled && !verifyBridgePersistence && !verifyCommittedOffset) {
+                if (LivingBridgeParityFixture.selected()) {
+                    long createdTick = ((Number) field(formation, "createdTick")).longValue();
+                    SoundAttractMod.LOGGER.info("[LivingBridgeParity] buildTicks={} elapsedFixtureTicks={} bodies={} dryWorkers={}",
+                            level.getGameTime() - createdTick, helper.getTick(), requiredBodies, workers.size());
+                }
                 restoreDiagnostics();
                 cleanupBridgeFixture(workers, player);
                 helper.succeed();

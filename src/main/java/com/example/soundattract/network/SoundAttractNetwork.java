@@ -7,7 +7,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 public class SoundAttractNetwork {
 
-    private static final String PROTOCOL_VERSION = "3";
+    private static final String PROTOCOL_VERSION = "4";
     public static SimpleChannel INSTANCE;
 
     public static void register() {
@@ -48,6 +48,12 @@ public class SoundAttractNetwork {
                 .encoder(FromTheFogEquipmentMarkerMessage::encode)
                 .decoder(FromTheFogEquipmentMarkerMessage::decode)
                 .consumerMainThread(FromTheFogEquipmentMarkerMessage::handle)
+                .add();
+
+        INSTANCE.messageBuilder(PilePoseMessage.class, id++)
+                .encoder(PilePoseMessage::encode)
+                .decoder(PilePoseMessage::decode)
+                .consumerMainThread(PilePoseMessage::handle)
                 .add();
     }
 

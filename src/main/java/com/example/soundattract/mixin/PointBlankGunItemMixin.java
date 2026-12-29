@@ -40,11 +40,28 @@ public abstract class PointBlankGunItemMixin {
             return;
         }
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.POINT_BLANK)) {
-            SoundAttractMod.LOGGER.info("[PBMixin] hitScanTarget hooked for {} with item {}", player, itemStack);
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.POINT_BLANK, "[PBMixin] hitScanTarget hooked for {} with item {}", player, itemStack);
         }
         if (player instanceof ServerPlayer serverPlayer) {
             PointBlankIntegration.onGunShoot(serverPlayer, itemStack);
         }
+    }
+
+    @Inject(
+            method = "handleClientProjectileFireRequest(Lnet/minecraft/server/level/ServerPlayer;Lcom/vicmatskiv/pointblank/item/FireModeInstance;Ljava/util/UUID;IIZDDDDDDIJ)V",
+            at = @At("RETURN"),
+            remap = false,
+            require = 0
+    )
+    private void soundattract$onProjectileFire(ServerPlayer player, FireModeInstance fireModeInstance, UUID stateId,
+                                               int slotIndex, int correlationId, boolean isAiming,
+                                               double spawnX, double spawnY, double spawnZ,
+                                               double directionX, double directionY, double directionZ,
+                                               int targetEntityId, long requestSeed, CallbackInfo ci) {
+        if (!SoundAttractConfig.serverReady() || !SoundAttractConfig.SERVER.enablePointBlankIntegration.get()) {
+            return;
+        }
+        PointBlankIntegration.onGunShoot(player, player.getInventory().getItem(slotIndex));
     }
 
     @Inject(
@@ -63,7 +80,7 @@ public abstract class PointBlankGunItemMixin {
             return;
         }
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.POINT_BLANK)) {
-            SoundAttractMod.LOGGER.info("[PBMixin] handleClientReloadRequest hooked for {} with item {}", player, itemStack);
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.POINT_BLANK, "[PBMixin] handleClientReloadRequest hooked for {} with item {}", player, itemStack);
         }
         PointBlankIntegration.onGunReload(player, itemStack);
     }

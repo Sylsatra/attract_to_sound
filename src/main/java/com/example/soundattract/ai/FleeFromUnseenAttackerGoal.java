@@ -3,10 +3,11 @@ package com.example.soundattract.ai;
 import com.example.soundattract.event.StealthDetectionEvents;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.PathfinderMob; 
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.util.DefaultRandomPos;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.EnumSet;
@@ -21,6 +22,7 @@ public class FleeFromUnseenAttackerGoal extends Goal {
     private double wantedZ;
 
     private LivingEntity attacker;
+    private Path fleePath;
 
     public FleeFromUnseenAttackerGoal(Mob mob, double speedModifier) {
         this.mob = mob;
@@ -35,16 +37,7 @@ public class FleeFromUnseenAttackerGoal extends Goal {
         }
 
         this.attacker = this.mob.getLastHurtByMob();
-        if (this.attacker == null) {
-            return false;
-        }
-
-        if (!(this.attacker instanceof Player player)) {
-            return false;
-        }
-
-        if (this.mob.getTarget() == player
-                && StealthDetectionEvents.shouldRetainUnreachableTarget(this.mob, player)) {
+        if (!(this.attacker instanceof Player player) || isRetainingTarget(player)) {
             return false;
         }
 
@@ -56,7 +49,7 @@ public class FleeFromUnseenAttackerGoal extends Goal {
         if (fleePos == null) {
             return false;
         }
-
+        
         this.wantedX = fleePos.x;
         this.wantedY = fleePos.y;
         this.wantedZ = fleePos.z;
@@ -70,20 +63,28 @@ public class FleeFromUnseenAttackerGoal extends Goal {
     @Override
     public void start() {
         if (com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
-                this.mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMBAT)) {
-            this.mob.getNavigation().moveTo(this.wantedX, this.wantedY, this.wantedZ, this.speedModifier);
+                this.mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMBAT)
+                && this.mob.getNavigation().moveTo(this.wantedX, this.wantedY, this.wantedZ, this.speedModifier)) {
+            this.fleePath = this.mob.getNavigation().getPath();
         }
     }
 
     @Override
     public boolean canContinueToUse() {
-        return !this.mob.getNavigation().isDone()
-                && !(this.mob.getTarget() == this.attacker
-                && StealthDetectionEvents.shouldRetainUnreachableTarget(this.mob, this.attacker));
+        return !this.mob.getNavigation().isDone() && !isRetainingTarget(this.attacker);
     }
 
     @Override
     public void stop() {
+        if (this.fleePath != null && this.mob.getNavigation().getPath() == this.fleePath) {
+            this.mob.getNavigation().stop();
+        }
+        this.fleePath = null;
         this.attacker = null;
+    }
+
+    private boolean isRetainingTarget(LivingEntity target) {
+        return target != null && this.mob.getTarget() == target
+                && StealthDetectionEvents.shouldRetainUnreachableTarget(this.mob, target);
     }
 }

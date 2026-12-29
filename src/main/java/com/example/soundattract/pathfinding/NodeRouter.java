@@ -249,7 +249,6 @@ public final class NodeRouter {
 
 
         if (mob == null || mob.level() == null || !isFinite(pos)) return false;
-        if (HazardClassifier.isDangerous(mob.level(), mob, pos)) return false;
         Level level = mob.level();
         BlockPos bp = new BlockPos((int) Math.floor(pos.x), (int) Math.floor(pos.y), (int) Math.floor(pos.z));
 
@@ -270,7 +269,8 @@ public final class NodeRouter {
             if (level.getBlockState(bp.above()).blocksMotion()) return false;
         }
 
-        return true;
+        // Last, because it looks at five blocks and most places have failed one of the cheaper checks by now.
+        return !HazardClassifier.isDangerous(level, mob, pos);
     }
 
     public static boolean isPathable(Mob mob, Vec3 candidate) {

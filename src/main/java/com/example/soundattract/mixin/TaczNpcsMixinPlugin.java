@@ -30,7 +30,8 @@ public final class TaczNpcsMixinPlugin implements IMixinConfigPlugin {
         return (ABSTRACT_SCAV.equals(targetClassName)
                     && "com.example.soundattract.mixin.TaczNpcsAbstractScavEntityMixin".equals(mixinClassName))
                 || (SHOOT_BEHAVIOUR.equals(targetClassName)
-                    && "com.example.soundattract.mixin.tacznpcs.TaczShootAttackMixin".equals(mixinClassName));
+                    && "com.example.soundattract.mixin.tacznpcs.TaczShootAttackMixin".equals(mixinClassName))
+                || "com.example.soundattract.mixin.tacznpcs.BrainTargetMixin".equals(mixinClassName);
     }
 
     @Override

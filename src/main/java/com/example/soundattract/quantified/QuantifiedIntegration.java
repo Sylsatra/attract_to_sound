@@ -26,9 +26,7 @@ public final class QuantifiedIntegration {
             if (!QuantifiedAPI.registerV2(SoundAttractMod.MOD_ID)) {
                 throw new IllegalStateException("Quantified API rejected SoundAttract registration");
             }
-            SoundAttractMod.LOGGER.info("[Quantified] Quantified API 2.2 initialized as the mandatory worker backend");
-            SoundAttractMod.LOGGER.info("[Quantified] Sound-score acceleration backend: {}",
-                    QuantifiedGpuSoundScoreBridge.backendName());
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.WORKERS, "[Quantified] Quantified API V2 initialized as the mandatory worker backend");
         } catch (Throwable t) {
             throw new IllegalStateException("Quantified API initialization failed", t);
         }

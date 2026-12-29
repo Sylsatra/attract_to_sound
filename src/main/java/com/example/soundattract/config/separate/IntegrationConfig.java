@@ -5,6 +5,17 @@ import java.util.Arrays;
 import java.util.List;
 
 public class IntegrationConfig {
+    public static final ForgeConfigSpec.BooleanValue ENABLE_VEHICLE_CLING;
+    public static final ForgeConfigSpec.BooleanValue VEHICLE_CHASE;
+    public static final ForgeConfigSpec.IntValue VEHICLE_MAX_CLINGERS;
+    public static final ForgeConfigSpec.DoubleValue VEHICLE_MAX_SLOWDOWN;
+    public static final ForgeConfigSpec.DoubleValue VEHICLE_GRAB_MAX_SPEED;
+    public static final ForgeConfigSpec.DoubleValue VEHICLE_NOISE_RANGE;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SWARM_MOBS;
+    public static final ForgeConfigSpec.DoubleValue SWARM_SHAKE_OFF_DAMAGE;
+    public static final ForgeConfigSpec.IntValue SWARM_MAX_CHASERS;
+    public static final ForgeConfigSpec.DoubleValue SWARM_PREDICT_SECONDS;
+
     public static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
     public static final ForgeConfigSpec SPEC;
 
@@ -465,6 +476,32 @@ public class IntegrationConfig {
                 .defineInRange("coldSoundMultiplier", 1.00, 0.0, 100.0);
         COLD_SWEAT_HOT_SOUND_MULTIPLIER = BUILDER.comment("Player action sound multiplier while body temperature is above Cold Sweat's burning point.")
                 .defineInRange("hotSoundMultiplier", 1.15, 0.0, 100.0);
+        BUILDER.pop();
+
+        BUILDER.push("create_vehicles");
+        ENABLE_VEHICLE_CLING = BUILDER.comment("The mobs listed in swarmMobs jump on moving Create trains and minecart contraptions,",
+                        "hold on, slow them down and hit players they can reach.")
+                .define("enableVehicleCling", true);
+        VEHICLE_CHASE = BUILDER.comment("They also run after moving vehicles they can hear, and cut them off where they can.",
+                        "Uses swarmMaxChasers and swarmPredictSeconds from below.")
+                .define("vehicleChase", true);
+        VEHICLE_MAX_CLINGERS = BUILDER.comment("How many mobs can hold on to one vehicle. On a train, to each carriage.")
+                .defineInRange("vehicleMaxClingers", 16, 1, 128);
+        VEHICLE_MAX_SLOWDOWN = BUILDER.comment("How much a vehicle full of mobs is slowed down: 0 is not at all, 0.6 takes away 60% of its speed.")
+                .defineInRange("vehicleMaxSlowdown", 0.6, 0.0, 0.95);
+        VEHICLE_GRAB_MAX_SPEED = BUILDER.comment("Mobs do not jump on vehicles faster than this many blocks per second.")
+                .defineInRange("vehicleGrabMaxSpeed", 15.0, 0.0, 100.0);
+        VEHICLE_NOISE_RANGE = BUILDER.comment("From how far away mobs hear a moving vehicle, in blocks. 0 makes them silent.")
+                .defineInRange("vehicleNoiseRange", 32.0, 0.0, 256.0);
+        SWARM_MOBS = BUILDER.comment("Entity types that swarm vehicles. Babies, named, leashed and riding mobs never do.")
+                .defineListAllowEmpty(List.of("swarmMobs"), () -> List.of("minecraft:zombie", "minecraft:husk", "minecraft:drowned"),
+                        value -> value instanceof String id && net.minecraft.resources.ResourceLocation.tryParse(id) != null);
+        SWARM_SHAKE_OFF_DAMAGE = BUILDER.comment("A single hit of at least this much damage makes a hanging mob let go.")
+                .defineInRange("swarmShakeOffDamage", 4.0, 0.0, 1000.0);
+        SWARM_MAX_CHASERS = BUILDER.comment("How many mobs can run after the same vehicle.")
+                .defineInRange("swarmMaxChasers", 100, 1, 1000);
+        SWARM_PREDICT_SECONDS = BUILDER.comment("How far ahead a vehicle's path is guessed.")
+                .defineInRange("swarmPredictSeconds", 12.0, 1.0, 30.0);
         BUILDER.pop();
 
         BUILDER.pop();

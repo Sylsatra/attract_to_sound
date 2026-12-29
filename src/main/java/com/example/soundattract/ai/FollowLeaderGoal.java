@@ -44,13 +44,14 @@ public class FollowLeaderGoal extends Goal {
 
     @Override
     public boolean canUse() {
+        if (com.example.soundattract.integration.WatdMovementBridge.managed(this.mob)) return false;
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return false;
         }
         if (this.mob.getTarget() != null && this.mob.getTarget().isAlive()) {
             if (!shouldMemberDropTargetForHighWeightSound()) return false;
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
-                com.example.soundattract.SoundAttractMod.LOGGER.info(
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                     "[FollowLeaderGoal] Member {} dropping target - leader is in high-weight sound override.",
                     mob.getName().getString());
             }
@@ -80,6 +81,7 @@ public class FollowLeaderGoal extends Goal {
 
     @Override
     public boolean canContinueToUse() {
+        if (com.example.soundattract.integration.WatdMovementBridge.managed(this.mob)) return false;
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return false;
         }
@@ -122,7 +124,7 @@ public class FollowLeaderGoal extends Goal {
 
         if (RaidManager.isRaidTicking(leader)) {
             if (debug) {
-                com.example.soundattract.SoundAttractMod.LOGGER.info(
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                     "[FollowLeaderGoal][RAID Rally] Mob {} rallying to leader {}",
                     mob.getName().getString(), leader.getName().getString());
             }
@@ -167,7 +169,7 @@ public class FollowLeaderGoal extends Goal {
                 lastRandomDest = new Vec3(finalX, finalY, finalZ);
                 hasPickedDest = true;
                 if (debug) {
-                    com.example.soundattract.SoundAttractMod.LOGGER.info(
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                         "[FollowLeaderGoal][RAID Advance] Mob {} advancing to raid target area near {}",
                         mob.getName().getString(), raidTarget);
                 }
@@ -265,7 +267,7 @@ public class FollowLeaderGoal extends Goal {
         LeaderPursuit pursuit = leaderPursuit(leader);
         if (!pursuit.active()) return;
         if (debug) {
-            com.example.soundattract.SoundAttractMod.LOGGER.info(
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                 "[FollowLeaderGoal] Mob {} following leader {} (leader is pursuing sound)",
                 mob.getName().getString(),
                 leader.getName().getString()
@@ -301,7 +303,7 @@ public class FollowLeaderGoal extends Goal {
                     hasPickedDest = false;
                     lastRandomDest = null;
                     if (debug) {
-                        com.example.soundattract.SoundAttractMod.LOGGER.info(
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                             "[FollowLeaderGoal] Mob {} reached sound location at {}, starting to spread",
                             mob.getName().getString(), soundPos);
                     }

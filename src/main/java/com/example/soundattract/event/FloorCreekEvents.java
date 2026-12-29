@@ -157,7 +157,7 @@ public final class FloorCreekEvents {
                 level.dimension().location().toString(), CREEK_RANGE, CREEK_WEIGHT,
                 SoundAttractConfig.COMMON.soundLifetimeTicks.get());
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.FLOOR_CREEKS)) {
-            SoundAttractMod.LOGGER.debug("[FloorCreek] {} creak at {} (p={})", player.getName().getString(), player.blockPosition(), probability);
+            com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.FLOOR_CREEKS, "[FloorCreek] {} creak at {} (p={})", player.getName().getString(), player.blockPosition(), probability);
         }
     }
 

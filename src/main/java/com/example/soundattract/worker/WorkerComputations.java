@@ -240,7 +240,7 @@ public final class WorkerComputations {
             return new WorkerScheduler.SoundScoreResult(null, null, 0.0);
         }
         if (req.candidates == null || req.candidates.isEmpty()) {
-            return new WorkerScheduler.SoundScoreResult(req.mobUuid, null, 0.0);
+            return new WorkerScheduler.SoundScoreResult(req.mobUuid, null, 0.0, req.dimensionKey, req.soundRevision);
         }
 
         Double currentScore = null;
@@ -265,8 +265,9 @@ public final class WorkerComputations {
                 continue;
             }
             double dx = req.mobX - c.x;
+            double dy = req.mobY - c.y;
             double dz = req.mobZ - c.z;
-            double dist = Math.hypot(dx, dz);
+            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
             double s = scoreCandidate(req, c, dist);
             if (s > bestScore || (Math.abs(s - bestScore) < 0.001 && dist < bestDist)) {
                 bestScore = s;
@@ -292,8 +293,9 @@ public final class WorkerComputations {
             return Double.NEGATIVE_INFINITY;
         }
         double dx = req.mobX - c.x;
-        double dz = req.mobZ - c.z;
-        return scoreCandidate(req, c, Math.hypot(dx, dz));
+        double dy = req.mobY - c.y;
+            double dz = req.mobZ - c.z;
+        return scoreCandidate(req, c, Math.sqrt(dx * dx + dy * dy + dz * dz));
     }
 
     private static double scoreCandidate(WorkerScheduler.SoundScoreRequest req,
