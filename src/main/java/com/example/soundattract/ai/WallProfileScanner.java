@@ -1,7 +1,10 @@
 package com.example.soundattract.ai;
 
+import com.google.common.collect.AbstractIterator;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,6 +36,8 @@ final class WallProfileScanner {
     static final int MAX_LOGICAL_FALLBACK_RAYS = 48;
     private static final int MAX_SHAPE_CACHE_ENTRIES = 4096;
     private static final int SHAPE_CACHE_TTL_TICKS = 200;
+    private static Map<?, ?> lastExpiredCache;
+    private static long lastExpiryTick;
     private static final int REFINE_CURSOR_TTL_TICKS = 200;
     private static final int REFINE_CURSOR_MAX_ENTRIES = 256;
     private static final double[] VERTICAL_PITCHES = {-1.0D, -0.5D, 0.0D, 0.5D, 1.0D};
@@ -529,49 +534,102 @@ final class WallProfileScanner {
         return threatProgressProjection(pivot, anchor, target) >= 1.0D;
     }
 
-    static List<BlockPos> exteriorLandingCandidates(BlockPos structural, BlockPos pivot,
-                                                     Vec3 rayDirection, int maxHorizontalDistance,
-                                                     int maxVerticalDistance) {
+    static Iterator<BlockPos> exteriorLandingCandidates(BlockPos canonical, BlockPos structural, BlockPos pivot,
+                                                        Vec3 rayDirection, int maxHorizontalDistance,
+                                                        int maxVerticalDistance) {
         if (structural == null || pivot == null || rayDirection == null
-                || maxHorizontalDistance <= 0 || maxVerticalDistance < 0) return List.of();
+                || maxHorizontalDistance <= 0 || maxVerticalDistance < 0) return canonicalLandingOnly(canonical);
         int normalX = directionSign(rayDirection.x);
         int normalZ = directionSign(rayDirection.z);
         if (normalX == 0 && normalZ == 0) {
             normalX = Integer.compare(structural.getX(), pivot.getX());
             normalZ = Integer.compare(structural.getZ(), pivot.getZ());
         }
-        if (normalX == 0 && normalZ == 0) return List.of();
-        int lateralX = -normalZ;
-        int lateralZ = normalX;
-        Set<BlockPos> candidates = new LinkedHashSet<>();
-        for (int distance = 1; distance <= maxHorizontalDistance; distance++) {
-            for (int vertical = 0; vertical <= maxVerticalDistance; vertical++) {
-                addExteriorCandidate(candidates, structural, normalX, normalZ, lateralX, lateralZ,
-                        distance, vertical);
-                if (vertical > 0) addExteriorCandidate(candidates, structural, normalX, normalZ, lateralX, lateralZ,
-                        distance, -vertical);
+        if (normalX == 0 && normalZ == 0) return canonicalLandingOnly(canonical);
+        return new ExteriorLandingIterator(canonical, structural, normalX, normalZ,
+                maxHorizontalDistance, maxVerticalDistance);
+    }
+
+    private static Iterator<BlockPos> canonicalLandingOnly(BlockPos canonical) {
+        return canonical == null ? Collections.emptyIterator() : List.of(canonical.immutable()).iterator();
+    }
+
+    private static final class ExteriorLandingIterator extends AbstractIterator<BlockPos> {
+        private final BlockPos canonical;
+        private final BlockPos structural;
+        private final int normalX;
+        private final int normalZ;
+        private final int lateralX;
+        private final int lateralZ;
+        private final int maxHorizontalDistance;
+        private final int maxVerticalDistance;
+        private final int offsetsPerLayer;
+        private final it.unimi.dsi.fastutil.longs.LongOpenHashSet seen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        private boolean canonicalPending;
+        private int distance = 1;
+        private int vertical;
+        private int offsetIndex;
+
+        private ExteriorLandingIterator(BlockPos canonical, BlockPos structural, int normalX, int normalZ,
+                                        int maxHorizontalDistance, int maxVerticalDistance) {
+            this.canonical = canonical == null ? null : canonical.immutable();
+            this.structural = structural.immutable();
+            this.normalX = normalX;
+            this.normalZ = normalZ;
+            this.lateralX = -normalZ;
+            this.lateralZ = normalX;
+            this.maxHorizontalDistance = maxHorizontalDistance;
+            this.maxVerticalDistance = maxVerticalDistance;
+            this.offsetsPerLayer = normalX != 0 && normalZ != 0 ? 7 : 5;
+            this.canonicalPending = canonical != null;
+        }
+
+        @Override
+        protected BlockPos computeNext() {
+            if (canonicalPending) {
+                canonicalPending = false;
+                return canonical;
+            }
+            while (distance <= maxHorizontalDistance) {
+                BlockPos candidate = currentOffset();
+                advanceOffset();
+                if (!candidate.equals(canonical) && seen.add(candidate.asLong())) return candidate;
+            }
+            return endOfData();
+        }
+
+        private BlockPos currentOffset() {
+            int forwardX = normalX * distance;
+            int forwardZ = normalZ * distance;
+            return switch (offsetIndex) {
+                case 0 -> structural.offset(forwardX, vertical, forwardZ);
+                case 1 -> structural.offset(forwardX + lateralX, vertical, forwardZ + lateralZ);
+                case 2 -> structural.offset(forwardX - lateralX, vertical, forwardZ - lateralZ);
+                case 3 -> structural.offset(lateralX * distance, vertical, lateralZ * distance);
+                case 4 -> structural.offset(-lateralX * distance, vertical, -lateralZ * distance);
+                case 5 -> structural.offset(forwardX, vertical, 0);
+                case 6 -> structural.offset(0, vertical, forwardZ);
+                default -> throw new IllegalStateException("Invalid landing offset " + offsetIndex);
+            };
+        }
+
+        private void advanceOffset() {
+            if (++offsetIndex < offsetsPerLayer) return;
+            offsetIndex = 0;
+            if (vertical > 0) {
+                vertical = -vertical;
+            } else if (vertical > -maxVerticalDistance) {
+                vertical = 1 - vertical;
+            } else {
+                vertical = 0;
+                distance++;
             }
         }
-        return List.copyOf(candidates);
     }
 
-    private static void addExteriorCandidate(Set<BlockPos> candidates, BlockPos structural,
-                                             int normalX, int normalZ, int lateralX, int lateralZ,
-                                             int distance, int vertical) {
-        BlockPos direct = structural.offset(normalX * distance, vertical, normalZ * distance);
-        addCandidate(candidates, direct);
-        addCandidate(candidates, direct.offset(lateralX, 0, lateralZ));
-        addCandidate(candidates, direct.offset(-lateralX, 0, -lateralZ));
-        addCandidate(candidates, structural.offset(lateralX * distance, vertical, lateralZ * distance));
-        addCandidate(candidates, structural.offset(-lateralX * distance, vertical, -lateralZ * distance));
-        if (normalX != 0 && normalZ != 0) {
-            addCandidate(candidates, structural.offset(normalX * distance, vertical, 0));
-            addCandidate(candidates, structural.offset(0, vertical, normalZ * distance));
-        }
-    }
-
-    private static void addCandidate(Set<BlockPos> candidates, BlockPos candidate) {
-        candidates.add(candidate.immutable());
+    /** Which way {@link #exteriorLandingCandidates} searches for a ray with this direction. */
+    static int landingSide(Vec3 rayDirection) {
+        return rayDirection == null ? -1 : (directionSign(rayDirection.x) + 1) * 3 + directionSign(rayDirection.z) + 1;
     }
 
     private static int directionSign(double value) {
@@ -686,10 +744,21 @@ final class WallProfileScanner {
         if (level == null || cell == null) {
             return CollisionKind.UNKNOWN;
         }
-        return projectVoidExposure(cell, level::isLoaded, level::getBlockState,
-                (probeCell, state) -> state != null
-                        && state.getFluidState().isEmpty()
-                        && state.getCollisionShape(level, probeCell, CollisionContext.empty()).isEmpty());
+        if (!level.isLoaded(cell)) return CollisionKind.UNLOADED_BOUNDARY;
+        if (!isOpenAir(level, cell)) return CollisionKind.NONE;
+        BlockPos.MutableBlockPos below = cell.mutable();
+        for (int depth = 1; depth <= 4; depth++) {
+            below.move(net.minecraft.core.Direction.DOWN);
+            if (!level.isLoaded(below)) return CollisionKind.UNKNOWN;
+            if (!isOpenAir(level, below)) return CollisionKind.NONE;
+        }
+        return CollisionKind.VOID_EXPOSED;
+    }
+
+    private static boolean isOpenAir(ServerLevel level, BlockPos cell) {
+        BlockState state = level.getBlockState(cell);
+        return state.isAir() || state.getFluidState().isEmpty()
+                && state.getCollisionShape(level, cell, CollisionContext.empty()).isEmpty();
     }
 
     static CollisionKind projectVoidExposure(BlockPos cell, Predicate<BlockPos> loaded,
@@ -1008,6 +1077,16 @@ final class WallProfileScanner {
                 + state.getFluidState().getType() + ":" + shape.isEmpty();
     }
 
+    /** Everything {@link #stateFingerprint} is made of, without spelling it out; null if the block is not loaded. */
+    record CellLook(BlockState state, CollisionKind kind, boolean empty) {
+        static CellLook at(ServerLevel level, BlockPos cell) {
+            if (level == null || cell == null || !level.isLoaded(cell)) return null;
+            BlockState state = level.getBlockState(cell);
+            return new CellLook(state, classifyCollision(level, cell),
+                    state.getCollisionShape(level, cell, CollisionContext.empty()).isEmpty());
+        }
+    }
+
     static int shapeCacheSize(ResourceLocation dimension) {
         synchronized (SHAPE_CACHE) {
             LinkedHashMap<ShapeCacheKey, ShapeCacheEntry> cache = SHAPE_CACHE.get(dimension);
@@ -1032,6 +1111,10 @@ final class WallProfileScanner {
     }
 
     private static void expireShapeCache(LinkedHashMap<ShapeCacheKey, ShapeCacheEntry> cache, long now) {
+        // Entries always outlive the tick that adds them, so once per tick finds everything there is to find.
+        if (lastExpiredCache == cache && lastExpiryTick == now) return;
+        lastExpiredCache = cache;
+        lastExpiryTick = now;
         cache.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
     }
 

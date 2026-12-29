@@ -1,19 +1,20 @@
 package com.example.soundattract.integration.voicechat;
 
+import com.example.soundattract.config.DebugLoggingConfig;
+
 import de.maxhenkel.voicechat.api.events.ClientSoundEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.network.FriendlyByteBuf;
-import net.fabricmc.api.Environment;
-import net.fabricmc.api.EnvType;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import java.util.Optional;
 import java.util.UUID;
 import com.example.soundattract.config.SoundAttractConfig;
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.network.SoundMessage;
+import com.example.soundattract.network.SoundAttractNetwork;
+import net.fabricmc.api.EnvType;
+import net.fabricmc.api.Environment;
 
 @Environment(EnvType.CLIENT)
 public class VoiceChatIntegrationClient {
@@ -32,7 +33,6 @@ public class VoiceChatIntegrationClient {
             return;
         }
 
-
         double db = computePeakDb(rawAudio);
         double normDb = db - (-127.0);
         float intensity01 = (float) Math.max(0.0, Math.min(1.0, normDb / 127.0));
@@ -43,8 +43,8 @@ public class VoiceChatIntegrationClient {
 
         boolean isWhispering = event.isWhispering();
 
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info(
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.VOICE_CHAT)) {
+            SoundAttractMod.LOGGER.info(
                 "[SVC Client] dbFS={} normDb={} intensity01={} whispering={}",
                 db, normDb, intensity01, isWhispering
             );
@@ -64,9 +64,8 @@ public class VoiceChatIntegrationClient {
             intensity01,
             isWhispering
         );
-        com.example.soundattract.network.SoundAttractNetwork.sendSoundToServer(msg);
+        com.example.soundattract.platform.network.PacketDistributor.sendToServer(msg);
     }
-
 
     private static double computePeakDb(short[] samples) {
         int highest = 0;
@@ -83,4 +82,3 @@ public class VoiceChatIntegrationClient {
         return db;
     }
 }
-

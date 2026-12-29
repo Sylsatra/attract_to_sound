@@ -3,8 +3,15 @@
   "minVersion": "0.8",
   "package": "com.example.soundattract.mixin",
   "compatibilityLevel": "JAVA_21",
+  "plugin": "com.example.soundattract.mixin.CustomNpcsMixinPlugin",
   "mixins": [
-    "CustomNpcsEntityNPCInterfaceMixin"
+    "CustomNpcsEntityNPCInterfaceMixin",
+    "CustomNpcsUpdateTasksMixin",
+    "CustomNpcStealthTargetMixin"
+  ],
+  "client": [
+    "CustomNpcsRenderCustomNpcMixin",
+    "CustomNpcsLayerBackItemMixin"
   ],
   "injectors": {
     "defaultRequire": 1

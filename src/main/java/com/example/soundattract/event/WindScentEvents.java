@@ -1,7 +1,9 @@
 package com.example.soundattract.event;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
+import com.example.soundattract.integration.wind.AtmosphericWindCompat;
+import com.example.soundattract.integration.wind.WindDebugLog;
 import com.example.soundattract.scents.ScentManager;
 import com.example.soundattract.scents.ScentNode;
 import com.example.soundattract.scents.ScentSourceType;
@@ -12,17 +14,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.phys.Vec3;
+import com.example.soundattract.platform.event.tick.ServerTickEvent;
+import com.example.soundattract.platform.event.level.LevelEvent;
+import com.example.soundattract.platform.event.server.ServerStoppedEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.ModList;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
+
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class WindScentEvents {
 
 
@@ -32,19 +38,23 @@ public final class WindScentEvents {
     private WindScentEvents() {
     }
 
-    public static void register() {
-        ServerTickEvents.END_SERVER_TICK.register(WindScentEvents::onServerTick);
-        ServerWorldEvents.UNLOAD.register((server, level) -> onLevelUnload(level));
-        ServerLifecycleEvents.SERVER_STOPPED.register(WindScentEvents::onServerStopped);
-    }
-
-    private static void onServerTick(MinecraftServer server) {
-        for (ServerLevel level : server.getAllLevels()) tickLevel(level);
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        for (ServerLevel level : event.getServer().getAllLevels()) {
+            tickLevel(level);
+        }
     }
 
     private static void tickLevel(ServerLevel level) {
         Map<UUID, List<Parcel>> levelParcels = PARCELS.computeIfAbsent(level.dimension().location(), key -> new HashMap<>());
         if (!SoundAttractConfig.COMMON.enableWindScent.get()) {
+            if (!levelParcels.isEmpty()) {
+                WindDebugLog.report(level, "wind_scent_config", "disabled", () -> "Wind scent is disabled in "
+                        + level.dimension().location() + "; clearing active wind trails.");
+            }
+            for (UUID owner : levelParcels.keySet()) {
+                WindDebugLog.clear(level, windScentComponent(owner));
+            }
             clearLevel(level, levelParcels);
             return;
         }
@@ -65,14 +75,24 @@ public final class WindScentEvents {
             if (!level.canSeeSky(player.blockPosition())
                     || (SoundAttractConfig.COMMON.waterStopsScent.get() && player.isInWater())
                     || (!continuing && !starting)) {
+                if (previous != null && !previous.isEmpty()) {
+                    WindDebugLog.report(level, windScentComponent(owner), "inactive", () -> "Wind scent trail ended for "
+                            + player.getGameProfile().getName() + " in " + level.dimension().location() + ".");
+                }
                 levelParcels.remove(owner);
+                WindDebugLog.clear(level, windScentComponent(owner));
                 clearNodes(level, owner);
                 continue;
             }
 
-            Vec3 direction = new Vec3(-1.0, 0.0, 0.0);
+            AtmosphericWindCompat.WindSample wind = AtmosphericWindCompat.sample(level, player.blockPosition());
+            Vec3 direction = wind.direction();
+            double windSpeed = wind.speed();
+            boolean windBacked = wind.backedByMod();
             Vec3 lateral = new Vec3(-direction.z, 0.0, direction.x);
-            double movement = 1.0;
+            double movement = windBacked
+                    ? Math.max(0.0, Math.min(2.0, windSpeed * SoundAttractConfig.COMMON.windScentSpeedScale.get()))
+                    : 1.0;
 
             List<Parcel> next = new ArrayList<>();
             if (previous != null) {
@@ -155,32 +175,45 @@ public final class WindScentEvents {
             }
             if (next.isEmpty()) {
                 levelParcels.remove(owner);
+                WindDebugLog.clear(level, windScentComponent(owner));
                 clearNodes(level, owner);
             } else {
                 levelParcels.put(owner, next);
                 replaceNodes(level, owner, next, level.getGameTime());
+                if (!continuing) {
+                    String source = wind.source().label();
+                    int parcelCount = next.size();
+                    double loggedWindSpeed = windSpeed;
+                    WindDebugLog.report(level, windScentComponent(owner), "active", () -> "Wind scent trail active for "
+                            + player.getGameProfile().getName() + " in " + level.dimension().location() + " using "
+                            + source + " (speed=" + loggedWindSpeed + ", parcels=" + parcelCount + ").");
+                }
             }
         }
         for (UUID owner : new ArrayList<>(levelParcels.keySet())) {
             if (!activePlayers.contains(owner)) {
                 levelParcels.remove(owner);
+                WindDebugLog.clear(level, windScentComponent(owner));
                 clearNodes(level, owner);
             }
         }
     }
 
     private static void replaceNodes(ServerLevel level, UUID owner, List<Parcel> parcels, long now) {
-        ScentManager manager = ScentManager.getForLevel(level);
-        if (manager == null) return;
-        List<ScentNode> nodes = parcels.stream()
-                .map(parcel -> new ScentNode(parcel.position(), now, (float) parcel.strength(), owner, ScentSourceType.PLAYER_WIND))
-                .toList();
-        manager.replaceWindNodes(owner, nodes);
+        ScentManager.get(level).ifPresent(manager -> {
+            List<ScentNode> nodes = parcels.stream()
+                    .map(parcel -> new ScentNode(parcel.position(), now, (float) parcel.strength(), owner, ScentSourceType.PLAYER_WIND))
+                    .toList();
+            manager.replaceWindNodes(owner, nodes);
+        });
     }
 
     private static void clearNodes(ServerLevel level, UUID owner) {
-        ScentManager manager = ScentManager.getForLevel(level);
-        if (manager != null) manager.clearWindNodes(owner);
+        ScentManager.get(level).ifPresent(manager -> manager.clearWindNodes(owner));
+    }
+
+    private static String windScentComponent(UUID owner) {
+        return "wind_scent:" + owner;
     }
 
     private static void addLeewardPuffs(ServerLevel level, List<Parcel> parcels, Vec3 blockedPosition,
@@ -233,21 +266,29 @@ public final class WindScentEvents {
         levelParcels.clear();
     }
 
-    private static void onLevelUnload(ServerLevel level) {
-        Map<UUID, List<Parcel>> removed = PARCELS.remove(level.dimension().location());
-        if (removed != null) {
-            clearLevel(level, removed);
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            Map<UUID, List<Parcel>> removed = PARCELS.remove(level.dimension().location());
+            if (removed != null) {
+                for (UUID owner : removed.keySet()) {
+                    WindDebugLog.clear(level, windScentComponent(owner));
+                }
+                clearLevel(level, removed);
+            }
         }
     }
 
-    private static void onServerStopped(MinecraftServer server) {
-        for (ServerLevel level : server.getAllLevels()) {
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        for (ServerLevel level : event.getServer().getAllLevels()) {
             Map<UUID, List<Parcel>> removed = PARCELS.remove(level.dimension().location());
             if (removed != null) {
                 clearLevel(level, removed);
             }
         }
         PARCELS.clear();
+        WindDebugLog.clear();
     }
 
     private record Parcel(Vec3 position, double strength) {

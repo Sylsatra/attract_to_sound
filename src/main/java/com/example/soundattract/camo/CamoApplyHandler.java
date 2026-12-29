@@ -1,7 +1,9 @@
 package com.example.soundattract.camo;
 
-import com.example.soundattract.Soundattract;
+import net.minecraft.core.registries.BuiltInRegistries;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.separate.StealthConfig;
+import com.example.soundattract.component.ModComponents;
 import com.example.soundattract.util.CamoUtil;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
@@ -11,48 +13,55 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.core.registries.BuiltInRegistries;
+import com.example.soundattract.platform.event.entity.player.PlayerInteractEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
 import net.minecraft.world.entity.LivingEntity;
 
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID)
 public class CamoApplyHandler {
 
-    public static boolean onRightClickItem(Player player, ItemStack stack) {
-        if (!StealthConfig.ENABLE_LAYERED_CAMOUFLAGE.get()) return false;
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {
+        if (!StealthConfig.ENABLE_LAYERED_CAMOUFLAGE.get()) return;
 
-        if (!player.isShiftKeyDown()) return false;
+        Player player = event.getEntity();
+        if (!player.isShiftKeyDown()) return;
 
-        if (stack.isEmpty()) return false;
+        ItemStack stack = event.getItemStack();
+        if (stack.isEmpty()) return;
 
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        if (id == null) return false;
+        if (id == null) return;
 
         CamoMaterialRegistry.CamoMaterialEntry entry = CamoMaterialRegistry.getMaterial(id);
         if (entry != null) {
             if (!player.level().isClientSide) {
-                CamouflageCapability.getCapability(player).ifPresent(camo -> {
-                    camo.applyMaterial(player, entry, player.isCreative());
-                    if (!player.isCreative()) {
-                        stack.shrink(1);
-                    }
-                });
+                CamouflageCapability camo = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(player);
+                camo.applyMaterial(player, entry, player.isCreative());
+                if (!player.isCreative()) {
+                    stack.shrink(1);
+                }
             }
+            event.setCanceled(true);
             player.swing(InteractionHand.MAIN_HAND, true);
-            return true;
         }
-        return false;
     }
 
-    public static boolean onEntityInteract(Player player, LivingEntity target, ItemStack stack) {
-        if (!StealthConfig.ENABLE_LAYERED_CAMOUFLAGE.get()) return false;
+    @SubscribeEvent
+    public static void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
+        if (!StealthConfig.ENABLE_LAYERED_CAMOUFLAGE.get()) return;
 
-        if (!player.isShiftKeyDown()) return false;
+        Player player = event.getEntity();
+        if (!player.isShiftKeyDown()) return;
 
-        if (target == null) return false;
+        if (!(event.getTarget() instanceof LivingEntity target)) return;
 
-        if (stack.isEmpty()) return false;
+        ItemStack stack = event.getItemStack();
+        if (stack.isEmpty()) return;
 
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        if (id == null) return false;
+        if (id == null) return;
 
         CamoMaterialRegistry.CamoMaterialEntry entry = CamoMaterialRegistry.getMaterial(id);
         if (entry != null) {
@@ -74,17 +83,15 @@ public class CamoApplyHandler {
                         }
                     }
                 } else {
-                    CamouflageCapability.getCapability(target).ifPresent(camo -> {
-                        camo.applyMaterial(target, entry, player.isCreative());
-                        if (!player.isCreative()) {
-                            stack.shrink(1);
-                        }
-                    });
+                    CamouflageCapability camo = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(target);
+                    camo.applyMaterial(target, entry, player.isCreative());
+                    if (!player.isCreative()) {
+                        stack.shrink(1);
+                    }
                 }
             }
+            event.setCanceled(true);
             player.swing(InteractionHand.MAIN_HAND, true);
-            return true;
         }
-        return false;
     }
 }

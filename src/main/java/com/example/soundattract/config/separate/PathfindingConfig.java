@@ -1,18 +1,19 @@
 package com.example.soundattract.config.separate;
 
-import net.minecraftforge.common.ForgeConfigSpec;
+import net.neoforged.neoforge.common.ModConfigSpec;
 
 public class PathfindingConfig {
-    public static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
-    public static final ForgeConfigSpec SPEC;
+    public static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+    public static final ModConfigSpec SPEC;
 
-    public static final ForgeConfigSpec.BooleanValue ENABLE_FLOW_FIELD;
-    public static final ForgeConfigSpec.IntValue FLOW_FIELD_MOB_THRESHOLD;
-    public static final ForgeConfigSpec.IntValue MOVE_TO_COOLDOWN_TICKS;
-    public static final ForgeConfigSpec.DoubleValue MOVE_TO_MIN_DELTA;
-    public static final ForgeConfigSpec.IntValue MOVE_TO_TEAM_BUDGET_PER_TICK;
-    public static final ForgeConfigSpec.IntValue MAX_PATH_ATTEMPTS_PER_TICK;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_NODE_ROUTER;
+    public static final ModConfigSpec.BooleanValue ENABLE_FLOW_FIELD;
+    public static final ModConfigSpec.IntValue FLOW_FIELD_MOB_THRESHOLD;
+    public static final ModConfigSpec.IntValue MOVE_TO_COOLDOWN_TICKS;
+    public static final ModConfigSpec.DoubleValue MOVE_TO_MIN_DELTA;
+    public static final ModConfigSpec.IntValue MOVE_TO_TEAM_BUDGET_PER_TICK;
+    public static final ModConfigSpec.IntValue MAX_PATH_ATTEMPTS_PER_TICK;
+    public static final ModConfigSpec.IntValue MAX_PATH_ATTEMPTS_PER_SERVER_TICK;
+    public static final ModConfigSpec.BooleanValue ENABLE_NODE_ROUTER;
 
     static {
         BUILDER.comment("Sound Attract Mod - Pathfinding Configuration").push("pathfinding");
@@ -36,6 +37,8 @@ public class PathfindingConfig {
         BUILDER.push("scheduling");
         MAX_PATH_ATTEMPTS_PER_TICK = BUILDER.comment("Maximum pathfinding attempts per dimension per tick. Caps total path computation cost.")
                 .defineInRange("maxPathAttemptsPerTick", 10, 0, 200);
+        MAX_PATH_ATTEMPTS_PER_SERVER_TICK = BUILDER.comment("Maximum mod-owned path starts across all dimensions per server tick. Combat and committed bridge work can use reserved capacity.")
+                .defineInRange("maxPathAttemptsPerServerTick", 40, 0, 800);
         BUILDER.pop();
 
         BUILDER.push("node_router");

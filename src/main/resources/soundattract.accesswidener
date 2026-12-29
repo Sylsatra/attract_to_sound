@@ -3,3 +3,11 @@ accessWidener v2 named
 # Unlock mob.goalSelector and targetSelector for AI goal injection (Forge had these public via AT).
 accessible field net/minecraft/world/entity/Mob goalSelector Lnet/minecraft/world/entity/ai/goal/GoalSelector;
 accessible field net/minecraft/world/entity/Mob targetSelector Lnet/minecraft/world/entity/ai/goal/GoalSelector;
+accessible field net/minecraft/world/entity/Mob persistenceRequired Z
+mutable field net/minecraft/world/entity/Mob persistenceRequired Z
+accessible method net/minecraft/client/renderer/entity/LivingEntityRenderer addLayer (Lnet/minecraft/client/renderer/entity/layers/RenderLayer;)Z
+
+# SmartBrainLib only fills in memories that a brain already has.
+accessible field net/minecraft/world/entity/ai/Brain memories Ljava/util/Map;
+accessible field net/minecraft/world/level/biome/Biome climateSettings Lnet/minecraft/world/level/biome/Biome$ClimateSettings;
+accessible class net/minecraft/world/level/biome/Biome$ClimateSettings

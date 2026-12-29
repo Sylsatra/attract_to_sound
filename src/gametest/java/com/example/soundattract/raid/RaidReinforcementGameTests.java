@@ -39,7 +39,10 @@ public final class RaidReinforcementGameTests {
         List<? extends String> previousCaps = SoundAttractConfig.COMMON.raidReinforcementCaps.get();
         String zombieId = BuiltInRegistries.ENTITY_TYPE.getKey(EntityType.ZOMBIE).toString();
         String skeletonId = BuiltInRegistries.ENTITY_TYPE.getKey(EntityType.SKELETON).toString();
+        boolean previousEnabled = SoundAttractConfig.COMMON.enableRaidReinforcements.get();
+        SoundAttractConfig.COMMON.enableRaidReinforcements.set(true);
         Runnable cleanup = () -> {
+            SoundAttractConfig.COMMON.enableRaidReinforcements.set(previousEnabled);
             RaidManager.clearRaid(zombieLeader);
             RaidManager.clearRaid(skeletonLeader);
             SoundAttractConfig.COMMON.raidMaxTotalMobs.set(previousTotal);
@@ -60,8 +63,8 @@ public final class RaidReinforcementGameTests {
 
         helper.runAfterDelay(21, () -> {
             try {
-                RaidReinforcementManager.trySpawnReinforcement(level, zombieLeader, zombieTarget, EntityType.ZOMBIE);
-                List<Mob> zombies = RaidReinforcementManager.spawnedEntitiesForTesting(level, zombieLeader);
+                com.example.soundattract.testing.Internals.reinforce(level, zombieLeader, zombieTarget, EntityType.ZOMBIE);
+                List<Mob> zombies = com.example.soundattract.testing.Internals.reinforcements(zombieLeader);
                 if (zombies.size() != 1 || zombies.get(0).getType() != EntityType.ZOMBIE) {
                     cleanup.run();
                     helper.fail("Expected one zombie reinforcement under its per-type cap, got " + zombies.size());
@@ -80,16 +83,16 @@ public final class RaidReinforcementGameTests {
                                        Skeleton skeletonLeader, BlockPos zombieTarget, BlockPos skeletonTarget,
                                        List<Mob> zombies, Runnable cleanup) {
         try {
-            RaidReinforcementManager.trySpawnReinforcement(level, zombieLeader, zombieTarget, EntityType.ZOMBIE);
-            int zombieCountAtTypeCap = RaidReinforcementManager.spawnedEntitiesForTesting(level, zombieLeader).size();
+            com.example.soundattract.testing.Internals.reinforce(level, zombieLeader, zombieTarget, EntityType.ZOMBIE);
+            int zombieCountAtTypeCap = com.example.soundattract.testing.Internals.reinforcements(zombieLeader).size();
 
             SoundAttractConfig.COMMON.raidMaxTotalMobs.set(1);
-            RaidReinforcementManager.trySpawnReinforcement(level, zombieLeader, zombieTarget, EntityType.SKELETON);
-            int zombieLeaderTotalAtCap = RaidReinforcementManager.spawnedEntitiesForTesting(level, zombieLeader).size();
+            com.example.soundattract.testing.Internals.reinforce(level, zombieLeader, zombieTarget, EntityType.SKELETON);
+            int zombieLeaderTotalAtCap = com.example.soundattract.testing.Internals.reinforcements(zombieLeader).size();
 
             SoundAttractConfig.COMMON.raidMaxTotalMobs.set(10);
-            RaidReinforcementManager.trySpawnReinforcement(level, skeletonLeader, skeletonTarget, EntityType.SKELETON);
-            List<Mob> firstSkeleton = RaidReinforcementManager.spawnedEntitiesForTesting(level, skeletonLeader);
+            com.example.soundattract.testing.Internals.reinforce(level, skeletonLeader, skeletonTarget, EntityType.SKELETON);
+            List<Mob> firstSkeleton = com.example.soundattract.testing.Internals.reinforcements(skeletonLeader);
             if (zombieCountAtTypeCap != 1 || zombieLeaderTotalAtCap != 1
                     || firstSkeleton.size() != 1 || firstSkeleton.get(0).getType() != EntityType.SKELETON) {
                 cleanup.run();
@@ -110,8 +113,8 @@ public final class RaidReinforcementGameTests {
                                           Skeleton skeletonLeader, BlockPos zombieTarget, BlockPos skeletonTarget,
                                           List<Mob> zombies, Runnable cleanup) {
         try {
-            RaidReinforcementManager.trySpawnReinforcement(level, skeletonLeader, skeletonTarget, EntityType.SKELETON);
-            List<Mob> skeletons = RaidReinforcementManager.spawnedEntitiesForTesting(level, skeletonLeader);
+            com.example.soundattract.testing.Internals.reinforce(level, skeletonLeader, skeletonTarget, EntityType.SKELETON);
+            List<Mob> skeletons = com.example.soundattract.testing.Internals.reinforcements(skeletonLeader);
             if (skeletons.size() != 2 || skeletons.stream().anyMatch(mob -> mob.getType() != EntityType.SKELETON)) {
                 cleanup.run();
                 helper.fail("A second skeleton was not allowed under its per-type cap of two: " + skeletons.size());
@@ -129,27 +132,26 @@ public final class RaidReinforcementGameTests {
                                                Skeleton skeletonLeader, BlockPos zombieTarget, BlockPos skeletonTarget,
                                                List<Mob> zombies, Runnable cleanup) {
         try {
-            RaidReinforcementManager.trySpawnReinforcement(level, skeletonLeader, skeletonTarget, EntityType.SKELETON);
-            List<Mob> skeletons = RaidReinforcementManager.spawnedEntitiesForTesting(level, skeletonLeader);
+            com.example.soundattract.testing.Internals.reinforce(level, skeletonLeader, skeletonTarget, EntityType.SKELETON);
+            List<Mob> skeletons = com.example.soundattract.testing.Internals.reinforcements(skeletonLeader);
             boolean totalCapApplied = skeletons.size() == 2;
 
             RaidManager.scheduleRaid(zombieLeader, zombieTarget, level.getGameTime());
             RaidManager.scheduleRaid(skeletonLeader, skeletonTarget, level.getGameTime());
             zombies.forEach(mob -> RaidManager.registerPersistentRaidMob(zombieLeader, mob));
             skeletons.forEach(mob -> RaidManager.registerPersistentRaidMob(skeletonLeader, mob));
-            boolean allOwnedBeforeClear = ((MobAccessor) zombieLeader).isPersistenceRequiredFlag()
-                    && ((MobAccessor) skeletonLeader).isPersistenceRequiredFlag()
-                    && zombies.stream().allMatch(mob -> ((MobAccessor) mob).isPersistenceRequiredFlag())
-                    && skeletons.stream().allMatch(mob -> ((MobAccessor) mob).isPersistenceRequiredFlag());
+            boolean allOwnedBeforeClear = zombieLeader.isPersistenceRequired()
+                    && skeletonLeader.isPersistenceRequired()
+                    && zombies.stream().allMatch(mob -> mob.isPersistenceRequired())
+                    && skeletons.stream().allMatch(mob -> mob.isPersistenceRequired());
 
             cleanup.run();
-            boolean allOwnershipCleared = !((MobAccessor) zombieLeader).isPersistenceRequiredFlag()
-                    && !((MobAccessor) skeletonLeader).isPersistenceRequiredFlag()
-                    && zombies.stream().noneMatch(mob -> ((MobAccessor) mob).isPersistenceRequiredFlag())
-                    && skeletons.stream().noneMatch(mob -> ((MobAccessor) mob).isPersistenceRequiredFlag());
-            boolean reinforcementStateCleared = RaidReinforcementManager
-                    .spawnedEntitiesForTesting(level, zombieLeader).isEmpty()
-                    && RaidReinforcementManager.spawnedEntitiesForTesting(level, skeletonLeader).isEmpty();
+            boolean allOwnershipCleared = !zombieLeader.isPersistenceRequired()
+                    && !skeletonLeader.isPersistenceRequired()
+                    && zombies.stream().noneMatch(mob -> mob.isPersistenceRequired())
+                    && skeletons.stream().noneMatch(mob -> mob.isPersistenceRequired());
+            boolean reinforcementStateCleared = com.example.soundattract.testing.Internals.reinforcements(zombieLeader).isEmpty()
+                    && com.example.soundattract.testing.Internals.reinforcements(skeletonLeader).isEmpty();
             if (!totalCapApplied || !allOwnedBeforeClear || !allOwnershipCleared || !reinforcementStateCleared) {
                 helper.fail("Raid cap/ownership mismatch: skeletonCount=" + skeletons.size()
                         + ", totalCapApplied=" + totalCapApplied + ", ownedBeforeClear=" + allOwnedBeforeClear

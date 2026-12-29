@@ -2,46 +2,47 @@ package com.example.soundattract.config.separate;
 
 import java.util.Arrays;
 import java.util.List;
-import net.minecraftforge.common.ForgeConfigSpec;
+import net.neoforged.neoforge.common.ModConfigSpec;
 
 public final class LivingWallConfig {
-    public static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
-    public static final ForgeConfigSpec SPEC;
+    public static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+    public static final ModConfigSpec SPEC;
 
-    public static final ForgeConfigSpec.BooleanValue ENABLE_LIVING_WALL;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_MOTION_DIAGNOSTICS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> ELIGIBLE_MOB_ENTITY_IDS;
-    public static final ForgeConfigSpec.IntValue MAX_HEIGHT;
-    public static final ForgeConfigSpec.IntValue MAX_GAP;
-    public static final ForgeConfigSpec.IntValue MAX_BODIES;
-    public static final ForgeConfigSpec.IntValue ASSEMBLY_SLOT_RADIUS;
-    public static final ForgeConfigSpec.IntValue MAX_ASSEMBLY_SLOTS;
-    public static final ForgeConfigSpec.IntValue MAX_ACTIVE_ASSEMBLY_RELEASES;
-    public static final ForgeConfigSpec.IntValue MAX_SAFE_HOLDING_DROP;
-    public static final ForgeConfigSpec.DoubleValue CLIMB_SPEED_BLOCKS_PER_TICK;
-    public static final ForgeConfigSpec.DoubleValue TILT_SPEED_RADIANS_PER_UPDATE;
-    public static final ForgeConfigSpec.DoubleValue MAX_DROP_BRIDGE_LENGTH;
-    public static final ForgeConfigSpec.DoubleValue MAX_ROPE_BRIDGE_LENGTH;
-    public static final ForgeConfigSpec.DoubleValue MAX_RECRUITMENT_DISTANCE;
-    public static final ForgeConfigSpec.DoubleValue MAX_PILLAR_TILT_DISTANCE;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_ARTICULATED_BRIDGES;
-    public static final ForgeConfigSpec.IntValue MAX_BRIDGE_BENDS;
-    public static final ForgeConfigSpec.DoubleValue MIN_BEND_ANGLE_DEGREES;
-    public static final ForgeConfigSpec.IntValue OBSTACLE_DEFLECTION_RADIUS;
-    public static final ForgeConfigSpec.DoubleValue CLUSTER_SPATIAL_RADIUS;
-    public static final ForgeConfigSpec.DoubleValue CLUSTER_VERTICAL_DELTA;
-    public static final ForgeConfigSpec.IntValue MAX_CANDIDATES_PER_SCAN;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_BASIN_EVACUATION;
-    public static final ForgeConfigSpec.IntValue BASIN_FAILURE_THRESHOLD;
-    public static final ForgeConfigSpec.IntValue BASIN_COOLDOWN_TICKS;
-    public static final ForgeConfigSpec.IntValue ASSEMBLY_TIMEOUT_TICKS;
+    public static final ModConfigSpec.BooleanValue ENABLE_LIVING_WALL;
+    public static final ModConfigSpec.BooleanValue ENABLE_MOTION_DIAGNOSTICS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> ELIGIBLE_MOB_ENTITY_IDS;
+    public static final ModConfigSpec.IntValue MAX_HEIGHT;
+    public static final ModConfigSpec.IntValue MAX_GAP;
+    public static final ModConfigSpec.IntValue MAX_BODIES;
+    public static final ModConfigSpec.IntValue ASSEMBLY_SLOT_RADIUS;
+    public static final ModConfigSpec.IntValue MAX_ASSEMBLY_SLOTS;
+    public static final ModConfigSpec.IntValue MAX_ACTIVE_ASSEMBLY_RELEASES;
+    public static final ModConfigSpec.IntValue MAX_SAFE_HOLDING_DROP;
+    public static final ModConfigSpec.DoubleValue CLIMB_SPEED_BLOCKS_PER_TICK;
+    public static final ModConfigSpec.DoubleValue TILT_SPEED_RADIANS_PER_UPDATE;
+    public static final ModConfigSpec.BooleanValue PILE_UP_AROUND_PILLAR;
+    public static final ModConfigSpec.DoubleValue MAX_DROP_BRIDGE_LENGTH;
+    public static final ModConfigSpec.DoubleValue MAX_ROPE_BRIDGE_LENGTH;
+    public static final ModConfigSpec.DoubleValue MAX_RECRUITMENT_DISTANCE;
+    public static final ModConfigSpec.DoubleValue MAX_PILLAR_TILT_DISTANCE;
+    public static final ModConfigSpec.BooleanValue ENABLE_ARTICULATED_BRIDGES;
+    public static final ModConfigSpec.IntValue MAX_BRIDGE_BENDS;
+    public static final ModConfigSpec.DoubleValue MIN_BEND_ANGLE_DEGREES;
+    public static final ModConfigSpec.IntValue OBSTACLE_DEFLECTION_RADIUS;
+    public static final ModConfigSpec.DoubleValue CLUSTER_SPATIAL_RADIUS;
+    public static final ModConfigSpec.DoubleValue CLUSTER_VERTICAL_DELTA;
+    public static final ModConfigSpec.IntValue MAX_CANDIDATES_PER_SCAN;
+    public static final ModConfigSpec.BooleanValue ENABLE_BASIN_EVACUATION;
+    public static final ModConfigSpec.IntValue BASIN_FAILURE_THRESHOLD;
+    public static final ModConfigSpec.IntValue BASIN_COOLDOWN_TICKS;
+    public static final ModConfigSpec.IntValue ASSEMBLY_TIMEOUT_TICKS;
 
     static {
         BUILDER.comment("Living wall siege traversal").push("living_wall");
         ENABLE_LIVING_WALL = BUILDER.comment(
                 "Master switch for the living wall bridge system.",
                 "Build automatically when enough eligible mobs cluster near a wall or hazard.")
-            .define("enableLivingWall", true);
+            .define("enableLivingWall", false);
         ENABLE_MOTION_DIAGNOSTICS = BUILDER.comment(
                 "Enable bounded server-side diagnostics for structural members that fail to reach the bridge foundation.",
                 "Logs movement/navigation samples and push requests; observations do not prove causation.")
@@ -86,6 +87,10 @@ public final class LivingWallConfig {
                 "Angular progress per tilt update while each layer shifts toward the bridge endpoint.",
                 "Lower values make both ordinary tilts and drop bridges take longer.")
             .defineInRange("tiltSpeedRadiansPerUpdate", 0.025D, 0.001D, 0.25D);
+        PILE_UP_AROUND_PILLAR = BUILDER.comment(
+                "Mobs the bridge does not need heap up around the pillar before it tilts, lean over with it, and then cross.",
+                "For looks only: they carry nothing. Together with the pillar they never exceed maxBodies.")
+            .define("pileUpAroundPillar", true);
         MAX_DROP_BRIDGE_LENGTH = BUILDER.comment(
                 "Maximum three-dimensional length of a drop bridge when the lower side has no touching exit.",
                 "Measured in blocks and bounded by the scanner maximum gap and height.")

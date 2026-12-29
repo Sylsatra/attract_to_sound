@@ -1,5 +1,6 @@
 package com.example.soundattract.camo;
 
+import com.example.soundattract.component.ModComponents;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -28,8 +29,8 @@ public class CamoRenderLayer extends RenderLayer<AbstractClientPlayer, PlayerMod
         if (!lod.shouldRender()) return;
         if (player.isInvisible()) return;
 
-        CamouflageCapability.getCapability(player).ifPresent(camo -> {
-            if (camo.getLayers().isEmpty()) return;
+        CamouflageCapability camo = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(player);
+        if (camo.getLayers().isEmpty()) return;
 
             long seed = camo.getDisplaySeed();
             Optional<Integer> colorOpt = camo.getBlendedColor();
@@ -117,7 +118,5 @@ public class CamoRenderLayer extends RenderLayer<AbstractClientPlayer, PlayerMod
                     model.rightSleeve.visible = rightSleeveVisible;
                 }
             }
-        });
     }
 }
-

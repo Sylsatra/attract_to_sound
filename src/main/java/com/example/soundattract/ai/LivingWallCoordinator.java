@@ -4,6 +4,7 @@ import com.example.soundattract.config.DebugLoggingConfig;
 
 import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
+import com.example.soundattract.ai.pile.PillarMound;
 import com.example.soundattract.config.separate.LivingWallConfig;
 import com.example.soundattract.mixin.MobAccessor;
 import com.example.soundattract.quantified.LivingBridgeAssignmentPlanner;
@@ -29,6 +30,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.BlockPos;
@@ -58,9 +60,21 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import com.mojang.brigadier.CommandDispatcher;
-import net.minecraft.server.MinecraftServer;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.event.entity.living.LivingKnockBackEvent;
+import com.example.soundattract.platform.event.entity.living.LivingDeathEvent;
+import com.example.soundattract.platform.event.entity.living.LivingDestroyBlockEvent;
+import com.example.soundattract.platform.event.entity.EntityJoinLevelEvent;
+import com.example.soundattract.platform.event.entity.EntityLeaveLevelEvent;
+import com.example.soundattract.platform.event.level.ChunkEvent;
+import com.example.soundattract.platform.event.level.LevelEvent;
+import com.example.soundattract.platform.event.level.BlockEvent;
+import com.example.soundattract.platform.event.level.ExplosionEvent;
+import com.example.soundattract.platform.event.level.PistonEvent;
+import com.example.soundattract.platform.event.RegisterCommandsEvent;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
 
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class LivingWallCoordinator {
     private static final Map<ResourceLocation, PerLevelState> LEVELS = new ConcurrentHashMap<>();
     private static final int MINIMUM_MEMBERS = 3;
@@ -92,6 +106,17 @@ public final class LivingWallCoordinator {
     private static final int CAPTURE_RETRY_COOLDOWN_TICKS = 10;
     private static final int ORPHAN_FREEZE_CLEANUP_INTERVAL_TICKS = 20;
     private static final int ORPHAN_FREEZE_CLEANUP_BUDGET = 16;
+    private static final int DURABLE_RECOVERY_BUDGET_PER_TICK = 4;
+    private static final int[][] ORPHAN_LANDING_OFFSETS = {
+            {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+            {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+    };
+    private static final int[][] ORPHAN_REPLAN_LANDING_OFFSETS = {
+            {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1},
+            {2, 0}, {-2, 0}, {0, 2}, {0, -2},
+            {2, 1}, {2, -1}, {-2, 1}, {-2, -1}, {1, 2}, {-1, 2}, {1, -2}, {-1, -2},
+            {2, 2}, {2, -2}, {-2, 2}, {-2, -2}
+    };
     private static final int ROSTER_REFRESH_INTERVAL_TICKS = 10;
     private static final int ROSTER_REFRESH_QUOTA = 4;
     private static final double RECRUITER_PROGRESS_EPSILON_SQR = 0.25D;
@@ -103,6 +128,8 @@ public final class LivingWallCoordinator {
     private static final int MAX_EXTERIOR_LANDING_DISTANCE = 12;
     private static final int MAX_EXTERIOR_LANDING_HEIGHT = 8;
     private static final int MAX_EXTERIOR_LANDING_CANDIDATES = 128;
+    private static final int MAX_TARGET_LANDING_CACHE_ENTRIES = 512;
+    private static final int MAX_TARGET_ROUTE_LEG_CACHE_ENTRIES = 256;
     private static final int TARGET_ROUTE_PROBE_LIMIT = 16;
     private static final int FORMATION_ROUTE_PROBE_LIMIT = 3;
     private static final int TARGET_ROUTE_NODE_LIMIT = 64;
@@ -145,6 +172,9 @@ public final class LivingWallCoordinator {
     private static final int BRIDGE_ACCESS_SCAN_INTERVAL_TICKS = 10;
     private static final int BRIDGE_ACCESS_SCAN_BUDGET = 16;
     private static final int MAX_CROSSERS = 24;
+    private static final int MAX_WALKING_OVER = 8;
+    private static final double BRIDGE_CLOSE_RADIUS = 6.0D;
+    private static final double BRIDGE_WALK_UP_RADIUS = 20.0D;
     private static final int TILT_EXIT_MAX_FALL_DEPTH = 32;
     private static final int TILT_EXIT_APPROACH_SAMPLES = 10;
     private static final int TILT_EXIT_EGRESS_SAMPLES = 12;
@@ -152,6 +182,8 @@ public final class LivingWallCoordinator {
     private static final double TILT_EXIT_MIN_DROP = 0.75D;
     private static final int ASSEMBLY_SLOT_INTERVAL_TICKS = 5;
     private static final int ASSEMBLY_SETTLE_TICKS = 10;
+    /** How long a finished pillar waits for the mobs still climbing the mound around it. */
+    private static final int MOUND_SETTLE_TICKS = 100;
     private static final int ANCHORED_REPIN_INTERVAL_TICKS = 2;
     private static final double INTEGRITY_THRESHOLD = 0.35D;
     private static final double RECRUITMENT_RADIUS = 64.0D;
@@ -231,11 +263,7 @@ public final class LivingWallCoordinator {
         int stations = requiresTilt(plan.scenario())
                 ? requiredLayerCountForTilt(plan, horizontalStep, verticalStep)
                 : Math.max(2, requiredStationsForRoute(plan, horizontalStep, verticalStep));
-        int columns = (plan.scenario() == ConstructionScenario.WALL_LEDGE || plan.scenario() == ConstructionScenario.DROP_TO_LEDGE)
-                ? chooseColumnCount(Integer.MAX_VALUE, stations, usableBodies)
-                : geometry.width() + CONTACT_EPSILON >= MIN_COLUMN_WIDTH
-                ? chooseColumnCount(stations * FORMATION_COLUMNS, stations, usableBodies)
-                : chooseColumnCount(Integer.MAX_VALUE, stations, usableBodies);
+        int columns = columnsFor(plan.scenario(), geometry.width(), stations, usableBodies, availableBodies);
         return new AdmissionPlanningInput(columns, columns == 0 ? bodyLimit + 1 : stations * columns,
                 bodyLimit, captureDropLimitSnapshot(now));
     }
@@ -245,7 +273,6 @@ public final class LivingWallCoordinator {
     private static final double RECRUITMENT_LANE_CLEARANCE = 0.65D;
     private static final double RECRUITMENT_LANE_NUDGE = 0.08D;
     private static final int CONTROLLED_INTAKE_MAX_TICKS = 20;
-    private static final int CONTROLLED_ASSEMBLY_STAGE_MAX_TICKS = 40;
     private static final double CONTROLLED_INTAKE_SETTLE_DISTANCE = 0.35D;
     private static final double CONTROLLED_INTAKE_PULL_STEP = 0.08D;
     private static final int CROSSER_INTAKE_MAX_TICKS = 60;
@@ -259,11 +286,37 @@ public final class LivingWallCoordinator {
     private static final double STRUCTURAL_NON_OVERLAP_MARGIN = 0.02D;
     private static final double TRAPDOOR_THINNESS_LIMIT = 0.25D;
     private static final double TRAPDOOR_SHELL_MARGIN = 0.125D + CONTACT_EPSILON;
+    private static final int MAX_STEP_DOWN_TO_THREAT = 3;
+    private static final double CLIMB_REACH = 3.0D;
+    private static final int ROOF_REACH = 6;
+    private static final int MAX_STROLL = 24;
+    private static final int MAX_FOLLOWING_CLIMBERS = 5;
+    /** In rows: a good block. */
+    private static final int CLIMBER_SPACING = 2;
+    private static final int MAX_WIDE_ROWS = 16;
+    private static final int MAX_COVER_HEIGHT = 16;
+    private static final int FLOOR_REACH = 6;
+    private static final int SAFE_BASE_SEARCH_INTERVAL_TICKS = 20;
+    private static final int SAFE_BASE_SEARCH_PAUSE_TICKS = 100;
     private static final int SOURCE_STAGING_OFFSET_BUDGET = 567;
     private static final int SOURCE_STAGING_DEFLECTION_BUDGET = 240;
     private static final int SOURCE_STAGING_VALIDATION_BUDGET = 8;
     private static final int SOURCE_STAGING_DIAGNOSTIC_BUDGET = 16;
     private static final double OVERLAP_EPSILON = 1.0E-4D;
+    private static final int TILT_FOOT_CHECK_STEPS = 20;
+    private static final double PILED_UP_SPACING = 0.95D;
+    private static final double MAX_LEDGE_LIFT = 0.6D;
+    /** How far a body may hang out from its planned place to get around an edge, and in which steps to look. */
+    private static final double MAX_WRAP = 1.5D;
+    private static final double WRAP_STEP = 0.05D;
+    private static final double SHOVE = 0.25D;
+    /** How far beside the pillar its next member climbs; it has to stay in touch with those already in place. */
+    private static final double FOOT_STEP = 0.2D;
+    private static final int PILLAR_WALL_DISTANCE = 1;
+    private static final double WALL_BRUSH = 1.0E-3D;
+    private static final int GAP_DROP = 3;
+    private static final double WAITING_RADIUS = 12.0D;
+    private static final double CLIMB_OFFSET = 0.45D;
     private static final double STRUCTURAL_PROGRESS_EPSILON_SQR = 1.0E-3D;
     private static final double HAZARD_APPROACH_BUFFER = 1.0D;
     private static final double BODY_CONTACT_STEP = 1.75D;
@@ -308,12 +361,20 @@ public final class LivingWallCoordinator {
         final Map<UUID, UUID> mobOwners = new HashMap<>();
         final Map<Long, UUID> footprintOwners = new HashMap<>();
         final ArrayDeque<UUID> serviceRing = new ArrayDeque<>();
+        final ArrayDeque<UUID> pendingDurableRecoveries = new ArrayDeque<>();
+        final Set<UUID> pendingDurableRecoveryIds = new HashSet<>();
+        final Map<UUID, Long> durableRecoveryRetryAfter = new HashMap<>();
+        final Map<UUID, Long> durableRecoveryStepTick = new HashMap<>();
+        int durableRecoveryWorkRemaining;
+        boolean disabledCleanupDone;
+        final LinkedHashMap<UUID, PendingCombatHandoff> pendingCombatHandoffs = new LinkedHashMap<>();
         final Map<ExactSiteKey, Long> terrainRejections = new HashMap<>();
         final Map<Long, Long> contentionCooldowns = new HashMap<>();
         final LinkedHashMap<ConstructionRequestKey, Long> requestRevisions = new LinkedHashMap<>();
         final Map<UUID, TerminalAdmissionFailure> terminalAdmissionFailures = new HashMap<>();
         final Map<RouteProgressKey, Integer> routeProgress = new HashMap<>();
         final Map<TargetScanKey, CachedTargetScan> targetScans = new HashMap<>();
+        final Map<TargetScanKey, CachedSafeThreatRoute> safeThreatRoutes = new HashMap<>();
         final Map<Long, LivingBridgePositionPlan> positionPlans = new HashMap<>();
         final Map<Long, Long> terrainCellEpochs = new HashMap<>();
         final Map<Long, Long> terrainChunkEpochs = new HashMap<>();
@@ -344,6 +405,10 @@ public final class LivingWallCoordinator {
         int livingWallDiagnosticBudget;
         int livingWallDiagnosticScanBudget;
         int livingWallDiagnosticSuppressed;
+        long targetScanMetricWindowStartTick = -1L;
+        long targetScanCacheValidationNanos;
+        int targetScanCacheChecks;
+        int targetScanCacheHits;
         int buildGateAttempts;
         final Map<String, Integer> buildGateRejections = new HashMap<>();
         final Map<String, Integer> decisionCounters = new HashMap<>();
@@ -852,7 +917,7 @@ public final class LivingWallCoordinator {
             Mob candidate = slot == formation.members.size() ? mob : getMob(level, formation.members.get(slot));
             Vec3 target = formationSlotPosition(formation, slot, 0.0D);
             if (candidate == null || !candidate.isAlive() || candidate.isRemoved()
-                    || !hasFoundationTerrainSupport(level, target)) {
+                    || !hasFoundationTerrainSupport(level, candidate, target)) {
                 if (assignment.state == MobTicketState.ASSEMBLED) {
                     restoreFoundationWorkerState(formation, mob, assignment);
                 }
@@ -863,11 +928,47 @@ public final class LivingWallCoordinator {
     }
 
     private static boolean hasFoundationTerrainSupport(ServerLevel level, Vec3 target) {
-        if (level == null || target == null) return false;
-        BlockPos feet = BlockPos.containing(target);
-        BlockPos support = feet.below();
-        return level.isLoaded(feet) && level.isLoaded(support)
-                && !level.getBlockState(support).getCollisionShape(level, support).isEmpty();
+        return hasFoundationTerrainSupport(level, target, 0.3D);
+    }
+
+    private static boolean hasFoundationTerrainSupport(ServerLevel level, Mob mob, Vec3 target) {
+        return hasFoundationTerrainSupport(level, target, mob == null ? 0.3D : mob.getBbWidth() * 0.5D);
+    }
+
+    private static boolean hasFoundationTerrainSupport(ServerLevel level, Vec3 target, double halfWidth) {
+        return hasTerrainFootprintSupport(level, target, halfWidth, false);
+    }
+
+    private static boolean hasTerrainFootprintSupport(ServerLevel level, Vec3 target, double halfWidth,
+                                                       boolean requireDrySupport) {
+        if (level == null || target == null || !Double.isFinite(halfWidth) || halfWidth < 0.0D) return false;
+        int minX = Mth.floor(target.x - halfWidth + OVERLAP_EPSILON);
+        int maxX = Mth.floor(target.x + halfWidth - OVERLAP_EPSILON);
+        int minZ = Mth.floor(target.z - halfWidth + OVERLAP_EPSILON);
+        int maxZ = Mth.floor(target.z + halfWidth - OVERLAP_EPSILON);
+        int feetY = Mth.floor(target.y);
+        for (int y = feetY; y >= feetY - 1; y--) {
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    BlockPos support = new BlockPos(x, y, z);
+                    if (!level.isLoaded(support)) continue;
+                    BlockState state = level.getBlockState(support);
+                    if (requireDrySupport && (!state.getFluidState().isEmpty() || state.is(BlockTags.TRAPDOORS)
+                            || state.getBlock() instanceof TrapDoorBlock)) continue;
+                    var shape = state.getCollisionShape(level, support);
+                    for (AABB localBounds : shape.toAabbs()) {
+                        AABB worldBounds = localBounds.move(support);
+                        double overlapX = Math.min(target.x + halfWidth, worldBounds.maxX)
+                                - Math.max(target.x - halfWidth, worldBounds.minX);
+                        double overlapZ = Math.min(target.z + halfWidth, worldBounds.maxZ)
+                                - Math.max(target.z - halfWidth, worldBounds.minZ);
+                        if (Math.abs(worldBounds.maxY - target.y) <= CONTACT_EPSILON
+                                && overlapX > OVERLAP_EPSILON && overlapZ > OVERLAP_EPSILON) return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean isLiveAttachedIntent(PerLevelState state, ConstructionIntent intent) {
@@ -899,6 +1000,10 @@ public final class LivingWallCoordinator {
                 scenario, hazards);
     }
 
+    private record ClusterTargetScan(List<BlockPos> targets, boolean budgetDeferred) {
+        private static final ClusterTargetScan EMPTY = new ClusterTargetScan(List.of(), false);
+    }
+
     private static final class CachedTargetScan {
         final List<WallProfileScanner.TargetEvidence> evidence;
         final List<SelectedTargetEvidence> selectedEvidence;
@@ -909,10 +1014,19 @@ public final class LivingWallCoordinator {
         final long revision;
         final long rosterFingerprint;
         final long terrainFingerprint;
+        final long[] terrainCells;
+        final boolean budgetDeferred;
 
         CachedTargetScan(List<WallProfileScanner.TargetEvidence> evidence, List<SelectedTargetEvidence> selectedEvidence,
                          long captureTick, long expiresAt, int cursor, long lastRefineTick, long revision,
                          long rosterFingerprint, long terrainFingerprint) {
+            this(evidence, selectedEvidence, captureTick, expiresAt, cursor, lastRefineTick, revision,
+                    rosterFingerprint, terrainFingerprint, targetTerrainCells(selectedEvidence), false);
+        }
+
+        CachedTargetScan(List<WallProfileScanner.TargetEvidence> evidence, List<SelectedTargetEvidence> selectedEvidence,
+                         long captureTick, long expiresAt, int cursor, long lastRefineTick, long revision,
+                         long rosterFingerprint, long terrainFingerprint, long[] terrainCells, boolean budgetDeferred) {
             this.evidence = List.copyOf(evidence);
             this.selectedEvidence = List.copyOf(selectedEvidence);
             this.captureTick = captureTick;
@@ -922,6 +1036,8 @@ public final class LivingWallCoordinator {
             this.revision = revision;
             this.rosterFingerprint = rosterFingerprint;
             this.terrainFingerprint = terrainFingerprint;
+            this.terrainCells = terrainCells == null ? new long[0] : terrainCells.clone();
+            this.budgetDeferred = budgetDeferred;
         }
 
         CachedTargetScan(List<WallProfileScanner.TargetEvidence> evidence,
@@ -937,29 +1053,41 @@ public final class LivingWallCoordinator {
     }
 
     private record ScoredTarget(WallProfileScanner.TargetEvidence evidence, CanonicalFeetCorridor corridor,
-                                LivingWallBridgeAdapterPlanner.ScoredCandidate scoredCandidate) {
-        double score() {
-            return scoredCandidate == null ? Double.POSITIVE_INFINITY : scoredCandidate.scoreBp();
-        }
+                                LivingWallBridgeAdapterPlanner.ScoredCandidate scoredCandidate, int buildingSpotScore) {
     }
+
+    private record CachedSafeThreatRoute(BlockPos probeStart, long terrainEpoch, long expiresAt,
+                                         boolean reachable, int routeNodes) {}
 
     private record TargetLandingSelection(BlockPos landing, CanonicalCorridorDecision decision) {
     }
 
-    private static boolean isValidCachedTargetScan(ServerLevel level, List<Mob> cluster, BlockPos threat,
-                                                   long now, long generation, TargetScanKey key,
+    private record RouteProbeWorker(Mob mob, int groundedTicks) {
+    }
+
+    private record RouteProbeContext(LivingBridgePositionPlan positionPlan, List<RouteProbeWorker> eligibleWorkers) {
+        RouteProbeContext {
+            eligibleWorkers = List.copyOf(eligibleWorkers);
+        }
+    }
+
+    private record PendingCombatHandoff(UUID targetId, BlockPos targetPosition, long expiresAt) {
+    }
+
+    private static boolean isValidCachedTargetScan(ServerLevel level, List<Mob> cluster, long rosterFingerprint,
+                                                   BlockPos threat, long now, long generation, TargetScanKey key,
                                                    CachedTargetScan cached) {
         if (level == null || cluster == null || cluster.isEmpty() || threat == null || key == null || cached == null) {
             return false;
         }
         if (cached.expiresAt <= now || cached.revision < 0L || cached.captureTick < 0L) return false;
         if (cached.evidence.isEmpty() && cached.selectedEvidence.isEmpty()) {
-            return cached.rosterFingerprint == targetRosterFingerprint(cluster);
+            return cached.rosterFingerprint == rosterFingerprint;
         }
         if (cached.evidence.isEmpty() || cached.selectedEvidence.isEmpty()) return false;
         if (cached.selectedEvidence.size() != cached.evidence.size()) return false;
-        if (cached.rosterFingerprint != targetRosterFingerprint(cluster)
-                || cached.terrainFingerprint != targetTerrainFingerprint(level, cached.selectedEvidence)) return false;
+        if (cached.rosterFingerprint != rosterFingerprint
+                || cached.terrainFingerprint != targetTerrainFingerprint(level, cached.terrainCells)) return false;
         for (int index = 0; index < cached.evidence.size(); index++) {
             WallProfileScanner.TargetEvidence evidence = cached.evidence.get(index);
             SelectedTargetEvidence selected = cached.selectedEvidence.get(index);
@@ -973,46 +1101,107 @@ public final class LivingWallCoordinator {
         return cached.targets().size() == cached.evidence.size();
     }
 
+    private static List<UUID> targetRosterIdentity(List<Mob> cluster) {
+        if (cluster == null || cluster.isEmpty()) return List.of();
+        List<UUID> roster = new ArrayList<>(cluster.size());
+        for (Mob mob : cluster) if (mob != null) roster.add(mob.getUUID());
+        roster.sort(Comparator.naturalOrder());
+        return List.copyOf(roster);
+    }
+
     private static long targetRosterFingerprint(List<Mob> cluster) {
+        return fingerprintTargetRoster(targetRosterIdentity(cluster));
+    }
+
+    private static long fingerprintTargetRoster(List<UUID> roster) {
         long hash = 0xcbf29ce484222325L;
-        if (cluster == null) return hash;
-        for (Mob mob : cluster.stream().filter(Objects::nonNull)
-                .sorted(Comparator.comparing(mob -> mob.getUUID().toString())).toList()) {
-            hash ^= mob.getUUID().getMostSignificantBits();
+        if (roster == null) return hash;
+        for (UUID id : roster) {
+            hash ^= id.getMostSignificantBits();
             hash *= 0x100000001b3L;
-            hash ^= mob.getUUID().getLeastSignificantBits();
+            hash ^= id.getLeastSignificantBits();
             hash *= 0x100000001b3L;
         }
         return hash;
     }
 
-    private static long targetTerrainFingerprint(ServerLevel level, List<SelectedTargetEvidence> selected) {
-        long hash = 0xcbf29ce484222325L;
-        if (level == null || selected == null) return hash;
+    private static RouteProbeContext createRouteProbeContext(ServerLevel level, List<Mob> cluster) {
+        PerLevelState levelState = state(level);
+        LivingBridgePositionPlan positionPlan = levelState.positionPlans.get(targetRosterFingerprint(cluster));
+        List<RouteProbeWorker> eligibleWorkers = new ArrayList<>();
+        for (Mob mob : cluster) {
+            if (mob == null || !mob.isAlive() || mob.isRemoved() || !isEligible(mob)) continue;
+            GroundingObservation grounding = levelState.groundingObservations.get(mob.getUUID());
+            eligibleWorkers.add(new RouteProbeWorker(mob, grounding == null ? -1 : grounding.groundedTicks()));
+        }
+        return new RouteProbeContext(positionPlan, eligibleWorkers);
+    }
+
+    private static List<RouteProbeWorker> nearestRouteProbeWorkers(RouteProbeContext context, BlockPos target) {
+        int limit = Math.min(TARGET_ROUTE_PROBE_LIMIT, context.eligibleWorkers().size());
+        List<RouteProbeWorker> nearest = new ArrayList<>(limit);
+        for (RouteProbeWorker candidate : context.eligibleWorkers()) {
+            int insertion = 0;
+            while (insertion < nearest.size()
+                    && compareRouteProbeWorkers(context, nearest.get(insertion), candidate, target) <= 0) {
+                insertion++;
+            }
+            if (insertion >= limit) continue;
+            nearest.add(insertion, candidate);
+            if (nearest.size() > limit) nearest.remove(nearest.size() - 1);
+        }
+        return nearest;
+    }
+
+    private static int compareRouteProbeWorkers(RouteProbeContext context, RouteProbeWorker first,
+                                                RouteProbeWorker second, BlockPos target) {
+        int firstPriority = context.positionPlan() == null || first.groundedTicks() >= 2 ? 0 : 1;
+        int secondPriority = context.positionPlan() == null || second.groundedTicks() >= 2 ? 0 : 1;
+        int priorityOrder = Integer.compare(firstPriority, secondPriority);
+        if (priorityOrder != 0) return priorityOrder;
+        return Double.compare(first.mob().distanceToSqr(Vec3.atBottomCenterOf(target)),
+                second.mob().distanceToSqr(Vec3.atBottomCenterOf(target)));
+    }
+
+    private static long[] targetTerrainCells(List<SelectedTargetEvidence> selected) {
+        if (selected == null || selected.isEmpty()) return new long[0];
+        Set<BlockPos> cells = new LinkedHashSet<>();
         for (SelectedTargetEvidence selection : selected) {
             if (selection == null || selection.evidence() == null || selection.corridor() == null) continue;
             WallProfileScanner.TargetEvidence evidence = selection.evidence();
-            Set<BlockPos> cells = new LinkedHashSet<>(evidence.structuralCells());
+            cells.addAll(evidence.structuralCells());
             cells.addAll(evidence.hazardCells());
             cells.add(evidence.anchor());
             cells.add(evidence.wallFace());
             cells.add(evidence.supportCell());
             cells.addAll(selection.corridor().centerlineCells());
+        }
+        Set<BlockPos> expanded = new LinkedHashSet<>();
+        for (BlockPos cell : cells) {
+            if (cell == null) continue;
+            for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++)
+                for (int dz = -1; dz <= 1; dz++) expanded.add(cell.offset(dx, dy, dz));
+        }
+        cells.addAll(expanded);
+        long[] positions = new long[cells.size()];
+        int index = 0;
+        for (BlockPos cell : cells) positions[index++] = cell.asLong();
+        return positions;
+    }
 
-            Set<BlockPos> expanded = new LinkedHashSet<>();
-            for (BlockPos cell : cells) {
-                if (cell == null) continue;
-                for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++)
-                    for (int dz = -1; dz <= 1; dz++) expanded.add(cell.offset(dx, dy, dz));
-            }
-            cells.addAll(expanded);
-            for (BlockPos cell : cells) {
-                if (cell == null) continue;
-                hash ^= cell.asLong();
-                hash *= 0x100000001b3L;
-                hash ^= liveStateFingerprintHash(level, cell);
-                hash *= 0x100000001b3L;
-            }
+    private static long targetTerrainFingerprint(ServerLevel level, List<SelectedTargetEvidence> selected) {
+        return targetTerrainFingerprint(level, targetTerrainCells(selected));
+    }
+
+    private static long targetTerrainFingerprint(ServerLevel level, long[] cells) {
+        long hash = 0xcbf29ce484222325L;
+        if (level == null || cells == null) return hash;
+        for (long packed : cells) {
+            BlockPos cell = BlockPos.of(packed);
+            hash ^= packed;
+            hash *= 0x100000001b3L;
+            hash ^= liveStateFingerprintHash(level, cell);
+            hash *= 0x100000001b3L;
         }
         return hash;
     }
@@ -1031,6 +1220,7 @@ public final class LivingWallCoordinator {
         if (changed) {
 
             state.targetScans.clear();
+            state.safeThreatRoutes.clear();
             state.positionPlans.clear();
         }
     }
@@ -1066,9 +1256,14 @@ public final class LivingWallCoordinator {
         int routeSamples;
         int routeReuses;
         int routeRecomputations;
+        int alternativeRouteChecks;
+        int alternativeRouteCacheHits;
+        int alternativeRouteNodes;
+        int alternativeRouteSuccesses;
         int eligibleCandidates;
         int groundedCandidates;
         int deferredCandidates;
+        boolean budgetDeferred;
         String routeMode;
         String failureReason;
         String workerFailureReason;
@@ -1185,7 +1380,7 @@ public final class LivingWallCoordinator {
         }
         if (candidate == null) rejection = CanonicalCorridorRejectionCategory.NULL_ANCHOR;
         ConstructionScenario scenario = candidate == null ? ConstructionScenario.NONE
-                : classifyCanonicalScenario(level, sourcePivot, candidate, new LinkedHashSet<>(carriedRayHazards(ray, sourcePivot, candidate)));
+                : classifyCanonicalScenario(level, sourcePivot, candidate);
         WallProfileScanner.TargetEvidence evidence = candidate == null ? null
                 : buildTargetEvidence(level, Vec3.atBottomCenterOf(sourcePivot), threatDestination, ray, candidate, structuralCell, scenario, 0.0D);
         CanonicalFeetCorridor corridor = evidence == null ? null
@@ -1240,7 +1435,7 @@ public final class LivingWallCoordinator {
         boolean valid = reason == CorridorValidationReason.VALID;
         if (!valid && SoundAttractMod.LOGGER.isDebugEnabled()) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-            SoundAttractMod.LOGGER.debug("[LivingWallCoordinator] static_corridor_validation_mismatch target={} corridorId={} detail={} reason={} sourcePivot={} pivot={} evidenceFingerprint={} corridorFingerprint={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] static_corridor_validation_mismatch target={} corridorId={} detail={} reason={} sourcePivot={} pivot={} evidenceFingerprint={} corridorFingerprint={}",
                     threatDestination, corridor.corridorId(), detail, reason, sourcePivot, corridor.pivot(),
                     evidenceIdentity(evidence), corridor.corridorId());
             }
@@ -1532,6 +1727,8 @@ public final class LivingWallCoordinator {
         ConstructionSiteKey committedSiteKey;
         final List<UUID> members = new ArrayList<>();
         final Set<UUID> localRoster = new HashSet<>();
+        final Set<UUID> supplementalRecruitmentIds = new LinkedHashSet<>();
+        long lastSupplementalRecruitmentRefreshTick = -1L;
         final Map<UUID, MobTicket> mobTickets = new HashMap<>();
         final Set<UUID> reserved = new HashSet<>();
         final Set<UUID> structuralBuilderIds = new HashSet<>();
@@ -1555,6 +1752,7 @@ public final class LivingWallCoordinator {
         final Map<UUID, StructuralApproachReservation> structuralApproachReservations = new HashMap<>();
         final Set<UUID> pendingSafeBaseReplans = new HashSet<>();
         final Set<UUID> terminalSafeBaseFailures = new HashSet<>();
+        long nextSafeBaseSearchTick = Long.MIN_VALUE;
         final Map<UUID, Set<BlockPos>> rejectedSafeBaseStaging = new HashMap<>();
         final Map<UUID, Long> lastReportedSafeBaseStagingDiagnostics = new HashMap<>();
         final Map<UUID, List<BlockPos>> rankedAssemblySlots = new HashMap<>();
@@ -1567,6 +1765,7 @@ public final class LivingWallCoordinator {
         final Set<UUID> recruitmentArrivalReports = new HashSet<>();
         final Map<PathSurveyKey, PathSurvey> pathSurveys = new HashMap<>();
         final Map<RecruitmentRouteKey, RecruitmentRouteSurvey> recruitmentRoutes = new HashMap<>();
+        final Set<UUID> deferredRecruitmentRouteProbes = new HashSet<>();
         final Map<UUID, Long> recruitmentBlacklist = new HashMap<>();
         final Map<RouteProbeOwner, RouteProbeReservation> routeProbeLedger = new EnumMap<>(RouteProbeOwner.class);
         final Map<UUID, Boolean> originalGravity = new HashMap<>();
@@ -1574,8 +1773,10 @@ public final class LivingWallCoordinator {
         final Map<UUID, Boolean> originalNoPhysics = new HashMap<>();
         final Map<UUID, UUID> originalTargets = new HashMap<>();
         final Map<UUID, Vec3> assemblyHoldPositions = new HashMap<>();
-        int assemblyRejectionDiagnostics;
+        /** Those who climb behind the active one, with the row each of them has got to. */
+        final Map<UUID, Integer> climbers = new HashMap<>();
         int assemblyLockDiagnostics;
+        int assemblyRejectionDiagnostics;
         int movementDiagnostics;
         final Set<UUID> claimedWorkerIds = new HashSet<>();
         UUID activeIntakeWorkerId;
@@ -1589,6 +1790,7 @@ public final class LivingWallCoordinator {
         final Map<UUID, Integer> crosserSlots = new HashMap<>();
         final Map<UUID, CrosserTransit> crosserTransit = new HashMap<>();
         final Set<UUID> completedCrossers = new HashSet<>();
+        final Map<UUID, Long> walkOverPause = new HashMap<>();
         final Map<UUID, Long> crosserCompletionTicks = new HashMap<>();
         final List<UUID> crosserOrder = new ArrayList<>();
         TiltExitProjection cachedTiltExit;
@@ -1668,6 +1870,13 @@ public final class LivingWallCoordinator {
         boolean assemblyFatal;
         boolean plannerUnavailableLogged;
         Vec3 sourceStagingOffset = Vec3.ZERO;
+        final PillarMound mound = new PillarMound();
+        /** Whether the pillar stands in a pile, its members clinging to shoulders instead of standing on heads. */
+        boolean piledUp;
+        /** Eased tilt progress, from 0 (upright) to 1 (lying as a bridge). */
+        double leanProgress;
+        /** Whether the foot of the pillar slides to the pivot while tilting, where the bridge was planned to start. */
+        boolean footSlidesToPivot;
         StructuralRoute activeStructuralRoute;
         boolean activeMemberSuctionEngaged;
         ConstructionObservation observation;
@@ -1711,11 +1920,8 @@ public final class LivingWallCoordinator {
                     : Math.max(2, requiredStationsForRoute(plan, this.horizontalTouchStep, this.verticalTouchStep));
             this.oneColumnBodies = plannedStations;
 
-            this.columnCount = (plan.scenario() == ConstructionScenario.WALL_LEDGE || plan.scenario() == ConstructionScenario.DROP_TO_LEDGE)
-                    ? chooseColumnCount(Integer.MAX_VALUE, this.oneColumnBodies, this.usableBodies)
-                    : this.minimumWidth + CONTACT_EPSILON >= MIN_COLUMN_WIDTH
-                    ? chooseColumnCount(this.oneColumnBodies * FORMATION_COLUMNS, this.oneColumnBodies, this.usableBodies)
-                    : chooseColumnCount(Integer.MAX_VALUE, this.oneColumnBodies, this.usableBodies);
+            this.columnCount = columnsFor(plan.scenario(), this.minimumWidth, this.oneColumnBodies,
+                    this.usableBodies, this.availableBodies);
             this.requiredBodies = this.columnCount == 0 ? this.bodyLimit + 1 : this.oneColumnBodies * this.columnCount;
             this.layerCount = this.columnCount == 0 ? 0 : this.oneColumnBodies;
             this.chainLength = requiresTilt(plan.scenario()) ? tiltRouteLength(plan) : bridgeLength(pivot, spanEnd);
@@ -1835,6 +2041,10 @@ public final class LivingWallCoordinator {
         int landingWatchdogTicks;
         int stuckTicks;
         BlockPos handoffGoal;
+        int dismountExitSlot = -1;
+        Vec3 dismountBridgeWaypoint;
+        Vec3 dismountWaypoint;
+        boolean dismountBridgeReached;
 
         CrosserTransit(UUID mobId, IntakeWindow intakeWindow) {
             this.mobId = mobId;
@@ -2081,8 +2291,7 @@ public final class LivingWallCoordinator {
         if (mob == null) {
             return false;
         }
-        Formation formation = getFormation(mob);
-        return isBridgeWorkerClaimed(formation, mob.getUUID());
+        return PillarMound.holds(mob) || isBridgeWorkerClaimed(getFormation(mob), mob.getUUID());
     }
 
     private static boolean isBridgeWorkerClaimed(Formation formation, UUID mobId) {
@@ -2147,12 +2356,20 @@ public final class LivingWallCoordinator {
     }
 
     static Vec3 getBridgeWorkTarget(Mob mob) {
-        Vec3 evacuation = getBasinEvacuationTarget(mob);
+        if (mob == null || !(mob.level() instanceof ServerLevel level)) return null;
+        PerLevelState state = LEVELS.get(level.dimension().location());
+        if (state == null) return null;
+        UUID mobId = mob.getUUID();
+        Vec3 evacuation = getBasinEvacuationTarget(level, state, mob, mobId);
         if (evacuation != null) return evacuation;
-        Vec3 crosser = getCrosserTarget(mob);
+        UUID formationId = state.mobOwners.get(mobId);
+        if (formationId == null) return null;
+        Formation formation = state.formations.get(formationId);
+        if (formation == null) return null;
+        Vec3 crosser = getCrosserTarget(level, formation, mob, mobId);
         if (crosser != null) return crosser;
-        Vec3 recruitment = getRecruitmentTarget(mob);
-        return recruitment != null ? recruitment : getCandidateHoldingTarget(mob);
+        Vec3 recruitment = getRecruitmentTarget(level, formation, mob, mobId);
+        return recruitment != null ? recruitment : getCandidateHoldingTarget(level, formation, mob, mobId);
     }
 
     static Vec3 getCrosserApproachTarget(Mob mob) {
@@ -2163,11 +2380,14 @@ public final class LivingWallCoordinator {
         if (mob == null || !(mob.level() instanceof ServerLevel level)) return null;
         PerLevelState state = LEVELS.get(level.dimension().location());
         if (state == null) return null;
-        UUID formationId = state.mobOwners.get(mob.getUUID());
-        if (formationId == null) return null;
-        Formation formation = state.formations.get(formationId);
-        if (formation == null) return null;
-        CrosserTransit transit = formation.crosserTransit.get(mob.getUUID());
+        UUID mobId = mob.getUUID();
+        Formation formation = getFormation(state, mobId);
+        return getCrosserTarget(level, formation, mob, mobId);
+    }
+
+    private static Vec3 getCrosserTarget(ServerLevel level, Formation formation, Mob mob, UUID mobId) {
+        if (level == null || formation == null || mob == null || mobId == null) return null;
+        CrosserTransit transit = formation.crosserTransit.get(mobId);
         if (transit == null) return null;
         switch (transit.state) {
             case APPROACH_ENTRY -> {
@@ -2186,15 +2406,11 @@ public final class LivingWallCoordinator {
             }
             case CAPTURE_ENTRY -> {
                 CrosserWaypoint waypoint = walkwayWaypoint(level, formation, mob, 0);
-                if (waypoint.valid() && waypoint.position() != null) return waypoint.position();
-                Vec3 station = slotPosition(formation, 0);
-                return new Vec3(station.x, station.y + 1.85D, station.z);
+                return waypoint.valid() ? waypoint.position() : null;
             }
             case TRAVERSE -> {
                 CrosserWaypoint waypoint = walkwayWaypoint(level, formation, mob, transit.slot);
-                if (waypoint.valid() && waypoint.position() != null) return waypoint.position();
-                Vec3 station = slotPosition(formation, transit.slot);
-                return new Vec3(station.x, station.y + 1.85D, station.z);
+                return waypoint.valid() ? waypoint.position() : null;
             }
             case DISMOUNT -> {
                 if (transit.handoffGoal != null) return Vec3.atCenterOf(transit.handoffGoal);
@@ -2211,12 +2427,17 @@ public final class LivingWallCoordinator {
         if (mob == null || !(mob.level() instanceof ServerLevel level)) return null;
         PerLevelState state = LEVELS.get(level.dimension().location());
         if (state == null) return null;
-        BasinEvacuation evacuation = state.basinEvacuations.get(mob.getUUID());
+        return getBasinEvacuationTarget(level, state, mob, mob.getUUID());
+    }
+
+    private static Vec3 getBasinEvacuationTarget(ServerLevel level, PerLevelState state, Mob mob, UUID mobId) {
+        if (level == null || state == null || mob == null || mobId == null) return null;
+        BasinEvacuation evacuation = state.basinEvacuations.get(mobId);
         if (evacuation == null) return null;
         long now = level.getGameTime();
 
-        if (now > evacuation.expiresTick()) {
-            state.basinEvacuations.remove(mob.getUUID());
+        if (now >= evacuation.expiresTick()) {
+            state.basinEvacuations.remove(mobId);
             return null;
         }
 
@@ -2237,7 +2458,7 @@ public final class LivingWallCoordinator {
                         && !com.example.soundattract.pathfinding.HazardClassifier.isDangerous(level, mob, relay)
                         && level.canSeeSky(relayPos)) {
                     Vec3 relayVec = Vec3.atBottomCenterOf(relayPos);
-                    state.basinEvacuations.put(mob.getUUID(),
+                    state.basinEvacuations.put(mobId,
                             new BasinEvacuation(relayVec, evacuation.threatPos(), evacuation.expiresTick()));
                     return relayVec;
                 }
@@ -2358,12 +2579,31 @@ public final class LivingWallCoordinator {
     }
 
     static void tickBridgeWork(Mob mob, Vec3 target) {
+        tickBridgeWork(mob, target, false);
+    }
+
+    static void tickBridgeWork(Mob mob, Vec3 target, boolean holdForBlockClear) {
         Formation activeFormation = getFormation(mob);
         if (activeFormation != null && activeFormation.crosserTransit.containsKey(mob.getUUID())) {
             return;
         }
         boolean atIntake = isAtRecruitmentIntake(mob);
         reportRecruitmentGoalTick(mob, target, atIntake);
+        if (holdForBlockClear) {
+            LivingEntity combatTarget = mob.getTarget();
+            MobTicket ticket = activeFormation == null ? null : activeFormation.mobTickets.get(mob.getUUID());
+            boolean ownsControlledSuction = ticket != null && ticket.state == MobTicketState.SUCTIONING;
+            if (hasValidCombatPreemption(mob) && !ownsControlledSuction) {
+                reportCombatPreemption(mob);
+                return;
+            }
+            if (combatTarget != null) {
+                if (mob.level() instanceof ServerLevel serverLevel) recordCombatThreat(serverLevel, combatTarget);
+                mob.setTarget(null);
+            }
+            mob.setAggressive(false);
+            return;
+        }
         if (shouldUseAssemblyStaging(mob)) {
             if (tryControlledAssemblyStaging(mob, target)) {
                 reportRecruitmentArrival(mob);
@@ -2411,7 +2651,8 @@ public final class LivingWallCoordinator {
             if (!navCooldown && (mob.getNavigation().isDone() || ((mob.tickCount + mob.getId()) % 20 == 0 && (mob.getNavigation().getTargetPos() == null
                     || mob.getNavigation().getTargetPos().distToCenterSqr(target) > 4.0D)))) {
                 reportNavigationSubmitted(mob, target);
-                boolean accepted = com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(mob, target, 1.0D);
+                boolean accepted = com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(
+                        mob, target, 1.0D, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED);
                 reportNavigationResult(mob, target, accepted);
                 if (!accepted && mob.getNavigation().isDone()) reportBridgePathFailure(mob);
             }
@@ -2425,9 +2666,12 @@ public final class LivingWallCoordinator {
             if (retainsControlledSuctionOwnership(assignment == null ? null : assignment.state)) return;
             if (captured || getRecruitmentTarget(mob) == null) return;
         }
-        if (shouldSubmitRecruiterPath(mob)) {
+        boolean followingAssemblyPath = activeTicket != null
+                && activeTicket.state == MobTicketState.MOVING_TO_ASSEMBLY && mob.getNavigation().isInProgress();
+        if (!followingAssemblyPath && shouldSubmitRecruiterPath(mob)) {
             reportNavigationSubmitted(mob, target);
-            boolean accepted = com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(mob, target, 0.75D);
+            boolean accepted = com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(
+                    mob, target, 0.75D, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED);
             reportNavigationResult(mob, target, accepted);
             if (!accepted && distSq > 4.0D) reportBridgePathFailure(mob);
         }
@@ -2439,6 +2683,16 @@ public final class LivingWallCoordinator {
 
     public static boolean isBridgeOwnedByCurrentFormation(Mob mob) {
         return isControlled(mob);
+    }
+
+    public static boolean hasCommittedNavigationWork(Mob mob) {
+        Formation formation = getFormation(mob);
+        if (formation == null || mob == null) return false;
+        MobTicket ticket = formation.mobTickets.get(mob.getUUID());
+        return formation.members.contains(mob.getUUID())
+                || formation.pendingBuilderIds.contains(mob.getUUID())
+                || formation.transitCrosserIds.contains(mob.getUUID())
+                || ticket != null && ticket.state != MobTicketState.RELEASED;
     }
 
     public static boolean hasActiveTraverseBridgeNear(Mob mob, LivingEntity target) {
@@ -2473,6 +2727,8 @@ public final class LivingWallCoordinator {
                 if (startToMobSqr <= 16.0D) {
                     return true;
                 }
+                if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                        mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) return false;
                 var pathToBridge = mob.getNavigation().createPath(formation.pivot, 0);
                 if (pathToBridge != null && pathToBridge.canReach()) {
                     return true;
@@ -2486,6 +2742,8 @@ public final class LivingWallCoordinator {
                 }
                 BlockPos endPos = formation.anchor != null ? formation.anchor : formation.spanEnd;
                 if (endPos != null) {
+                    if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                            mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) return false;
                     var pathToBridge = mob.getNavigation().createPath(endPos, 0);
                     if (pathToBridge != null && pathToBridge.canReach()) {
                         return true;
@@ -2533,6 +2791,16 @@ public final class LivingWallCoordinator {
     }
 
     public static boolean shouldYieldBridgeCombat(Mob mob) {
+        return shouldYieldBridgeCombat(mob, (level, priority) ->
+                com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(level, priority));
+    }
+
+    static boolean shouldYieldBridgeCombatForTest(Mob mob, boolean allowPathAttempt) {
+        return shouldYieldBridgeCombat(mob, (level, priority) -> allowPathAttempt);
+    }
+
+    private static boolean shouldYieldBridgeCombat(Mob mob,
+            BiPredicate<net.minecraft.world.level.Level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority> pathAttemptGate) {
         if (mob == null) return false;
         LivingEntity target = mob.getTarget();
         if (target == null || !target.isAlive() || target.isRemoved() || !mob.canAttack(target)) {
@@ -2559,6 +2827,7 @@ public final class LivingWallCoordinator {
         if (mob.tickCount % 4 != 0) {
             return false;
         }
+        if (!pathAttemptGate.test(mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMBAT)) return false;
         var path = mob.getNavigation().createPath(target, 0);
         return path != null && path.canReach() && path.getTarget() != null
                 && path.getTarget().distSqr(target.blockPosition()) <= 1.0D;
@@ -2608,12 +2877,19 @@ public final class LivingWallCoordinator {
     }
 
     static Vec3 getCandidateHoldingTarget(Mob mob) {
-        Formation formation = getFormation(mob);
-        if (formation == null || formation.collapsed || !(mob.level() instanceof ServerLevel level)) return null;
-        MobTicket ticket = formation.mobTickets.get(mob.getUUID());
+        if (mob == null || !(mob.level() instanceof ServerLevel level)) return null;
+        PerLevelState state = LEVELS.get(level.dimension().location());
+        if (state == null) return null;
+        return getCandidateHoldingTarget(level, getFormation(state, mob.getUUID()), mob, mob.getUUID());
+    }
+
+    private static Vec3 getCandidateHoldingTarget(ServerLevel level, Formation formation, Mob mob, UUID mobId) {
+        if (level == null || mob == null || mobId == null) return null;
+        if (formation == null || formation.collapsed) return null;
+        MobTicket ticket = formation.mobTickets.get(mobId);
         if (ticket != null && ticket.state != MobTicketState.WAITING) return null;
-        if (formation.members.contains(mob.getUUID())) return null;
-        BlockPos cell = formation.candidateHoldingCells.get(mob.getUUID());
+        if (formation.members.contains(mobId)) return null;
+        BlockPos cell = formation.candidateHoldingCells.get(mobId);
         if (cell == null || !isSafeApproachCell(level, cell)
                 || isNearHazard(level, cell, formation.plan.hazardCells(), formation.plan.forward())) {
             if (cell != null) {
@@ -2713,16 +2989,29 @@ public final class LivingWallCoordinator {
     }
 
     private static void removeRecruitmentGoal(Mob mob, Formation formation) {
-        formation.ticketGoals.remove(mob.getUUID());
+        if (formation.ticketGoals.remove(mob.getUUID()) != null) {
+            mob.goalSelector.getAvailableGoals().stream()
+                    .filter(wrapped -> wrapped.isRunning())
+                    .filter(wrapped -> wrapped.getGoal() instanceof BridgeWorkGoal)
+                    .findFirst()
+                    .ifPresent(wrapped -> wrapped.stop());
+        }
         ensureBridgeWorkGoal(mob);
     }
 
     static Vec3 getRecruitmentTarget(Mob mob) {
-        Formation formation = getFormation(mob);
-        if (formation == null || formation.collapsed || !formation.ticketGoals.containsKey(mob.getUUID())) return null;
+        if (mob == null || !(mob.level() instanceof ServerLevel level)) return null;
+        PerLevelState state = LEVELS.get(level.dimension().location());
+        if (state == null) return null;
+        return getRecruitmentTarget(level, getFormation(state, mob.getUUID()), mob, mob.getUUID());
+    }
+
+    private static Vec3 getRecruitmentTarget(ServerLevel level, Formation formation, Mob mob, UUID mobId) {
+        if (level == null || formation == null || mob == null || mobId == null) return null;
+        if (formation.collapsed || !formation.ticketGoals.containsKey(mobId)) return null;
         if (formation.phase != Phase.SCAN && formation.phase != Phase.ASSEMBLE) return null;
-        MobTicket assignment = formation.mobTickets.get(mob.getUUID());
-        if (assignment == null || !(mob.level() instanceof ServerLevel level)) return null;
+        MobTicket assignment = formation.mobTickets.get(mobId);
+        if (assignment == null) return null;
         if ((assignment.state == MobTicketState.MOVING_TO_ASSEMBLY
                 || assignment.state == MobTicketState.STAGING_AT_ASSEMBLY
                 || assignment.state == MobTicketState.ASSEMBLED)
@@ -2768,6 +3057,12 @@ public final class LivingWallCoordinator {
                 && isWithinAssemblyAcceptanceEnvelope(mob.position(), assignment.assemblySlot);
     }
 
+    static boolean isMovingToAssembly(Mob mob) {
+        Formation formation = getFormation(mob);
+        MobTicket assignment = formation == null ? null : formation.mobTickets.get(mob.getUUID());
+        return assignment != null && assignment.state == MobTicketState.MOVING_TO_ASSEMBLY;
+    }
+
     static boolean isAtRecruitmentIntake(Mob mob) {
         Formation formation = getFormation(mob);
         if (formation == null || formation.collapsed || !formation.ticketGoals.containsKey(mob.getUUID())) {
@@ -2776,7 +3071,7 @@ public final class LivingWallCoordinator {
         MobTicket assignment = formation.mobTickets.get(mob.getUUID());
         if (assignment == null) return false;
         if (assignment.state == MobTicketState.MOVING_TO_ASSEMBLY) {
-            return isWithinAssemblyAcceptanceEnvelope(mob.position(), assignment.assemblySlot);
+            return mob.level() instanceof ServerLevel level && hasReachedAssemblyStagingSurface(level, mob, assignment);
         }
         if (assignment.state == MobTicketState.STAGING_AT_ASSEMBLY || assignment.state == MobTicketState.ASSEMBLED) {
             return isAtAssemblySlot(mob.position(), assignment.assemblySlot);
@@ -2928,7 +3223,7 @@ public final class LivingWallCoordinator {
     static boolean tryControlledAssemblyStaging(Mob mob, Vec3 target) {
         Formation formation = getFormation(mob);
         if (formation == null || formation.collapsed
-                || (formation.phase != Phase.SCAN && formation.phase != Phase.ASSEMBLE)
+                || (formation.phase != Phase.SCAN && formation.phase != Phase.ASSEMBLE) || formation.plan == null
                 || !(mob.level() instanceof ServerLevel level) || target == null) return false;
         MobTicket assignment = formation.mobTickets.get(mob.getUUID());
         if (assignment == null || assignment.state != MobTicketState.STAGING_AT_ASSEMBLY) return false;
@@ -2950,13 +3245,20 @@ public final class LivingWallCoordinator {
             mob.noPhysics = false;
             mob.setTarget(null);
             mob.setAggressive(false);
-            boolean accepted = com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(mob, exactTarget, 1.0D);
+            boolean accepted = com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(
+                    mob, exactTarget, 1.0D, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED);
             return false;
         }
         if (distanceSqr <= CONTROLLED_INTAKE_SETTLE_DISTANCE * CONTROLLED_INTAKE_SETTLE_DISTANCE) {
-            return finalizeAssemblyLock(level, formation, mob, assignment, exactTarget, false);
+            if (finalizeAssemblyLock(level, formation, mob, assignment, exactTarget, false)) return true;
+            if (findAssemblyOccupant(level, formation, mob, exactTarget, exactTarget,
+                    assignment.assemblySlot) != null) {
+                logRecruitmentEvent(formation, mob, "assembly_slot_occupied_release", assignment, exactTarget);
+                releaseRecruiter(level, formation, mob.getUUID(), level.getGameTime());
+            }
+            return false;
         }
-        if (assignment.assemblyStageTicks++ >= CONTROLLED_ASSEMBLY_STAGE_MAX_TICKS) {
+        if (assignment.assemblyStageTicks++ >= CONTROLLED_INTAKE_MAX_TICKS) {
             return recoverOrReleaseAssemblyStage(level, formation, mob, assignment, "timeout");
         }
         Vec3 delta = exactTarget.subtract(mob.position());
@@ -2966,8 +3268,13 @@ public final class LivingWallCoordinator {
         }
         Vec3 step = delta.scale(Math.min(CONTROLLED_INTAKE_PULL_STEP, distance) / distance);
         Vec3 next = mob.position().add(step);
-        if (assignment.assemblyStageTicks < 8 || assignment.assemblyStageTicks % 20 == 0) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] assembly_command_diagnostic bridge={} worker={} tick={} pos={} slot={} center={} distance={} step={} noGravity={} noPhysics={} navDone={} navTarget={}",
+        int assemblySlot = assemblySlotIndex(formation, assignment.assemblySlot);
+        if (assemblySlot < 0 || !hasSupportedAssemblyMove(level, formation, assemblySlot, mob, mob.position(), next)) {
+            return recoverOrReleaseAssemblyStage(level, formation, mob, assignment, "unsupported_step");
+        }
+        if ((assignment.assemblyStageTicks < 8 || assignment.assemblyStageTicks % 20 == 0)
+                && shouldLogAssemblyDiagnostics()) {
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] assembly_command_diagnostic bridge={} worker={} tick={} pos={} slot={} center={} distance={} step={} noGravity={} noPhysics={} navDone={} navTarget={}",
                     formation.id, mob.getUUID(), level.getGameTime(), mob.position(), assignment.assemblySlot,
                     exactTarget, distance, step, mob.isNoGravity(), mob.noPhysics,
                     mob.getNavigation().isDone(), mob.getNavigation().getTargetPos());
@@ -2980,13 +3287,23 @@ public final class LivingWallCoordinator {
             boolean xzClear = !yMoves && isAssemblyStagePoseValid(level, formation, mob, assignment, nextXZOnly);
             if (yMoves) {
                 next = nextYOnly;
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] assembly_y_fallback bridge={} worker={} tick={} pos={} next={}", formation.id, mob.getUUID(), level.getGameTime(), mob.position(), next);
+                if (shouldLogAssemblyDiagnostics()) {
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] assembly_y_fallback bridge={} worker={} tick={} pos={} next={}",
+                            formation.id, mob.getUUID(), level.getGameTime(), mob.position(), next);
+                }
             } else if (xzClear) {
                 next = nextXZOnly;
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] assembly_xz_fallback bridge={} worker={} tick={} pos={} next={}", formation.id, mob.getUUID(), level.getGameTime(), mob.position(), next);
+                if (shouldLogAssemblyDiagnostics()) {
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] assembly_xz_fallback bridge={} worker={} tick={} pos={} next={}",
+                            formation.id, mob.getUUID(), level.getGameTime(), mob.position(), next);
+                }
             } else {
-                logAssemblyStagePoseRejection(level, formation, mob, assignment, nextXZOnly);
-                return recoverOrReleaseAssemblyStage(level, formation, mob, assignment, "blocked");
+                Vec3 detour = findAssemblyStageDetour(level, formation, mob, assignment, exactTarget, step);
+                if (detour == null) {
+                    logAssemblyStagePoseRejection(level, formation, mob, assignment, nextXZOnly);
+                    return recoverOrReleaseAssemblyStage(level, formation, mob, assignment, "blocked");
+                }
+                next = detour;
             }
         }
         if (distanceSqr + RECRUITER_PROGRESS_EPSILON_SQR < assignment.assemblyBestDistanceSqr) {
@@ -3002,22 +3319,42 @@ public final class LivingWallCoordinator {
         return false;
     }
 
+    private static Vec3 findAssemblyStageDetour(ServerLevel level, Formation formation, Mob mob,
+                                                MobTicket assignment, Vec3 target, Vec3 directStep) {
+        if (level == null || formation == null || mob == null || assignment == null || target == null
+                || directStep == null || Math.abs(directStep.x) + Math.abs(directStep.z) < 1.0E-6D) return null;
+        double[] angles = {Math.PI / 4.0D, -Math.PI / 4.0D, Math.PI / 2.0D, -Math.PI / 2.0D};
+        Vec3 best = null;
+        double bestDistance = mob.distanceToSqr(target);
+        for (double angle : angles) {
+            double cos = Math.cos(angle);
+            double sin = Math.sin(angle);
+            Vec3 candidate = mob.position().add(
+                    directStep.x * cos - directStep.z * sin,
+                    directStep.y,
+                    directStep.x * sin + directStep.z * cos);
+            double distance = candidate.distanceToSqr(target);
+            if (distance + 1.0E-6D >= bestDistance
+                    || !isAssemblyStagePoseValid(level, formation, mob, assignment, candidate)) continue;
+            best = candidate;
+            bestDistance = distance;
+        }
+        return best;
+    }
+
     static boolean tryControlledRecruitmentPull(Mob mob, Vec3 target) {
         Formation formation = getFormation(mob);
         if (formation == null || formation.collapsed
-                || (formation.phase != Phase.SCAN && formation.phase != Phase.ASSEMBLE)
+                || (formation.phase != Phase.SCAN && formation.phase != Phase.ASSEMBLE) || formation.plan == null
                 || !(mob.level() instanceof ServerLevel level) || target == null) return false;
         MobTicket assignment = formation.mobTickets.get(mob.getUUID());
         if (assignment == null || (assignment.state != MobTicketState.MOVING_TO_FEEDER
                 && assignment.state != MobTicketState.SUCTIONING)) return false;
-        if (assignment.state == MobTicketState.SUCTIONING) {
-            captureIntakeHold(mob, formation);
-            BlockPos feeder = assignment.intakeWindow == null ? null : assignment.intakeWindow.feederCell();
-            if (feeder != null && mob.getY() < feeder.getY()) {
-                mob.setPos(mob.getX(), feeder.getY(), mob.getZ());
-                mob.setDeltaMovement(Vec3.ZERO);
-                mob.fallDistance = 0.0F;
-            }
+        int assignmentSlot = assemblySlotIndex(formation, assignment.assemblySlot);
+        if (assignment.state == MobTicketState.SUCTIONING
+                && (assignmentSlot < 0 || !hasLoadBearingSupportAt(level, formation, assignmentSlot, mob, mob.position()))) {
+            abortIntakeCapture(level, formation, mob, assignment, "support");
+            return false;
         }
         if (!isControlledIntakeWindow(level, mob, formation, assignment)) {
             if (assignment.state == MobTicketState.SUCTIONING) {
@@ -3025,6 +3362,7 @@ public final class LivingWallCoordinator {
             }
             return false;
         }
+        if (assignment.state == MobTicketState.SUCTIONING) captureIntakeHold(mob, formation);
         assignment.intakeWindowFailures = 0;
         assignment.intakeHazardFailures = 0;
         if (assignment.state == MobTicketState.MOVING_TO_FEEDER) {
@@ -3041,10 +3379,17 @@ public final class LivingWallCoordinator {
             mob.noPhysics = false;
             mob.setTarget(null);
             mob.setAggressive(false);
-            boolean accepted = com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(mob, target, 1.0D);
+            boolean accepted = com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(
+                    mob, target, 1.0D, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED);
             return false;
         }
         if (distance <= CONTROLLED_INTAKE_SETTLE_DISTANCE) {
+            int assemblySlot = assemblySlotIndex(formation, assignment.assemblySlot);
+            if (assemblySlot < 0 || !hasVerifiedSupport(level, formation, assemblySlot, mob, target)
+                    || !isSlotClear(level, mob, target)) {
+                abortIntakeCapture(level, formation, mob, assignment, "support");
+                return false;
+            }
             mob.setTarget(null);
             mob.setAggressive(false);
             mob.setNoGravity(true);
@@ -3064,13 +3409,20 @@ public final class LivingWallCoordinator {
         double pullSpeed = Math.min(climbSpeed, CONTROLLED_INTAKE_PULL_STEP);
         Vec3 step = delta.scale(Math.min(pullSpeed, distance) / distance);
         Vec3 next = mob.position().add(step);
+        int assemblySlot = assemblySlotIndex(formation, assignment.assemblySlot);
         boolean slotClear = isSlotClear(level, mob, next);
         boolean hazardous = isNearHazard(level, BlockPos.containing(next), formation.plan.hazardCells(), formation.plan.forward());
         boolean validPose = isValidAssignedSuctionPose(next, assignment.intakeWindow, formation, assignment);
-        if (!slotClear || hazardous || !validPose) {
+        boolean supported = assemblySlot >= 0
+                && hasSupportedAssemblyMove(level, formation, assemblySlot, mob, mob.position(), next);
+        if (!supported && assignment.state == MobTicketState.SUCTIONING) {
+            abortIntakeCapture(level, formation, mob, assignment, "support");
+            return false;
+        }
+        if (!slotClear || hazardous || !validPose || !supported) {
             if (assignment.state == MobTicketState.SUCTIONING) {
                 noteIntakePoseFailure(level, formation, mob, assignment,
-                        hazardous ? "hazard" : "window_lost", hazardous);
+                        hazardous ? "hazard" : !supported ? "support" : "window_lost", hazardous);
             }
             return false;
         }
@@ -3089,7 +3441,6 @@ public final class LivingWallCoordinator {
     private static boolean finalizeAssemblyLock(ServerLevel level, Formation formation, Mob mob,
                                                 MobTicket assignment, Vec3 exactTarget, boolean allowRecovery) {
         if (!isExactAssemblyLockValid(level, formation, mob, assignment, exactTarget)) {
-            if (!allowRecovery) logAssemblyRejectionDiagnostic(level, formation, mob, assignment, "lock_retry");
             return allowRecovery && recoverOrReleaseAssemblyStage(level, formation, mob, assignment, "invalid_lock");
         }
         holdRalliedWorker(mob, formation);
@@ -3136,9 +3487,14 @@ public final class LivingWallCoordinator {
         return false;
     }
 
+    private static boolean shouldLogAssemblyDiagnostics() {
+        return DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)
+                && SoundAttractMod.LOGGER.isInfoEnabled();
+    }
+
     private static void logAssemblyRejectionDiagnostic(ServerLevel level, Formation formation, Mob mob,
                                                        MobTicket assignment, String event) {
-        if (formation.assemblyLockDiagnostics++ >= 32) return;
+        if (!shouldLogAssemblyDiagnostics() || formation.assemblyLockDiagnostics++ >= 32) return;
         boolean isBridge = isCanonicalLivingBridge(formation);
         boolean isFoundationSlot = formation.plan != null && formation.plan.assemblySlots() != null
                 && !formation.plan.assemblySlots().isEmpty()
@@ -3157,7 +3513,7 @@ public final class LivingWallCoordinator {
             safeguard = occupant == null ? "route_or_progress"
                     : "occupant:" + occupant.getType() + ":" + occupant.getUUID();
         }
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] assembly_rejection_diagnostic bridge={} worker={} event={} safeguard={} state={} pos={} slot={} owner={} retries={} stageRetries={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] assembly_rejection_diagnostic bridge={} worker={} event={} safeguard={} state={} pos={} slot={} owner={} retries={} stageRetries={}",
                 formation.id, mob.getUUID(), event, safeguard, assignment.state, mob.position(), assignment.assemblySlot,
                 state(level).mobOwners.get(mob.getUUID()), assignment.retries, assignment.assemblyRecoveryAttempts);
     }
@@ -3496,34 +3852,49 @@ public final class LivingWallCoordinator {
             return;
         }
         if (!LivingWallConfig.ENABLE_LIVING_WALL.get()) {
-            clearLevel(level, "config_disabled");
+            processDisabledLevel(level);
             return;
         }
         PerLevelState state = state(level);
         long now = level.getGameTime();
-        double tickMs = level.getServer().getAverageTickTimeNanos() / 1_000_000.0;
+        if (state.disabledCleanupDone) {
+            state.admissionBackoffUntil = now;
+            state.lastNonRaidScanTick = -1L;
+            state.disabledCleanupDone = false;
+        }
+        double tickMs = ServerTickTiming.averageTickMillis(level.getServer());
         int pressureTier = pressureTier(tickMs);
         boolean pressured = pressureTier >= 2;
         state.navigationRemaining = pressured ? Math.max(1, NAVIGATION_QUOTA / 2) : NAVIGATION_QUOTA;
         state.recruiterObservationsRemaining = pressured ? Math.max(1, RECRUITER_OBSERVATION_QUOTA / 2) : RECRUITER_OBSERVATION_QUOTA;
         state.rosterRefreshesRemaining = pressured ? Math.max(1, ROSTER_REFRESH_QUOTA / 2) : ROSTER_REFRESH_QUOTA;
         state.pathSurveysRemaining = pressured ? Math.max(1, PATH_SURVEY_QUOTA / 2) : PATH_SURVEY_QUOTA;
-        observeWindowWorkers(level, state, now);
+        state.durableRecoveryWorkRemaining = DURABLE_RECOVERY_BUDGET_PER_TICK;
+        processPendingDurableRecoveries(level, state);
+        processPendingCombatHandoffs(level, state, now);
+        if (!state.positionPlans.isEmpty()) {
+            observeWindowWorkers(level, state, now);
+        }
         if (state.lastCleanupTick < 0 || now - state.lastCleanupTick > 40L) {
             cleanup(state, level);
             recoverLoadedMarkers(level, now);
             state.terrainRejections.entrySet().removeIf(entry -> entry.getValue() <= now);
             state.contentionCooldowns.entrySet().removeIf(entry -> entry.getValue() <= now);
             state.targetScans.entrySet().removeIf(entry -> entry.getValue().expiresAt <= now);
+            state.safeThreatRoutes.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
             state.positionPlans.entrySet().removeIf(entry -> !entry.getValue().isLive(now));
-            Set<UUID> activeWorkers = state.positionPlans.values().stream()
-                    .flatMap(plan -> plan.rosterIdentity().stream()).collect(java.util.stream.Collectors.toSet());
+            Set<UUID> activeWorkers = new HashSet<>();
+            for (LivingBridgePositionPlan plan : state.positionPlans.values()) {
+                activeWorkers.addAll(plan.rosterIdentity());
+            }
             state.groundingObservations.keySet().removeIf(worker -> !activeWorkers.contains(worker));
             state.wallProfiles.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
             state.corridorCache.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
             state.rememberedThreats.entrySet().removeIf(entry -> entry.getValue() == null || !entry.getValue().isValid(now, REMEMBERED_THREAT_TTL_TICKS));
             state.basinEvacuations.entrySet().removeIf(entry -> entry.getValue().expiresTick() <= now);
             state.basinFailures.entrySet().removeIf(entry -> entry.getValue().cooldownUntil() <= now && now - entry.getValue().lastFailureTick() > 600L);
+            state.durableRecoveryRetryAfter.entrySet().removeIf(entry -> entry.getValue() <= now);
+            state.durableRecoveryStepTick.entrySet().removeIf(entry -> entry.getValue() < now - 40L);
             state.lastCleanupTick = now;
         }
         drainAdmissionCompletions(level, state, now);
@@ -3531,14 +3902,20 @@ public final class LivingWallCoordinator {
         boolean admissionDue = state.lastNonRaidScanTick < 0
                 || now - state.lastNonRaidScanTick >= scanInterval
                 || now - state.lastNonRaidScanTick >= 80L;
-        if (admissionDue && now >= state.admissionBackoffUntil && !state.admissionInFlight) {
+        if (admissionDue && !level.players().isEmpty()
+                && now >= state.admissionBackoffUntil && !state.admissionInFlight) {
             state.admissionAttempts++;
             scanNonRaidGroups(level, state, now);
             state.lastNonRaidScanTick = now;
         }
         flushBuildGateDiagnostics(level, state, now);
-        serviceConstructionIntents(level, state, now, pressured ? Math.max(1, FORMATION_SERVICE_QUOTA / 2) : FORMATION_SERVICE_QUOTA);
-        synchronized (state.formations) {
+        if (!state.constructionIntents.isEmpty()) {
+            serviceConstructionIntents(level, state, now,
+                    pressured ? Math.max(1, FORMATION_SERVICE_QUOTA / 2) : FORMATION_SERVICE_QUOTA);
+        }
+        if (state.formations.isEmpty()) {
+            state.serviceRing.clear();
+        } else synchronized (state.formations) {
             arbitrateContention(level, state, now);
             List<Map.Entry<UUID, Formation>> scheduled = new ArrayList<>();
             int quota = pressured ? Math.max(1, FORMATION_SERVICE_QUOTA / 2) : FORMATION_SERVICE_QUOTA;
@@ -3578,6 +3955,11 @@ public final class LivingWallCoordinator {
                     logFormationState(level, formation, now, "phase_transition");
                     formation.lastLoggedPhase = formation.phase;
                 }
+                if (formation.plan != null) {
+                    tickMound(level, state, formation, now);
+                    poseBodies(level, formation);
+                    if (formation.directSpan) holdBackFromGap(level, formation);
+                }
                 if (formation.phase == Phase.SCAN || formation.phase == Phase.ASSEMBLE) {
                     processRecruitmentReports(level, formation, now);
                     holdRecruiters(level, formation);
@@ -3600,6 +3982,12 @@ public final class LivingWallCoordinator {
                 }
                 if (formation.phase == Phase.ASSEMBLE) {
                     formation.lastValidationTick = now;
+                    repinAssemblyWorkers(level, formation);
+                    if (formation.assemblyFatal) {
+                        collapse(level, formation, "assembly_support_lost_during_repin");
+                        iterator.remove();
+                        continue;
+                    }
                     int missingLayer = firstMissingStructuralLayer(level, formation);
                     if (missingLayer >= 0) {
                         rebuildAfterStructuralLoss(level, formation, missingLayer);
@@ -3608,6 +3996,7 @@ public final class LivingWallCoordinator {
                     }
                     if (formation.assembledSlots > formation.columnCount
                             && !structureHasContact(level, formation, formation.assembledSlots)) {
+                        logStructureContactFailure(level, formation, formation.assembledSlots);
                         collapse(level, formation, "pillar_contact_lost");
                         iterator.remove();
                         continue;
@@ -3619,7 +4008,7 @@ public final class LivingWallCoordinator {
                         promotePendingBuilders(level, formation,
                                 Math.max(0, nextLayerLimit - formation.members.size()));
                     }
-                    repinAssemblyWorkers(level, formation);
+                    followClimber(level, formation);
                     if (assembleFormation(level, formation, now)) {
                         ClearanceBlockage blockage = findFormationBlockage(level, formation, witnessGeometry(formation));
                         if (blockage != null) {
@@ -3662,7 +4051,16 @@ public final class LivingWallCoordinator {
                         continue;
                     }
                 }
-                if (formation.phase == Phase.SETTLE && now - formation.phaseStartTick >= ASSEMBLY_SETTLE_TICKS) {
+                if (formation.phase == Phase.SETTLE) {
+                    repinAssemblyWorkers(level, formation);
+                    if (formation.assemblyFatal) {
+                        collapse(level, formation, "assembly_support_lost_during_repin");
+                        iterator.remove();
+                        continue;
+                    }
+                }
+                if (formation.phase == Phase.SETTLE && now - formation.phaseStartTick >= ASSEMBLY_SETTLE_TICKS
+                        && (!formation.mound.isGrowing() || now - formation.phaseStartTick >= MOUND_SETTLE_TICKS)) {
                     if (transitionToMovement(level, formation, Phase.ROTATE, now, "settled")) {
                         formation.lastTiltProgressTick = now;
                     } else {
@@ -3688,6 +4086,85 @@ public final class LivingWallCoordinator {
                 }
             }
         }
+    }
+
+    /** Surplus mobs heap up around the pillar while it is built, lean over with it, then get up to cross. */
+    private static void tickMound(ServerLevel level, PerLevelState state, Formation formation, long now) {
+        if (formation.plan.scenario() != ConstructionScenario.WALL_LEDGE
+                || !LivingWallConfig.PILE_UP_AROUND_PILLAR.get()) return;
+        PillarMound mound = formation.mound;
+        if (formation.phase == Phase.ASSEMBLE || formation.phase == Phase.SETTLE) {
+            if (formation.assembledSlots < formation.columnCount) return;
+            if (formation.members.size() < formation.requiredBodies) {
+                mound.release();
+            } else {
+                double layerHeight = formationLayerSpacing(formation);
+                int maxBodies = Math.min(formation.bodyLimit, formation.localRoster.size()) - formation.requiredBodies;
+                mound.grow(level, layerMiddle(formation, 0, 0.0D), spareMobs(level, state, formation), maxBodies,
+                        formation.layerCount * layerHeight, formation.assembledSlots / formation.columnCount * layerHeight);
+            }
+        } else if (formation.phase == Phase.ROTATE || formation.phase == Phase.ANCHOR) {
+            mound.lean(level, height -> pillarAt(formation, height, formation.phase == Phase.ANCHOR ? 1.0D : formation.leanProgress));
+        } else if (formation.phase == Phase.TRAVERSE) {
+            mound.crumble(level, now, height -> pillarAt(formation, height, 1.0D));
+        } else {
+            mound.release();
+        }
+    }
+
+    /** Mobs dare to jump down quite far. With a bridge coming up, they wait at the edge instead of piling into the gap. */
+    private static void holdBackFromGap(ServerLevel level, Formation formation) {
+        int floor = formation.pivot.getY() - GAP_DROP;
+        for (UUID id : List.copyOf(formation.members.subList(Math.min(formation.assembledSlots, formation.members.size()),
+                formation.members.size()))) {
+            Mob builder = getMob(level, id);
+            if (builder != null && builder.getY() < floor) releaseMember(level, formation, id);
+        }
+        for (Mob mob : level.getEntitiesOfClass(Mob.class, new AABB(formation.pivot).inflate(WAITING_RADIUS, 3.0D, WAITING_RADIUS),
+                candidate -> candidate.isAlive() && !candidate.noPhysics && isEligible(candidate))) {
+            Path path = mob.getNavigation().getPath();
+            if (path == null || path.isDone()) continue;
+            int end = Math.min(path.getNodeCount(), path.getNextNodeIndex() + 3);
+            for (int index = path.getNextNodeIndex(); index < end; index++) {
+                if (path.getNode(index).y > floor) continue;
+                mob.getNavigation().stop();
+                mob.setDeltaMovement(0.0D, mob.getDeltaMovement().y, 0.0D);
+                break;
+            }
+        }
+    }
+
+    /** The bodies of any bridge hold on to each other. Without this they would seem to walk whenever the bridge moves them. */
+    private static void poseBodies(ServerLevel level, Formation formation) {
+        int placed = Math.min(formation.members.size(),
+                formation.assembledSlots + (formation.activeMemberSuctionEngaged ? 1 : 0));
+        formation.mound.posePillar(level, List.copyOf(formation.members.subList(0, placed)), formation.plan.forward());
+    }
+
+    private static List<Mob> spareMobs(ServerLevel level, PerLevelState state, Formation formation) {
+        List<Mob> spare = new ArrayList<>();
+        for (UUID id : formation.localRoster) {
+            Mob mob = getMob(level, id);
+            if (mob != null && mob.isAlive() && !mob.isRemoved() && !id.equals(formation.plannerId) && !mob.isPassenger()
+                    && !state.mobOwners.containsKey(id) && !isControlled(mob)) spare.add(mob);
+        }
+        Vec3 pivot = Vec3.atBottomCenterOf(formation.pivot);
+        spare.sort(Comparator.comparingDouble(mob -> mob.distanceToSqr(pivot)));
+        return spare;
+    }
+
+    /** The middle of the pillar, at a height measured while it stood upright, after it has leaned over by this much. */
+    private static Vec3 pillarAt(Formation formation, double height, double progress) {
+        double layer = Mth.clamp(height / formationLayerSpacing(formation), 0.0D, formation.layerCount - 1.0D);
+        int below = Math.min((int) layer, Math.max(0, formation.layerCount - 2));
+        int above = Math.min(below + 1, formation.layerCount - 1);
+        return layerMiddle(formation, below, progress).lerp(layerMiddle(formation, above, progress), layer - below);
+    }
+
+    private static Vec3 layerMiddle(Formation formation, int layer, double progress) {
+        int first = layer * formation.columnCount;
+        return formationSlotPosition(formation, first, progress)
+                .lerp(formationSlotPosition(formation, first + formation.columnCount - 1, progress), 0.5D);
     }
 
     private static void enqueueFormation(PerLevelState state, UUID formationId) {
@@ -3840,10 +4317,22 @@ public final class LivingWallCoordinator {
             Formation first = component.get(firstIndex);
             for (int secondIndex = firstIndex + 1; secondIndex < component.size(); secondIndex++) {
                 Formation second = component.get(secondIndex);
-                if (samePivotCorridor(first, second)) return true;
+                    if (samePivotCorridor(first, second)
+                        || sameThreatAreaForContention(first.request == null ? null : first.request.threatDestination(),
+                        first.pivot, second.request == null ? null : second.request.threatDestination(), second.pivot)
+                            || Objects.equals(first.target, second.target)
+                            && horizontalDistanceSqr(first.pivot, second.pivot)
+                            <= CONTENTION_RADIUS * CONTENTION_RADIUS) return true;
             }
         }
         return false;
+    }
+
+    static boolean sameThreatAreaForContention(BlockPos firstThreat, BlockPos firstPivot,
+                                               BlockPos secondThreat, BlockPos secondPivot) {
+        return firstThreat != null && secondThreat != null && firstPivot != null && secondPivot != null
+                && horizontalDistanceSqr(firstThreat, secondThreat) <= CONTENTION_RADIUS * CONTENTION_RADIUS
+                && horizontalDistanceSqr(firstPivot, secondPivot) <= CONTENTION_RADIUS * CONTENTION_RADIUS;
     }
 
     private static Formation overlappingPlannerFormation(PerLevelState state, Formation candidate) {
@@ -3958,6 +4447,7 @@ public final class LivingWallCoordinator {
         workers.addAll(loser.members);
         workers.addAll(loser.pendingBuilderIds);
         workers.addAll(loser.ticketGoals.keySet());
+        workers.addAll(loser.supplementalRecruitmentIds);
         releaseFormation(level, loser);
         loser.collapsed = true;
         state.formations.remove(loser.id);
@@ -3971,8 +4461,14 @@ public final class LivingWallCoordinator {
                 winner.localRoster.add(id);
                 winner.transferredWorkerIds.add(id);
             }
+        } else if (winner.committedExecution != null) {
+            int accepted = addSupplementalRecruitmentWorkers(level, winner, workers, true);
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] contention_workers_queued bridge={} loser={} offered={} accepted={} supplemental={} reason=committed_winner",
+                        winner.id, loser.id, workers.size(), accepted, winner.supplementalRecruitmentIds.size());
+            }
         } else if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] contention_transfer_deferred bridge={} loser={} workers={} reason=winner_roster_frozen",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] contention_transfer_deferred bridge={} loser={} workers={} reason=winner_roster_frozen",
                     winner.id, loser.id, workers.size());
         }
         logFormationState(level, winner, now, "contention_won");
@@ -4017,6 +4513,7 @@ public final class LivingWallCoordinator {
                 .sorted(Comparator.comparing(mob -> mob.getUUID().toString())).toList();
         formation.localRoster.clear();
         for (Mob mob : compatible) formation.localRoster.add(mob.getUUID());
+        formation.piledUp = LivingWallConfig.PILE_UP_AROUND_PILLAR.get();
         formation.traversalWitness = createTraversalWitness(formation, compatible);
         if (formation.intentToken != null) formation.intentToken.traversalWitness = copyTraversalWitness(formation.traversalWitness);
         return formation;
@@ -4063,6 +4560,8 @@ public final class LivingWallCoordinator {
         SafeBaseNavigationReservation reservation = formation.safeBaseNavigation.get(mob.getUUID());
         if (reservation == null) {
             com.example.soundattract.component.LivingBridgeEntityData.get(mob).remove("livingBridgeSafeBaseRouteActive");
+            formation.pendingSafeBaseReplans.remove(mob.getUUID());
+            formation.terminalSafeBaseFailures.add(mob.getUUID());
             holdSafeBaseNavigation(mob);
             return false;
         }
@@ -4191,6 +4690,11 @@ public final class LivingWallCoordinator {
         if (!safeBaseReservationBoundToBuilder(level, mob, formation, reservation)) {
             return new LivingBridgeSafeBaseRoute.Result(LivingBridgeSafeBaseRoute.Rejection.CERTIFICATE_INVALID, null);
         }
+        return safeBaseGroundSweepResult(level, mob, from, to);
+    }
+
+    private static LivingBridgeSafeBaseRoute.Result safeBaseGroundSweepResult(ServerLevel level, Mob mob,
+                                                                              Vec3 from, Vec3 to) {
         Vec3 delta = to.subtract(from);
         int subdivisions = LivingBridgeSafeBaseRoute.subdivisions(delta.length());
         if (subdivisions > LivingBridgeSafeBaseRoute.MAX_SWEEP_SUBDIVISIONS) {
@@ -4200,8 +4704,12 @@ public final class LivingWallCoordinator {
         for (int sample = 0; sample <= subdivisions; sample++) {
             Vec3 position = from.lerp(to, sample / (double) subdivisions);
             AABB body = mob.getDimensions(mob.getPose()).makeBoundingBox(position);
-            LivingBridgeSafeBaseRoute.Result footing = safeBaseFootingResult(level, BlockPos.containing(position));
-            if (!footing.safe()) return footing;
+            BlockPos feet = BlockPos.containing(position);
+            LivingBridgeSafeBaseRoute.Result footing = safeBaseFootingResult(level, feet);
+            boolean dryFootprintSupport = footing.rejection() == LivingBridgeSafeBaseRoute.Rejection.UNSUPPORTED
+                    && feet.below().equals(footing.firstUnsafeCell()) && level.isEmptyBlock(footing.firstUnsafeCell())
+                    && hasTerrainFootprintSupport(level, position, body.getXsize() * 0.5D, true);
+            if (!footing.safe() && !dryFootprintSupport) return footing;
             LivingBridgeSafeBaseRoute.Result sweep = structuralSweepResult(level, mob, body);
             if (!sweep.safe()) return sweep;
         }
@@ -4211,8 +4719,9 @@ public final class LivingWallCoordinator {
     private static void logSafeBaseRouteOutcome(ServerLevel level, Formation formation, Mob mob,
                                                  SafeBaseNavigationReservation reservation, String phase,
                                                  LivingBridgeSafeBaseRoute.Result result) {
-        if (level == null || formation == null || mob == null || reservation == null || result == null) return;
-        SoundAttractMod.LOGGER.info("[LivingBridgeSafeBaseRoute] outcome dimension={} formation={} owner={} phase={} revision={} rejection={} firstUnsafeCell={} staging={}",
+        if (level == null || formation == null || mob == null || reservation == null || result == null
+                || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) return;
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingBridgeSafeBaseRoute] outcome dimension={} formation={} owner={} phase={} revision={} rejection={} firstUnsafeCell={} staging={}",
                 level.dimension().location(), formation.id, mob.getUUID(), phase, reservation.routeRevision(),
                 result.rejection(), result.firstUnsafeCell(), reservation.staging());
     }
@@ -4232,6 +4741,9 @@ public final class LivingWallCoordinator {
             worldFingerprint = worldFingerprint == null ? "" : worldFingerprint;
         }
 
+    }
+
+    private record SafeBaseRouteSearch(SafeBaseNavigationReservation reservation, boolean deferred) {
     }
 
     private static boolean safeBaseBuilderAuthorization(ServerLevel level, Mob mob, Formation formation,
@@ -4279,6 +4791,11 @@ public final class LivingWallCoordinator {
         StructuralApproachReservation {
             corridor = List.copyOf(corridor);
         }
+    }
+
+    private static int countBuilders(ServerLevel level, BlockPos pivot) {
+        AABB area = new AABB(pivot).inflate(ACTIVE_ASSEMBLY_MAX_RECRUITMENT_DISTANCE);
+        return level.getEntitiesOfClass(Mob.class, area, mob -> mob.isAlive() && isEligible(mob) && !isControlled(mob)).size();
     }
 
     private static PotentialSupplySnapshot potentialSupplySnapshot(ServerLevel level, Mob leader,
@@ -4358,7 +4875,7 @@ public final class LivingWallCoordinator {
                                            int configuredLimit, int effectiveLimit, int upperBound, String outcome) {
         if (level == null || formation == null || snapshot == null || SoundAttractConfig.COMMON == null
                 || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)) return;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] potential_supply outcome={} pivot={} scenario={} required={} configured_limit={} effective_limit={} discovered={} nearby_union={} eligible_alive={} unclaimed={} geometry_compatible={} path_free_potential={} potential_supply_upper_bound={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] potential_supply outcome={} pivot={} scenario={} required={} configured_limit={} effective_limit={} discovered={} nearby_union={} eligible_alive={} unclaimed={} geometry_compatible={} path_free_potential={} potential_supply_upper_bound={}",
                 outcome, formation.pivot, formation.plan == null ? null : formation.plan.scenario(),
                 formation.requiredBodies, configuredLimit, effectiveLimit, snapshot.discovered(), snapshot.nearbyUnion(),
                 snapshot.eligibleAlive(), snapshot.unclaimed(), snapshot.geometryCompatible(),
@@ -4409,7 +4926,7 @@ public final class LivingWallCoordinator {
                 BlockState pivotState = level.getBlockState(pivot);
                 BlockState aboveState = level.getBlockState(pivot.above());
                 BlockState supportState = level.getBlockState(pivot.below());
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] pivot_not_safe_site_detail pivot={} loaded={} aboveLoaded={} belowLoaded={} unsafeColumn={} supportStable={} pivotClear={} aboveClear={} pivotState={} aboveState={} supportState={}",
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] pivot_not_safe_site_detail pivot={} loaded={} aboveLoaded={} belowLoaded={} unsafeColumn={} supportStable={} pivotClear={} aboveClear={} pivotState={} aboveState={} supportState={}",
                         pivot, level.isLoaded(pivot), level.isLoaded(pivot.above()), level.isLoaded(pivot.below()),
                         isUnsafeColumn(level, pivot), hasStableSupport(level, pivot.below(), supportState),
                         pivotState.getCollisionShape(level, pivot).isEmpty(),
@@ -4448,7 +4965,7 @@ public final class LivingWallCoordinator {
         if (!snapshotAdmissible(level, request, now)) {
             recordBuildGate(diagnostics, "snapshot_invalid");
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)) {
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] snapshot_invalid_detail reason={} now={} requestExpiresAt={} scanExpiresAt={} snapshot={} evidenceAnchor={} threat={} selectedAnchor={}",
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] snapshot_invalid_detail reason={} now={} requestExpiresAt={} scanExpiresAt={} snapshot={} evidenceAnchor={} threat={} selectedAnchor={}",
                         snapshotAdmissionReason(level, request, now), now, request.expiresAt(), request.scanExpiresAt(),
                         request.snapshot() == null ? null : request.snapshot().identity(),
                         evidence.anchor(), threatDestination, selectedAnchor);
@@ -4481,7 +4998,7 @@ public final class LivingWallCoordinator {
         }
         BodyGeometry geometry = geometryFor(leader);
         ConstructionObservation observation = request.observation();
-        int planningCapacity = Math.max(MINIMUM_MEMBERS, LivingWallConfig.MAX_BODIES.get());
+        int planningCapacity = Math.max(MINIMUM_MEMBERS, countBuilders(level, pivot));
         SitePlan plan = planConstruction(level, pivot, profile.anchor(), threatDestination, 2, request, evidence, geometry, observation);
         if (plan == null) {
             recordBuildGate(diagnostics, "two_column_plan_null");
@@ -4522,13 +5039,13 @@ public final class LivingWallCoordinator {
             if (!acceptedPlanMatchesRequest(level, candidate, request)) {
                 recordBuildGate(diagnostics, "candidate_frame_invalid");
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)) {
-                    SoundAttractMod.LOGGER.info("[LivingWallCoordinator] candidate_frame_invalid_detail pivot={} planAnchor={} requestAnchor={} planScenario={} evidenceScenario={} planCorridor={} requestCorridor={} planSpanEnd={} evidenceInvasion={} threat={} hazards={} planHazards={}",
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] candidate_frame_invalid_detail pivot={} planAnchor={} requestAnchor={} planScenario={} evidenceScenario={} planCorridor={} requestCorridor={} planSpanEnd={} evidenceInvasion={} threat={} hazards={} planHazards={}",
                             candidate.pivot(), candidate.anchor(), request.selectedAnchor(), candidate.scenario(),
                             request.evidence().scenario(), candidate.corridor() == null ? null : candidate.corridor().corridorId(),
                             request.corridor() == null ? null : request.corridor().corridorId(), candidate.spanEnd(),
                             evidenceInvasionSurface(request.evidence()), request.threatDestination(),
                             request.evidence().hazardCells().size(), candidate.hazardCells().size());
-                    SoundAttractMod.LOGGER.info("[LivingWallCoordinator] candidate_frame_tactical_detail profileEvidence={} anchorGoal={} spanInvasion={} corridorEvidence={} threatFacingAnchor={} threatFacingSpan={} endCloser={} wallProjection={} spanProjection={} support={} wallFace={} rawHazards={} hazardsCanonical={}",
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] candidate_frame_tactical_detail profileEvidence={} anchorGoal={} spanInvasion={} corridorEvidence={} threatFacingAnchor={} threatFacingSpan={} endCloser={} wallProjection={} spanProjection={} support={} wallFace={} rawHazards={} hazardsCanonical={}",
                             hasProfileCorridorEvidence(request.evidence()),
                             Objects.equals(candidate.anchor(), tacticalGoalForEvidence(request.evidence())),
                             Objects.equals(candidate.spanEnd(), evidenceInvasionSurface(request.evidence())),
@@ -4539,7 +5056,7 @@ public final class LivingWallCoordinator {
                             WallProfileScanner.threatProgressProjection(candidate.pivot(), request.evidence().wallFace(), request.threatDestination()),
                             WallProfileScanner.threatProgressProjection(candidate.pivot(), evidenceInvasionSurface(request.evidence()), request.threatDestination()),
                             request.evidence().supportCell(), request.evidence().wallFace(), request.evidence().hazardCells(), canonicalHazardCells(request.evidence().hazardCells(), candidate.pivot(), candidate.anchor()).size());
-                    SoundAttractMod.LOGGER.info("[LivingWallCoordinator] candidate_frame_utility_detail planHazardsEqual={} requestAdmission={} supportProjection={} wallProjection={} spanProjection={} pivotDistance={} spanDistance={}",
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] candidate_frame_utility_detail planHazardsEqual={} requestAdmission={} supportProjection={} wallProjection={} spanProjection={} pivotDistance={} spanDistance={}",
                             canonicalHazardCells(request.evidence().hazardCells(), candidate.pivot(), candidate.anchor()).equals(candidate.hazardCells()),
                             requestEvidenceAdmissionReason(level, candidate.pivot(), request),
                             WallProfileScanner.threatProgressProjection(candidate.pivot(), request.evidence().supportCell(), request.threatDestination()),
@@ -4548,11 +5065,11 @@ public final class LivingWallCoordinator {
                             horizontalDistanceSqr(candidate.pivot(), request.threatDestination()),
                             horizontalDistanceSqr(candidate.spanEnd(), request.threatDestination()));
                     Vec3 expectedForward = candidate.corridor().traversalForward();
-                    SoundAttractMod.LOGGER.info("[LivingWallCoordinator] candidate_frame_forward_detail planForward={} expectedForward={} scenario={} anchor={} spanEnd={}",
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] candidate_frame_forward_detail planForward={} expectedForward={} scenario={} anchor={} spanEnd={}",
                             candidate.forward(), expectedForward, candidate.scenario(), candidate.anchor(), candidate.spanEnd());
                     Vec3 rawExpected = Vec3.atBottomCenterOf(candidate.spanEnd()).subtract(Vec3.atBottomCenterOf(candidate.pivot()));
                     double rawLength = Math.sqrt(rawExpected.x * rawExpected.x + rawExpected.z * rawExpected.z);
-                    SoundAttractMod.LOGGER.info("[LivingWallCoordinator] candidate_frame_final_detail corridor={} admission={} scenario={} hazards={} committed={} forward={} utility={}",
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] candidate_frame_final_detail corridor={} admission={} scenario={} hazards={} committed={} forward={} utility={}",
                             candidate.corridor() != null && request.corridor() != null && Objects.equals(candidate.corridor().corridorId(), request.corridor().corridorId()),
                             requestEvidenceAdmissionReason(level, candidate.pivot(), request) == null,
                             candidate.scenario() == scenarioFromEvidence(request.evidence(), hazardsWithinTransition(request.evidence().hazardCells(), candidate.pivot(), candidate.anchor())),
@@ -4595,7 +5112,7 @@ public final class LivingWallCoordinator {
             ClearanceBlockage candidateBlockage = findFormationBlockage(level, formation, geometry);
             if (candidateBlockage != null) {
                 if (tryRepairScanAdmission(level, formation, geometry, leader, candidateBlockage, admissionBudget)) {
-                    SoundAttractMod.LOGGER.info("[LivingWallCoordinator] route_repair_selected phase=SCAN bridge={} blocker={} slot={} validations={} offsets={} deflections={}",
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] route_repair_selected phase=SCAN bridge={} blocker={} slot={} validations={} offsets={} deflections={}",
                             formation.id, candidateBlockage.blocker(), candidateBlockage.slot(),
                             admissionBudget.fullFormationValidations, admissionBudget.sourceOffsetEvaluations,
                             admissionBudget.deflectionCandidateEvaluations);
@@ -4939,7 +5456,7 @@ public final class LivingWallCoordinator {
             return null;
         }
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] corridor_ordering_detail pivot={} scenario={} takeoff={} landing={} egress={} tacticalGoal={} centerlineSize={} takeoffIndex={} landingIndex={} egressIndex={} hazards={} evidenceEdge={} evidenceLanding={} evidenceInvasion={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] corridor_ordering_detail pivot={} scenario={} takeoff={} landing={} egress={} tacticalGoal={} centerlineSize={} takeoffIndex={} landingIndex={} egressIndex={} hazards={} evidenceEdge={} evidenceLanding={} evidenceInvasion={}",
                     corridor.pivot(), scenario, corridor.takeoffFeet(), corridor.bridgeLandingFeet(), corridor.egressFeet(),
                     corridor.tacticalGoal(), corridor.centerlineCells().size(),
                     exactCenterlineIndex(corridor.centerlineCells(), corridor.takeoffFeet()),
@@ -4981,7 +5498,7 @@ public final class LivingWallCoordinator {
             return;
         }
         CanonicalFeetCorridor corridor = request.corridor();
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] canonical_admission_gate anchor={} buildPivot={} takeoff={} requestCorridorId={} routeCorridorId={} planCorridorId={} scenario={} result={} reason={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] canonical_admission_gate anchor={} buildPivot={} takeoff={} requestCorridorId={} routeCorridorId={} planCorridorId={} scenario={} result={} reason={}",
                 request.selectedAnchor(), buildPivot, corridor.takeoffFeet(), corridor.corridorId(),
                 request.routeEvidence() == null ? null : "source_to_intake",
                 plan == null || plan.corridor() == null ? null : plan.corridor().corridorId(),
@@ -5008,6 +5525,8 @@ public final class LivingWallCoordinator {
         int sourceY = Math.floorDiv(pivot.getY(), 4);
         int sourceZ = Math.floorDiv(pivot.getZ(), 4);
         state.targetScans.entrySet().removeIf(entry -> entry.getKey().sourceX() == sourceX
+                && entry.getKey().sourceY() == sourceY && entry.getKey().sourceZ() == sourceZ);
+        state.safeThreatRoutes.entrySet().removeIf(entry -> entry.getKey().sourceX() == sourceX
                 && entry.getKey().sourceY() == sourceY && entry.getKey().sourceZ() == sourceZ);
     }
 
@@ -5057,8 +5576,125 @@ public final class LivingWallCoordinator {
         trimLocalRoster(level, formation);
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)
                 && formation.localRoster.size() != before) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Bridge {} roster_refresh before={} after={} phase={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Bridge {} roster_refresh before={} after={} phase={}",
                     formation.id, before, formation.localRoster.size(), formation.phase);
+        }
+    }
+
+    private static int addSupplementalRecruitmentWorkers(ServerLevel level, Formation formation,
+                                                          Iterable<UUID> candidates, boolean transferred) {
+        if (level == null || formation == null || candidates == null || formation.committedExecution == null
+                || formation.traversalWitness == null) return 0;
+        int added = 0;
+        PerLevelState state = state(level);
+        Vec3 pivot = Vec3.atBottomCenterOf(formation.pivot);
+        double maxDistanceSqr = ACTIVE_ASSEMBLY_MAX_RECRUITMENT_DISTANCE
+                * ACTIVE_ASSEMBLY_MAX_RECRUITMENT_DISTANCE;
+        double witnessMaxWidth = formation.traversalWitness.maxWidth();
+        double witnessMaxHeight = formation.traversalWitness.maxHeight();
+        for (UUID id : candidates) {
+            if (formation.supplementalRecruitmentIds.size() >= MAX_SCAN_CANDIDATES) break;
+            if (id == null || formation.localRoster.contains(id) || formation.members.contains(id)
+                    || formation.pendingBuilderIds.contains(id) || formation.ticketGoals.containsKey(id)) continue;
+            Mob mob = getMob(level, id);
+            if (!isSupplementalCandidateEligible(level, formation, mob, pivot, maxDistanceSqr,
+                    witnessMaxWidth, witnessMaxHeight, true)) continue;
+            UUID owner = state.mobOwners.get(id);
+            if (owner != null && !formation.id.equals(owner)) continue;
+            if (formation.supplementalRecruitmentIds.add(id)) {
+                added++;
+                if (transferred) formation.transferredWorkerIds.add(id);
+            }
+        }
+        return added;
+    }
+
+    private static boolean isSupplementalCandidateEligible(ServerLevel level, Formation formation, Mob mob,
+                                                            Vec3 pivot, double maxDistanceSqr,
+                                                            double witnessMaxWidth, double witnessMaxHeight,
+                                                            boolean rejectControlled) {
+        if (level == null || formation == null || mob == null || !mob.isAlive() || mob.isRemoved()
+                || !isEligible(mob) || rejectControlled && isControlled(mob)
+                || mob.distanceToSqr(pivot) > maxDistanceSqr || isBeyondAnchor(formation, mob)
+                || formation.terminalSafeBaseFailures.contains(mob.getUUID())
+                || formation.recruitmentBlacklist.containsKey(mob.getUUID())
+                || !fitsCommittedWitness(mob, formation, witnessMaxWidth, witnessMaxHeight)) return false;
+        PerLevelState state = state(level);
+        return !state.pendingDurableRecoveryIds.contains(mob.getUUID())
+                && !mustPreserveDurableRouteOwner(level, mob);
+    }
+
+    private static boolean fitsCommittedWitness(Mob mob, Formation formation,
+                                                 double witnessMaxWidth, double witnessMaxHeight) {
+        if (mob == null || formation == null || formation.traversalWitness == null
+                || !compatibleGeometry(mob, formation)) return false;
+        return mob.getBbWidth() <= witnessMaxWidth && mob.getBbHeight() <= witnessMaxHeight;
+    }
+
+    private static int activeRecruitmentWorkersNotYetPlaced(Formation formation) {
+        if (formation == null) return 0;
+        int active = 0;
+        for (Map.Entry<UUID, MobTicket> entry : formation.mobTickets.entrySet()) {
+            UUID id = entry.getKey();
+            MobTicket ticket = entry.getValue();
+            if (id == null || ticket == null || formation.members.contains(id)
+                    || formation.pendingBuilderIds.contains(id)
+                    || !countsAsActiveRecruitmentTicket(ticket.state, formation.committedFoundationIds.contains(id))) continue;
+            active++;
+        }
+        return active;
+    }
+
+    private static void refreshSupplementalRecruitmentRoster(ServerLevel level, Formation formation,
+                                                              Mob leader, long now) {
+        if (level == null || formation == null || formation.phase != Phase.ASSEMBLE
+                || formation.committedExecution == null || formation.traversalWitness == null
+                || formation.members.size() + formation.pendingBuilderIds.size()
+                + activeRecruitmentWorkersNotYetPlaced(formation) >= formation.requiredBodies) return;
+        PerLevelState state = state(level);
+        if (state.rosterRefreshesRemaining <= 0 || formation.lastSupplementalRecruitmentRefreshTick >= 0L
+                && now - formation.lastSupplementalRecruitmentRefreshTick < ROSTER_REFRESH_INTERVAL_TICKS) return;
+        state.rosterRefreshesRemaining--;
+        formation.lastSupplementalRecruitmentRefreshTick = now;
+        double radius = ACTIVE_ASSEMBLY_MAX_RECRUITMENT_DISTANCE;
+        double maxDistanceSqr = radius * radius;
+        Vec3 pivot = Vec3.atBottomCenterOf(formation.pivot);
+        double witnessMaxWidth = formation.traversalWitness.maxWidth();
+        double witnessMaxHeight = formation.traversalWitness.maxHeight();
+        formation.supplementalRecruitmentIds.removeIf(id -> {
+            if (formation.members.contains(id) || formation.pendingBuilderIds.contains(id)
+                    || formation.terminalSafeBaseFailures.contains(id)
+                    || formation.recruitmentBlacklist.containsKey(id)) return true;
+            Mob mob = getMob(level, id);
+            UUID owner = state.mobOwners.get(id);
+            boolean assigned = formation.ticketGoals.containsKey(id)
+                    || formation.candidateHoldingGoals.containsKey(id)
+                    || formation.members.contains(id) || formation.pendingBuilderIds.contains(id);
+            return !isSupplementalCandidateEligible(level, formation, mob, pivot, maxDistanceSqr,
+                    witnessMaxWidth, witnessMaxHeight, !assigned)
+                    || owner != null && !formation.id.equals(owner);
+        });
+        AABB area = new AABB(pivot, pivot).inflate(radius, LivingWallConfig.MAX_HEIGHT.get() + 2.0D, radius);
+        List<Mob> nearby = level.getEntitiesOfClass(Mob.class, area,
+                mob -> mob != leader && mob.isAlive() && !mob.isRemoved() && isEligible(mob)
+                        && !isControlled(mob) && !formation.localRoster.contains(mob.getUUID())
+                        && !formation.supplementalRecruitmentIds.contains(mob.getUUID()));
+        nearby.removeIf(mob -> !isSupplementalCandidateEligible(level, formation, mob, pivot, maxDistanceSqr,
+                witnessMaxWidth, witnessMaxHeight, true)
+                || state.mobOwners.containsKey(mob.getUUID())
+                && !formation.id.equals(state.mobOwners.get(mob.getUUID())));
+        nearby.sort(Comparator.comparingDouble((Mob mob) -> mob.distanceToSqr(pivot))
+                .thenComparing(mob -> mob.getUUID().toString()));
+        List<UUID> discovered = new ArrayList<>(Math.min(nearby.size(), MAX_SCAN_CANDIDATES));
+        for (Mob mob : nearby) {
+            if (discovered.size() >= MAX_SCAN_CANDIDATES) break;
+            discovered.add(mob.getUUID());
+        }
+        int added = addSupplementalRecruitmentWorkers(level, formation, discovered, false);
+        if (added > 0 && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] supplemental_recruitment_scan bridge={} added={} roster={} members={} pending={} required={} tick={}",
+                    formation.id, added, formation.supplementalRecruitmentIds.size(), formation.members.size(),
+                    formation.pendingBuilderIds.size(), formation.requiredBodies, now);
         }
     }
 
@@ -5119,7 +5755,81 @@ public final class LivingWallCoordinator {
                 && geometry.height() + CONTACT_EPSILON >= formation.minimumHeight;
     }
 
+    /**
+     * What the planner already found out about each block. One scan asks the same questions about the same blocks
+     * thousands of times and nothing in the world changes while it runs, so it only lives as long as the scan.
+     */
+    private static final class TerrainMemo {
+        private static final int SAFE_LANDING = 0;
+        private static final int PASSABLE_EGRESS = 2;
+        private static final int DROP_HAZARD = 4;
+        private static final int SHEER_FACE = 6;
+        private static final int LANDING_AND_EGRESS = 24;
+        private static final int STANDABLE = 42;
+
+        private final ServerLevel level;
+        private final Thread thread = Thread.currentThread();
+        private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap answers =
+                new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap(1024);
+        /** For stretches of 64 blocks of a column: which are known, and which of those are landings. */
+        private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<long[]> landings =
+                new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+        private BlockPos landingsFrom;
+
+        private TerrainMemo(ServerLevel level) {
+            this.level = level;
+        }
+
+        private long[] landings(BlockPos pivot, int x, int stretch, int z, int faceDx, int faceDz) {
+            if (!pivot.equals(landingsFrom)) {
+                landings.clear();
+                landingsFrom = pivot.immutable();
+            }
+            return landings.computeIfAbsent(BlockPos.asLong(x, stretch * 9 + (faceDx + 1) * 3 + faceDz + 1, z), key -> new long[2]);
+        }
+
+        private static int towards(int question, int dx, int dz) {
+            return question + 2 * ((Integer.signum(dx) + 1) * 3 + Integer.signum(dz) + 1);
+        }
+    }
+
+    private static volatile TerrainMemo terrainMemo;
+
+    private static TerrainMemo terrainMemo(ServerLevel level) {
+        TerrainMemo memo = terrainMemo;
+        return memo != null && memo.level == level && memo.thread == Thread.currentThread() ? memo : null;
+    }
+
+    private static boolean isStandable(ServerLevel level, BlockPos feet, int dx, int dz) {
+        BlockPos head = feet.above();
+        BlockPos support = feet.below();
+        return level.isLoaded(feet) && level.isLoaded(head) && level.isLoaded(support)
+                && level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()
+                && level.getBlockState(head).getCollisionShape(level, head).isEmpty()
+                && hasStableSupport(level, support, level.getBlockState(support));
+    }
+
+    @FunctionalInterface
+    private interface TerrainQuestion {
+        boolean ask(ServerLevel level, BlockPos pos, int dx, int dz);
+    }
+
+    private static boolean remembered(ServerLevel level, BlockPos pos, int bit, int dx, int dz, TerrainQuestion question) {
+        TerrainMemo memo = terrainMemo(level);
+        if (memo == null) return question.ask(level, pos, dx, dz);
+        long key = pos.asLong();
+        long known = memo.answers.get(key);
+        if ((known >>> bit & 1L) != 0L) return (known >>> bit + 1 & 1L) != 0L;
+        boolean answer = question.ask(level, pos, dx, dz);
+        memo.answers.put(key, memo.answers.get(key) | (answer ? 3L : 1L) << bit);
+        return answer;
+    }
+
     private static boolean isSafeLanding(ServerLevel level, BlockPos anchor) {
+        return remembered(level, anchor, TerrainMemo.SAFE_LANDING, 0, 0, LivingWallCoordinator::computeSafeLanding);
+    }
+
+    private static boolean computeSafeLanding(ServerLevel level, BlockPos anchor, int dx, int dz) {
         if (!level.isLoaded(anchor) || !level.isLoaded(anchor.above()) || !level.isLoaded(anchor.below())) return false;
         BlockState feet = level.getBlockState(anchor);
         BlockState head = level.getBlockState(anchor.above());
@@ -5130,15 +5840,118 @@ public final class LivingWallCoordinator {
         return feet.getFluidState().isEmpty() && support.getFluidState().isEmpty()
                 && feetPassable
                 && head.getCollisionShape(level, anchor.above()).isEmpty()
-                && hasStableSupport(level, anchor.below(), support);
+                && hasStableSupport(level, anchor.below(), support)
+                && !reachesIntoCellAbove(level, anchor.below(), support);
+    }
+
+    /** Fences and walls are half a block higher than their cell: nobody stands at the foot of the cell above. */
+    private static boolean reachesIntoCellAbove(ServerLevel level, BlockPos pos, BlockState state) {
+        VoxelShape shape = state.getCollisionShape(level, pos);
+        return !shape.isEmpty() && shape.max(Direction.Axis.Y) > 1.0D + CONTACT_EPSILON;
+    }
+
+    /**
+     * Where the bridge to a landing ends. A fence or low wall along the edge would be in the way of the last body, so that
+     * one stops just outside, where its head is level with the top of the fence and whoever comes up steps over it.
+     */
+    private static BlockPos bridgeEndFor(ServerLevel level, BlockPos pivot, BlockPos landing) {
+        if (level == null || pivot == null || landing == null) return landing;
+        int dx = pivot.getX() - landing.getX();
+        int dz = pivot.getZ() - landing.getZ();
+        if (dx == 0 && dz == 0) return landing;
+        Direction outwards = Math.abs(dx) >= Math.abs(dz)
+                ? dx > 0 ? Direction.EAST : Direction.WEST
+                : dz > 0 ? Direction.SOUTH : Direction.NORTH;
+        BlockPos barrier = landing.relative(outwards);
+        BlockPos outside = barrier.relative(outwards);
+        return isLowBarrier(level, barrier) && isOpenSpace(level, outside, 3) ? outside : landing;
+    }
+
+    /** Further in, a bridge would have to pass through the fence: right behind it is the place to land. */
+    private static boolean isFartherBehindBarrier(ServerLevel level, BlockPos pivot, BlockPos landing) {
+        int dx = pivot.getX() - landing.getX();
+        int dz = pivot.getZ() - landing.getZ();
+        if (dx == 0 && dz == 0) return false;
+        Direction outwards = Math.abs(dx) >= Math.abs(dz)
+                ? dx > 0 ? Direction.EAST : Direction.WEST
+                : dz > 0 ? Direction.SOUTH : Direction.NORTH;
+        for (int step = 1; step <= FLOOR_REACH; step++) {
+            BlockPos cell = landing.relative(outwards, step);
+            if (isLowBarrier(level, cell)) return step > 1;
+            if (!isSafeLanding(level, cell)) return false;
+        }
+        return false;
+    }
+
+    /**
+     * Mobs that cannot get up to their target gather right below it, and from there the floor it stands on is in the way
+     * of every bridge. So start beside it: on open ground in front of one of the edges, the nearest first and then others.
+     */
+    private static BlockPos outFromUnder(ServerLevel level, BlockPos source, BlockPos threat, long now) {
+        int rise = threat.getY() - source.getY();
+        if (rise < 3 || rise > LivingWallConfig.MAX_HEIGHT.get() || !isCovered(level, source, threat.getY())) return source;
+        List<BlockPos> starts = new ArrayList<>();
+        for (Direction outwards : Direction.Plane.HORIZONTAL) {
+            for (int lateral = -1; lateral <= 1; lateral++) {
+                BlockPos inside = threat.relative(outwards.getClockWise(), lateral);
+                if (!isSafeLanding(level, inside)) continue;
+                for (int step = 1; step <= FLOOR_REACH; step++) {
+                    BlockPos cell = inside.relative(outwards, step);
+                    if (isLowBarrier(level, cell) || isSafeLanding(level, cell)) continue;
+                    if (!isOpenSpace(level, cell, 3)) break;
+                    for (int out = 1; out <= 2; out++) {
+                        BlockPos above = cell.relative(outwards, out);
+                        BlockPos ground = resolveLocalSafeSurface(level, above.getX(), above.getZ(), source.getY());
+                        if (ground != null && threat.getY() - ground.getY() >= 3 && isSafeSite(level, ground)
+                                && !isCovered(level, ground, threat.getY())) starts.add(ground);
+                    }
+                    break;
+                }
+            }
+        }
+        if (starts.isEmpty()) return source;
+        starts.sort(Comparator.comparingDouble((BlockPos start) -> start.distSqr(source)).thenComparing(BlockPos::compareTo));
+        return starts.get((int) (now / LivingBridgePositionPlan.WINDOW_TICKS % Math.min(starts.size(), 6)));
+    }
+
+    private static boolean isCovered(ServerLevel level, BlockPos feet, int height) {
+        for (int y = feet.getY() + 2; y <= height + 1; y++) {
+            BlockPos cell = new BlockPos(feet.getX(), y, feet.getZ());
+            if (level.isLoaded(cell) && !level.getBlockState(cell).getCollisionShape(level, cell).isEmpty()) return true;
+        }
+        return false;
+    }
+
+    private static boolean isLowBarrier(ServerLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) return false;
+        VoxelShape shape = level.getBlockState(pos).getCollisionShape(level, pos);
+        return !shape.isEmpty() && shape.max(Direction.Axis.Y) > 0.6D && isOpenSpace(level, pos.above(), 3);
+    }
+
+    private static boolean isOpenSpace(ServerLevel level, BlockPos pos, int height) {
+        for (int dy = 0; dy < height; dy++) {
+            BlockPos cell = pos.above(dy);
+            if (!level.isLoaded(cell) || !level.getBlockState(cell).getCollisionShape(level, cell).isEmpty()) return false;
+        }
+        return true;
     }
 
     private static boolean isSafeSite(ServerLevel level, BlockPos pos) {
         return level.isLoaded(pos) && level.isLoaded(pos.below()) && level.isLoaded(pos.above())
                 && !isUnsafeColumn(level, pos)
-                && hasStableSupport(level, pos.below(), level.getBlockState(pos.below()))
+                && hasStructuralSupport(level, pos.below(), level.getBlockState(pos.below()))
                 && level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()
                 && level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty();
+    }
+
+    private static boolean hasStructuralSupport(ServerLevel level, BlockPos pos, BlockState state) {
+        if (level == null || pos == null || state == null || !state.getFluidState().isEmpty()
+                || state.is(BlockTags.TRAPDOORS) || state.getBlock() instanceof TrapDoorBlock) return false;
+        VoxelShape shape = state.getCollisionShape(level, pos);
+        if (shape.isEmpty()) return false;
+        AABB bounds = shape.bounds();
+        return bounds.getXsize() >= 0.95D && bounds.getZsize() >= 0.95D
+                && bounds.minY <= 0.05D && bounds.maxY >= 0.95D;
     }
 
     private static boolean hasStableSupport(ServerLevel level, BlockPos pos, BlockState state) {
@@ -5152,6 +5965,7 @@ public final class LivingWallCoordinator {
 
     static boolean isReliableSupportShape(VoxelShape shape) {
         if (shape == null || shape.isEmpty()) return false;
+        if (shape == net.minecraft.world.phys.shapes.Shapes.block()) return true;
         AABB bounds = shape.bounds();
         if (bounds.getXsize() < 0.45D || bounds.getZsize() < 0.45D) return false;
         if (bounds.maxY < 0.45D) return false;
@@ -5274,7 +6088,7 @@ public final class LivingWallCoordinator {
             recordBuildGate(state(level), "site_rejected:corridor_unresolved:" + corridor.reason());
             countLocalRejection(localRejections, "corridor_unresolved:" + corridor.reason());
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)) {
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] site_rejected:corridor_unresolved reason={} pivot={} source={} edge={} landing={} invasion={} hazards={} captureTick={} scanGeneration={} requestRevision={}",
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] site_rejected:corridor_unresolved reason={} pivot={} source={} edge={} landing={} invasion={} hazards={} captureTick={} scanGeneration={} requestRevision={}",
                         corridor.reason(), pivot,
                         evidence.sourceApproachSurface(),
                         evidence.edgeCell(),
@@ -5457,6 +6271,12 @@ public final class LivingWallCoordinator {
 
     private static CanonicalFeetCorridor executableCorridor(ServerLevel level, CanonicalFeetCorridor canonical,
                                                             BodyGeometry geometry) {
+        return executableCorridor(level, canonical, geometry, null);
+    }
+
+    private static CanonicalFeetCorridor executableCorridor(ServerLevel level, CanonicalFeetCorridor canonical,
+                                                            BodyGeometry geometry,
+                                                            TargetLandingValidationCache scanCache) {
         if (canonical == null || geometry == null) return null;
         CorridorCacheKey cacheKey = new CorridorCacheKey(
                 level.dimension().location(), canonical.corridorId(),
@@ -5469,18 +6289,26 @@ public final class LivingWallCoordinator {
                 return cached.corridor();
             }
         }
-        List<BlockPos> first = LivingBridgeRouteSearch.findRoute(level, canonical.takeoffFeet(),
+        List<BlockPos> first = scanCache == null
+                ? LivingBridgeRouteSearch.findRoute(level, canonical.takeoffFeet(),
                 canonical.bridgeLandingFeet(), geometry.width(), geometry.height(),
-                LivingBridgeRouteSearch.MAX_NODE_BUDGET);
-        List<BlockPos> second = canonical.bridgeLandingFeet().equals(canonical.egressFeet())
+                LivingBridgeRouteSearch.MAX_NODE_BUDGET)
+                : scanCache.findRoute(level, canonical.takeoffFeet(), canonical.bridgeLandingFeet(),
+                geometry.width(), geometry.height());
+        List<BlockPos> second = first.isEmpty() ? List.of()
+                : canonical.bridgeLandingFeet().equals(canonical.egressFeet())
                 ? List.of(canonical.bridgeLandingFeet())
-                : LivingBridgeRouteSearch.findRoute(level, canonical.bridgeLandingFeet(), canonical.egressFeet(),
-                geometry.width(), geometry.height(), LivingBridgeRouteSearch.MAX_NODE_BUDGET);
+                : scanCache == null
+                ? LivingBridgeRouteSearch.findRoute(level, canonical.bridgeLandingFeet(), canonical.egressFeet(),
+                geometry.width(), geometry.height(), LivingBridgeRouteSearch.MAX_NODE_BUDGET)
+                : scanCache.findRoute(level, canonical.bridgeLandingFeet(), canonical.egressFeet(),
+                geometry.width(), geometry.height());
         if (first.isEmpty() || second.isEmpty()) {
             if (state != null) {
                 state.corridorCache.put(cacheKey, new CachedCorridor(null, level.getGameTime() + 20L));
             }
-            if (SoundAttractMod.LOGGER.isDebugEnabled()) {
+            if (SoundAttractMod.LOGGER.isDebugEnabled()
+                    && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
                 List<BlockPos> localSolids = new ArrayList<>();
                 BlockPos start = canonical.takeoffFeet();
                 for (int x = start.getX() - 1; x <= start.getX() + 1; x++) {
@@ -5491,14 +6319,10 @@ public final class LivingWallCoordinator {
                         }
                     }
                 }
-                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-                SoundAttractMod.LOGGER.debug("[LivingWallCoordinator] executable_corridor_unavailable start={} landing={} egress={} firstNodes={} secondNodes={} width={} height={}",
+                com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] executable_corridor_unavailable start={} landing={} egress={} firstNodes={} secondNodes={} width={} height={}",
                         canonical.takeoffFeet(), canonical.bridgeLandingFeet(), canonical.egressFeet(), first.size(), second.size(),
                         geometry.width(), geometry.height());
-                }
-                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-                    SoundAttractMod.LOGGER.debug("[LivingWallCoordinator] executable_corridor_local_solids cells={}", localSolids);
-                }
+                com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] executable_corridor_local_solids cells={}", localSolids);
                 List<BlockPos> endpointSolids = new ArrayList<>();
                 BlockPos landing = canonical.bridgeLandingFeet();
                 for (int x = landing.getX() - 1; x <= landing.getX() + 1; x++) {
@@ -5509,9 +6333,7 @@ public final class LivingWallCoordinator {
                         }
                     }
                 }
-                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-                    SoundAttractMod.LOGGER.debug("[LivingWallCoordinator] executable_corridor_endpoint_solids cells={}", endpointSolids);
-                }
+                com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] executable_corridor_endpoint_solids cells={}", endpointSolids);
             }
             return null;
         }
@@ -5666,12 +6488,12 @@ public final class LivingWallCoordinator {
                 for (int z = min.getZ(); z <= max.getZ(); z++) {
                     BlockPos cell = new BlockPos(x, y, z);
                     if (!level.isLoaded(cell)) {
-                        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] corridor_swept_blocked reason=UNLOADED cell={} start={} end={} scenario={}", cell, start, end, scenario);
+                        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] corridor_swept_blocked reason=UNLOADED cell={} start={} end={} scenario={}", cell, start, end, scenario);
                         return false;
                     }
                     BlockState state = level.getBlockState(cell);
                     if (state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)) {
-                        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] corridor_swept_blocked reason=LAVA cell={} start={} end={} scenario={}", cell, start, end, scenario);
+                        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] corridor_swept_blocked reason=LAVA cell={} start={} end={} scenario={}", cell, start, end, scenario);
                         return false;
                     }
                     VoxelShape shape = state.getCollisionShape(level, cell, CollisionContext.empty());
@@ -5687,7 +6509,7 @@ public final class LivingWallCoordinator {
                                     cell.getY() + box.maxY,
                                     cell.getZ() + box.maxZ + radius);
                             if (expanded.clip(start, end).isPresent()) {
-                                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] corridor_swept_blocked reason=COLLISION cell={} block={} start={} end={} scenario={}", cell, state, start, end, scenario);
+                                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] corridor_swept_blocked reason=COLLISION cell={} block={} start={} end={} scenario={}", cell, state, start, end, scenario);
                                 return false;
                             }
                         }
@@ -5736,9 +6558,7 @@ public final class LivingWallCoordinator {
                         horizontalStep, verticalStep)
                 : requiredStationsForRoute(pivot, candidate, scenario, horizontalStep, verticalStep, corridor);
         int bodyLimit = LivingWallConfig.MAX_BODIES.get();
-        int columns = scenario == ConstructionScenario.WALL_LEDGE || scenario == ConstructionScenario.DROP_TO_LEDGE || geometry.width() + CONTACT_EPSILON < MIN_COLUMN_WIDTH
-                ? chooseColumnCount(Integer.MAX_VALUE, stations, bodyLimit)
-                : chooseColumnCount(stations * FORMATION_COLUMNS, stations, bodyLimit);
+        int columns = columnsFor(scenario, geometry.width(), stations, bodyLimit, bodyLimit);
         int bodyCount = columns == 0 ? bodyLimit + 1 : stations * columns;
         int requiredCellCount = corridor.centerlineCells().size();
         int routePhaseCount = (int) corridor.phases().stream().filter(phase -> phase.endIndex() > phase.startIndex()).count();
@@ -5810,7 +6630,7 @@ public final class LivingWallCoordinator {
         boolean accepted = corridorMatch && admissionMatch && scenarioMatch && hazardListMatch
                 && committedCorridorMatch && forwardMatch && anchorProgress && spanProgress && utilityMatch;
         if (!accepted && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] candidate_frame_conjuncts corridor={} admission={} scenario={} hazards={} committed={} length={} forward={} anchorProgress={} spanProgress={} utility={} admissionReason={} canonicalHazards={} planHazards={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] candidate_frame_conjuncts corridor={} admission={} scenario={} hazards={} committed={} length={} forward={} anchorProgress={} spanProgress={} utility={} admissionReason={} canonicalHazards={} planHazards={}",
                     corridorMatch, admissionMatch, scenarioMatch, hazardListMatch, committedCorridorMatch,
                     lengthMatch, forwardMatch, anchorProgress, spanProgress, utilityMatch, admissionReason,
                     canonical, plan.hazardCells());
@@ -6039,7 +6859,7 @@ public final class LivingWallCoordinator {
             if (windows.size() >= PATH_SURVEY_QUOTA) break;
         }
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION) && windows.isEmpty()) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] intake_window_search pivot={} candidates={} unresolved={} elevation={} unsafe={} hazard={} side={} clear={} hazards={} assemblySlots={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] intake_window_search pivot={} candidates={} unresolved={} elevation={} unsafe={} hazard={} side={} clear={} hazards={} assemblySlots={}",
                     pivot, intakeWindowCandidates(pivot, forward).size(), unresolved, rejectedElevation, rejectedUnsafe,
                     rejectedHazard, rejectedSide, rejectedClear, hazards == null ? 0 : hazards.size(),
                     assemblySlots == null ? 0 : assemblySlots.size());
@@ -6164,7 +6984,7 @@ public final class LivingWallCoordinator {
         return Math.max(dx, dz) <= 2 && Math.abs(first.getY() - second.getY()) <= ROOT_ZONE_MAX_HEIGHT_SPREAD;
     }
 
-    private static int configOrDefault(net.minecraftforge.common.ForgeConfigSpec.IntValue value, int fallback) {
+    private static int configOrDefault(net.neoforged.neoforge.common.ModConfigSpec.IntValue value, int fallback) {
         try {
             return value == null ? fallback : value.get();
         } catch (IllegalStateException ignored) {
@@ -6172,7 +6992,7 @@ public final class LivingWallCoordinator {
         }
     }
 
-    private static double configOrDefault(net.minecraftforge.common.ForgeConfigSpec.DoubleValue value, double fallback) {
+    private static double configOrDefault(net.neoforged.neoforge.common.ModConfigSpec.DoubleValue value, double fallback) {
         try {
             return value == null ? fallback : value.get();
         } catch (IllegalStateException ignored) {
@@ -6216,39 +7036,36 @@ public final class LivingWallCoordinator {
 
     private static ConstructionScenario classifyScenario(ServerLevel level, BlockPos pivot, BlockPos anchor,
                                                          Set<BlockPos> hazards) {
-        return classifyCanonicalScenario(level, pivot, anchor, hazards);
+        return classifyCanonicalScenario(level, pivot, anchor);
     }
 
     private static boolean isSheerWallFace(ServerLevel level, BlockPos anchor, int dx, int dz) {
         if (level == null || anchor == null) return false;
+        return remembered(level, anchor, TerrainMemo.towards(TerrainMemo.SHEER_FACE, dx, dz), dx, dz,
+                LivingWallCoordinator::computeSheerWallFace);
+    }
+
+    private static boolean computeSheerWallFace(ServerLevel level, BlockPos anchor, int dx, int dz) {
         if (!level.isLoaded(anchor)) return false;
         BlockPos aboveTwo = anchor.above(2);
         if (level.isLoaded(aboveTwo) && !level.getBlockState(aboveTwo).getCollisionShape(level, aboveTwo).isEmpty()) return true;
         if (dx == 0 && dz == 0) return false;
-        boolean wallBlocked = false;
-        int[][] steps = (dx != 0 && dz != 0)
-                ? new int[][] {{dx, dz}, {dx, 0}, {0, dz}}
-                : new int[][] {{dx, dz}};
-        for (int[] step : steps) {
-            BlockPos forward = anchor.offset(step[0], 0, step[1]);
-            if (!level.isLoaded(forward) || !level.isLoaded(forward.above())) continue;
-            BlockState forwardFeet = level.getBlockState(forward);
-            BlockState forwardHead = level.getBlockState(forward.above());
-            if (!forwardFeet.getCollisionShape(level, forward).isEmpty()
-                    && !forwardHead.getCollisionShape(level, forward.above()).isEmpty()) {
-                wallBlocked = true;
-                break;
-            }
-        }
-        return wallBlocked;
+        return isBodyHighWall(level, anchor.offset(dx, 0, dz))
+                || dx != 0 && dz != 0 && (isBodyHighWall(level, anchor.offset(dx, 0, 0))
+                || isBodyHighWall(level, anchor.offset(0, 0, dz)));
     }
 
-    private static ConstructionScenario classifyCanonicalScenario(ServerLevel level, BlockPos pivot, BlockPos anchor,
-                                                         Set<BlockPos> hazards) {
+    private static boolean isBodyHighWall(ServerLevel level, BlockPos feet) {
+        BlockPos head = feet.above();
+        return level.isLoaded(feet) && level.isLoaded(head)
+                && !level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()
+                && !level.getBlockState(head).getCollisionShape(level, head).isEmpty();
+    }
+
+    private static ConstructionScenario classifyCanonicalScenario(ServerLevel level, BlockPos pivot, BlockPos anchor) {
         if (level == null || pivot == null || anchor == null) {
             return ConstructionScenario.NONE;
         }
-        boolean wallLedge = hasWallLedge(level, pivot, anchor);
         int verticalDelta = anchor.getY() - pivot.getY();
         double horizontalDist = horizontalDistance(pivot, anchor);
         double maxPillarTiltDist = configOrDefault(LivingWallConfig.MAX_PILLAR_TILT_DISTANCE, 6.25D);
@@ -6256,7 +7073,7 @@ public final class LivingWallCoordinator {
         int dx = Integer.compare(anchor.getX(), pivot.getX());
         int dz = Integer.compare(anchor.getZ(), pivot.getZ());
         boolean sheerWall = isSheerWallFace(level, anchor, dx, dz);
-        if (verticalDelta >= 2 && horizontalDist <= maxPillarTiltDist && (wallLedge || anchor.getY() - pivot.getY() >= 2)
+        if (verticalDelta >= 2 && horizontalDist <= maxPillarTiltDist
                 && !sheerWall && hasLandingAndEgress(level, anchor, pivot, anchor)) {
             if (hasBridgeNeed(level, pivot, anchor)) {
                 scenario = ConstructionScenario.WALL_LEDGE;
@@ -6340,9 +7157,14 @@ public final class LivingWallCoordinator {
 
     private static boolean hasLandingAndEgress(ServerLevel level, BlockPos landing, BlockPos pivot, BlockPos anchor) {
         if (level == null || landing == null || pivot == null || anchor == null) return false;
-        if (!isSafeLanding(level, landing)) return false;
         int dx = Integer.compare(anchor.getX(), pivot.getX());
         int dz = Integer.compare(anchor.getZ(), pivot.getZ());
+        return remembered(level, landing, TerrainMemo.towards(TerrainMemo.LANDING_AND_EGRESS, dx, dz), dx, dz,
+                LivingWallCoordinator::computeLandingAndEgress);
+    }
+
+    private static boolean computeLandingAndEgress(ServerLevel level, BlockPos landing, int dx, int dz) {
+        if (!isSafeLanding(level, landing)) return false;
         if (dx == 0 && dz == 0) return true;
         if (isPassableEgress(level, landing.offset(dx, 0, dz))) return true;
         if (isPassableEgress(level, landing.offset(dx, 1, dz))) return true;
@@ -6365,6 +7187,10 @@ public final class LivingWallCoordinator {
     }
 
     private static boolean isPassableEgress(ServerLevel level, BlockPos egress) {
+        return remembered(level, egress, TerrainMemo.PASSABLE_EGRESS, 0, 0, LivingWallCoordinator::computePassableEgress);
+    }
+
+    private static boolean computePassableEgress(ServerLevel level, BlockPos egress, int dx, int dz) {
         if (!level.isLoaded(egress) || !level.isLoaded(egress.above()) || !level.isLoaded(egress.below())) return false;
         BlockState feet = level.getBlockState(egress);
         BlockState head = level.getBlockState(egress.above());
@@ -6379,23 +7205,6 @@ public final class LivingWallCoordinator {
     }
 
     private static boolean isInvasionEndpoint(ServerLevel level, BlockPos pivot, BlockPos endpoint) {
-        if (level == null || pivot == null || endpoint == null) return false;
-        if (isSafeLanding(level, endpoint) && hasLandingAndEgress(level, endpoint, pivot, endpoint)) return true;
-        if (!level.isLoaded(endpoint) || !level.isLoaded(endpoint.above()) || !level.isLoaded(endpoint.below())) return false;
-        BlockState feet = level.getBlockState(endpoint);
-        BlockState head = level.getBlockState(endpoint.above());
-        BlockState below = level.getBlockState(endpoint.below());
-        boolean hasSupport = hasStableSupport(level, endpoint.below(), below)
-                || below.is(BlockTags.TRAPDOORS) || below.getBlock() instanceof TrapDoorBlock;
-        if (!hasSupport || !feet.getFluidState().isEmpty() || !head.getFluidState().isEmpty()
-                || !below.getFluidState().isEmpty()
-                || !feet.getCollisionShape(level, endpoint).isEmpty()
-                || !head.getCollisionShape(level, endpoint.above()).isEmpty()) return false;
-        int dx = Integer.compare(endpoint.getX(), pivot.getX());
-        int dz = Integer.compare(endpoint.getZ(), pivot.getZ());
-        if (dx == 0 && dz == 0) return false;
-        if (below.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)
-                || isOpenTrapdoor(below)) return false;
         return hasLandingAndEgress(level, endpoint, pivot, endpoint);
     }
 
@@ -6443,6 +7252,15 @@ public final class LivingWallCoordinator {
         return feet.getFluidState().isEmpty() && head.getFluidState().isEmpty()
                 && feet.getCollisionShape(level, endpoint, CollisionContext.empty()).isEmpty()
                 && head.getCollisionShape(level, endpoint.above(), CollisionContext.empty()).isEmpty();
+    }
+
+    private static boolean isOccupiedThreatEndpoint(ServerLevel level, ConstructionRequest request, BlockPos endpoint) {
+        if (level == null || request == null || endpoint == null
+                || !endpoint.equals(request.threatDestination())) return false;
+        AABB endpointBounds = new AABB(endpoint);
+        return !level.getEntitiesOfClass(LivingEntity.class, endpointBounds,
+                entity -> entity.isAlive() && !entity.isRemoved() && entity.blockPosition().equals(endpoint)
+                        && (!(entity instanceof Mob mob) || !isControlled(mob))).isEmpty();
     }
 
     private static boolean hasPostArrivalExitGeometry(ServerLevel level, BlockPos pivot, BlockPos endpoint) {
@@ -6565,7 +7383,7 @@ public final class LivingWallCoordinator {
     private static void logTiltSpanTruncation(ServerLevel level, BlockPos pivot, BlockPos anchor,
                                               BlockPos originalSpanEnd, BlockPos resolvedSpanEnd) {
         if (SoundAttractConfig.COMMON == null || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)) return;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Tilt span shortened by first usable wall contact: pivot={}, anchor={}, originalSpanEnd={}, resolvedSpanEnd={}, originalDistance={}, resolvedDistance={}, tick={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Tilt span shortened by first usable wall contact: pivot={}, anchor={}, originalSpanEnd={}, resolvedSpanEnd={}, originalDistance={}, resolvedDistance={}, tick={}",
                 pivot, anchor, originalSpanEnd, resolvedSpanEnd, horizontalDistance(pivot, originalSpanEnd),
                 horizontalDistance(pivot, resolvedSpanEnd), level == null ? -1L : level.getGameTime());
     }
@@ -6598,35 +7416,6 @@ public final class LivingWallCoordinator {
                         ? Math.max(0.50D, verticalStep)
                         : Math.max(0.25D, horizontalStep);
         return Math.max(2, Mth.ceil(distance / stride) + 1);
-    }
-
-    private static boolean hasWallLedge(ServerLevel level, BlockPos pivot, BlockPos anchor) {
-        if (!isSafeLanding(level, anchor) || !hasLandingAndEgress(level, anchor, pivot, anchor)) return false;
-        int dx = Integer.compare(anchor.getX(), pivot.getX());
-        int dz = Integer.compare(anchor.getZ(), pivot.getZ());
-        if (dx == 0 && dz == 0) return false;
-        if (isSheerWallFace(level, anchor, dx, dz)) return false;
-        int maxHeight = LivingWallConfig.MAX_HEIGHT != null ? LivingWallConfig.MAX_HEIGHT.get() : 16;
-        for (int[] offset : new int[][] {{0, 0}, {-dx, -dz}, {dx, dz}}) {
-            int faceX = anchor.getX() + offset[0];
-            int faceZ = anchor.getZ() + offset[1];
-            int consecutive = 0;
-            for (int y = anchor.getY() - 1; y >= anchor.getY() - maxHeight; y--) {
-                BlockPos face = new BlockPos(faceX, y, faceZ);
-                if (!level.isLoaded(face)) break;
-                BlockState state = level.getBlockState(face);
-                boolean isWallBlock = state.is(BlockTags.TRAPDOORS)
-                        || state.getBlock() instanceof TrapDoorBlock
-                        || !state.getCollisionShape(level, face).isEmpty();
-                if (isWallBlock) {
-                    consecutive++;
-                    if (consecutive >= 2) return true;
-                } else {
-                    consecutive = 0;
-                }
-            }
-        }
-        return false;
     }
 
     private static List<BlockPos> canonicalHazardCells(List<BlockPos> hazards, BlockPos pivot, BlockPos wallFace) {
@@ -6751,7 +7540,7 @@ public final class LivingWallCoordinator {
         if (anchor == null) return null;
         if (level == null || pivot == null || scenario == null) return anchor;
         return switch (scenario) {
-            case WALL_LEDGE -> anchor;
+            case WALL_LEDGE -> bridgeEndFor(level, pivot, anchor);
             case DROP_TO_LEDGE -> anchor;
             default -> anchor;
         };
@@ -6867,7 +7656,7 @@ public final class LivingWallCoordinator {
                                                 BlockPos spanEnd, FootprintFailure failure) {
         if (level == null || failure == null || SoundAttractConfig.COMMON == null
                 || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)) return;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Plan footprint rejected pivot={} anchor={} spanEnd={} cell={} reason={} hazard={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Plan footprint rejected pivot={} anchor={} spanEnd={} cell={} reason={} hazard={}",
                 pivot, anchor, spanEnd, failure.cell(), failure.reason(), failure.hazard());
     }
 
@@ -7020,7 +7809,7 @@ public final class LivingWallCoordinator {
                 : terrainSignature(level, formation.pivot, plan.anchor(), currentRequest.evidence());
         if (!java.util.Objects.equals(intent.siteKey, liveSite)) return planInvalid(level, formation, "site_key_mismatch");
         if (intent.terrainSignature != currentTerrainSignature) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] terrain_signature_mismatch_detail bridge={} intent={} formation={} current={} pivot={} anchor={} target={} observationCorridor={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] terrain_signature_mismatch_detail bridge={} intent={} formation={} current={} pivot={} anchor={} target={} observationCorridor={}",
                     formation.id, intent.terrainSignature, formation.terrainSignature, currentTerrainSignature,
                     formation.pivot, plan.anchor(), currentRequest.threatDestination(),
                     currentRequest.observation() == null || currentRequest.observation().corridor() == null
@@ -7038,7 +7827,7 @@ public final class LivingWallCoordinator {
         boolean endpointValid = isScenarioEndpointValid(level, formation, plan.scenario(), plan.anchor());
         if (!endpointValid) {
             BlockPos endpoint = plan.anchor();
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] anchor_invalid_detail bridge={} anchor={} feet={} head={} support={} feetShapeEmpty={} headShapeEmpty={} supportShapeEmpty={} loaded={} observedAnchor={} formationAnchor={} pivot={} spanEnd={} target={} scenario={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] anchor_invalid_detail bridge={} anchor={} feet={} head={} support={} feetShapeEmpty={} headShapeEmpty={} supportShapeEmpty={} loaded={} observedAnchor={} formationAnchor={} pivot={} spanEnd={} target={} scenario={}",
                     formation.id, endpoint, level.getBlockState(endpoint), level.getBlockState(endpoint.above()),
                     level.getBlockState(endpoint.below()),
                     level.getBlockState(endpoint).getCollisionShape(level, endpoint).isEmpty(),
@@ -7102,7 +7891,7 @@ public final class LivingWallCoordinator {
         formation.intentToken = intent;
         syncRouteProbeLedger(formation, intent);
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] bridge_plan_intent_commit plannerId={} dimension={} stage={} searchPivot={} acceptedPivot={} siteKey={} anchor={} witnessToken={} witnessRoster={} witnessFingerprint={} witnessCenterline={} witnessEnvelope={} witnessShapeTests={} tick={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] bridge_plan_intent_commit plannerId={} dimension={} stage={} searchPivot={} acceptedPivot={} siteKey={} anchor={} witnessToken={} witnessRoster={} witnessFingerprint={} witnessCenterline={} witnessEnvelope={} witnessShapeTests={} tick={}",
                     intent.plannerId, level.dimension().location(), intent.phase, searchPivot, formation.pivot, acceptedKey.pivot(), formation.plan.anchor(),
                     formation.traversalWitness.membershipToken(), formation.traversalWitness.rosterSignature(),
                     formation.traversalWitness.identityFingerprint(),
@@ -7125,12 +7914,12 @@ public final class LivingWallCoordinator {
             recordBuildGate(state, "plan_invalid_" + reason);
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)) {
                 ConstructionIntent intent = formation == null ? null : state.constructionIntents.get(formation.plannerId);
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] bridge_plan_invalid plannerId={} dimension={} stage={} acceptedPivot={} committedKey={} reason={} tick={}",
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] bridge_plan_invalid plannerId={} dimension={} stage={} acceptedPivot={} committedKey={} reason={} tick={}",
                         formation == null ? null : formation.plannerId, level.dimension().location(),
                         formation == null ? null : formation.phase, formation == null ? null : formation.pivot,
                         intent == null || intent.siteKey == null ? null : intent.siteKey.pivot(), reason, level.getGameTime());
                 if (formation != null && formation.plan != null) {
-                    SoundAttractMod.LOGGER.info("[LivingWallCoordinator] plan_invalid_detail bridge={} reason={} members={} assembledSlots={} required={} planId={} anchor={} spanEnd={} scenario={} requestRevision={} intentAttached={} observationCorridor={}",
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] plan_invalid_detail bridge={} reason={} members={} assembledSlots={} required={} planId={} anchor={} spanEnd={} scenario={} requestRevision={} intentAttached={} observationCorridor={}",
                             formation.id, reason, formation.members.size(), formation.assembledSlots, formation.requiredBodies,
                             formation.plan.hashCode(), formation.plan.anchor(), formation.plan.spanEnd(), formation.plan.scenario(),
                             formation.request == null ? null : formation.request.revision(),
@@ -7270,10 +8059,11 @@ public final class LivingWallCoordinator {
     private static void observeWindowWorkers(ServerLevel level, PerLevelState state, long now) {
         for (LivingBridgePositionPlan plan : state.positionPlans.values()) {
             if (!plan.isLive(now)) continue;
+            boolean sameDimension = level.dimension().location().toString().equals(plan.dimension());
             for (UUID workerId : plan.rosterIdentity()) {
                 Entity entity = level.getEntity(workerId);
                 if (!(entity instanceof Mob worker) || !worker.isAlive() || worker.isRemoved()
-                        || !level.dimension().location().toString().equals(plan.dimension())) {
+                        || !sameDimension) {
                     state.groundingObservations.remove(workerId);
                     continue;
                 }
@@ -7448,7 +8238,7 @@ public final class LivingWallCoordinator {
                 .toList();
         long generation = ++state.admissionGeneration;
         state.admissionInFlight = true;
-        int pressureTier = pressureTier(level.getServer().getAverageTickTimeNanos() / 1_000_000.0);
+        int pressureTier = pressureTier(ServerTickTiming.averageTickMillis(level.getServer()));
         int parallelism = Math.max(1, 4 - pressureTier);
         String batchKey = level.dimension().location() + ":" + generation + ":" + state.terrainEpoch;
         CompletableFuture<LivingBridgeQuantifiedPlanner.ClusterResult> future = LivingBridgeQuantifiedPlanner.submit(
@@ -7523,7 +8313,7 @@ public final class LivingWallCoordinator {
             }
             state.admissionFailureCount = 0;
             state.admissionBackoffUntil = now;
-            int clusterBudget = switch (pressureTier(level.getServer().getAverageTickTimeNanos() / 1_000_000.0)) {
+            int clusterBudget = switch (pressureTier(ServerTickTiming.averageTickMillis(level.getServer()))) {
                 case 3 -> 1;
                 case 2 -> 1;
                 case 1 -> 2;
@@ -7561,13 +8351,17 @@ public final class LivingWallCoordinator {
             }
 
             BlockPos threat = resolveEffectiveThreat(level, cluster, null);
-            List<BlockPos> wallTargets = findClusterTargets(level, cluster, threat);
+            ClusterTargetScan scan = scanClusterTargets(level, cluster, threat);
+            List<BlockPos> wallTargets = scan.targets();
             if (wallTargets.isEmpty()) {
-                BlockPos dangerTarget = findDangerTarget(level, BlockPos.containing(center), center);
-                if (dangerTarget != null) {
-                    admissionLog(level, state, now, "hazard detected but no valid wall anchor");
-                } else if (threat != null && threat.getY() < Mth.floor(center.y)) {
-                    admissionLog(level, state, now, "downward target rejected: no lower landing");
+                if (scan.budgetDeferred()) continue;
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)) {
+                    BlockPos dangerTarget = findDangerTarget(level, BlockPos.containing(center), center);
+                    if (dangerTarget != null) {
+                        admissionLog(level, state, now, "hazard detected but no valid wall anchor");
+                    } else if (threat != null && threat.getY() < Mth.floor(center.y)) {
+                        admissionLog(level, state, now, "downward target rejected: no lower landing");
+                    }
                 }
                 handleBasinAdmissionFailure(level, state, cluster, center, threat, bucketKey, now);
                 continue;
@@ -7610,7 +8404,8 @@ public final class LivingWallCoordinator {
                     availableClusterMobs.subList(0, mobsToConsume).clear();
                 }
             }
-            if (!clusterAdmitted && admittedTotal < ADMISSION_QUOTA && state.formations.size() < ADMISSION_QUOTA) {
+            if (!clusterAdmitted && !scan.budgetDeferred()
+                    && admittedTotal < ADMISSION_QUOTA && state.formations.size() < ADMISSION_QUOTA) {
                 handleBasinAdmissionFailure(level, state, cluster, center, threat, bucketKey, now);
             }
         }
@@ -7666,6 +8461,12 @@ public final class LivingWallCoordinator {
         return bestExit;
     }
 
+    private static boolean isUnderBasinCover(ServerLevel level, BlockPos position) {
+        return level.isLoaded(position)
+                && level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                position.getX(), position.getZ()) > position.getY();
+    }
+
     static boolean isBasinOnCooldown(ServerLevel level, PerLevelState state, BlockPos bucketKey, Vec3 center, long now) {
         if (state == null || bucketKey == null) return false;
         BasinFailureHistory direct = state.basinFailures.get(bucketKey);
@@ -7693,35 +8494,28 @@ public final class LivingWallCoordinator {
         int cooldown = LivingWallConfig.BASIN_COOLDOWN_TICKS != null ? LivingWallConfig.BASIN_COOLDOWN_TICKS.get() : 400;
 
         if (newCount >= threshold) {
-            boolean evacuationEnabled = LivingWallConfig.ENABLE_BASIN_EVACUATION == null || LivingWallConfig.ENABLE_BASIN_EVACUATION.get();
-            BlockPos surfaceExit = evacuationEnabled ? findBasinSurfaceExit(level, center, threat) : null;
+            boolean evacuationEnabled = LivingWallConfig.ENABLE_BASIN_EVACUATION == null
+                    || LivingWallConfig.ENABLE_BASIN_EVACUATION.get();
+            boolean coveredBasin = isUnderBasinCover(level, BlockPos.containing(center).above());
+            BlockPos surfaceExit = evacuationEnabled && coveredBasin ? findBasinSurfaceExit(level, center, threat) : null;
             if (surfaceExit != null) {
                 Vec3 exitVec = Vec3.atBottomCenterOf(surfaceExit);
                 long evacuationExpires = now + cooldown;
                 state.basinFailures.put(bucketKey, new BasinFailureHistory(newCount, now, now + cooldown));
+                int evacuated = 0;
                 for (Mob mob : cluster) {
-                    if (mob != null && mob.isAlive() && !mob.isRemoved()) {
-                        UUID uuid = mob.getUUID();
-                        UUID ownerFormationId = state.mobOwners.get(uuid);
-                        if (ownerFormationId != null) {
-                            Formation ownerFormation = state.formations.get(ownerFormationId);
-                            if (ownerFormation != null && !ownerFormation.members.contains(uuid)
-                                    && !ownerFormation.pendingBuilderIds.contains(uuid)) {
-                                ownerFormation.candidateHoldingCells.remove(uuid);
-                                ownerFormation.candidateHoldingGoals.remove(uuid);
-                                state.mobOwners.remove(uuid);
-                            }
-                        }
-                        if (!state.mobOwners.containsKey(uuid)) {
-                            ensureBridgeWorkGoal(mob);
-                            state.basinEvacuations.put(uuid, new BasinEvacuation(exitVec, threat, evacuationExpires));
-                        }
-                    }
+                    if (mob == null || !mob.isAlive() || mob.isRemoved() || state.mobOwners.containsKey(mob.getUUID())
+                            || !isUnderBasinCover(level, BlockPos.containing(mob.getX(), mob.getEyeY(), mob.getZ()))) continue;
+                    ensureBridgeWorkGoal(mob);
+                    state.basinEvacuations.put(mob.getUUID(), new BasinEvacuation(exitVec, threat, evacuationExpires));
+                    evacuated++;
                 }
-                admissionLog(level, state, now, "basin unviable: evacuated " + cluster.size() + " mobs to surface " + surfaceExit);
+                admissionLog(level, state, now, "basin unviable: evacuated " + evacuated + " mobs to surface " + surfaceExit);
             } else {
                 state.basinFailures.put(bucketKey, new BasinFailureHistory(newCount, now, now + (cooldown / 2)));
-                admissionLog(level, state, now, "basin unviable: no surface exit found, cooling down");
+                admissionLog(level, state, now, coveredBasin
+                        ? "basin unviable: no surface evacuation, cooling down"
+                        : "outdoor bridge admission failed, cooling down");
             }
         } else {
             state.basinFailures.put(bucketKey, new BasinFailureHistory(newCount, now, now + 60L));
@@ -7828,9 +8622,11 @@ public final class LivingWallCoordinator {
         RouteProbeOutcome recomputed = routeBudgetSatisfied(level, cluster, selectedAnchor,
                     evidence, requestCorridor, routeStats, selected.observation());
             if (!recomputed.successful()) {
-                state.terminalAdmissionFailures.put(leader.getUUID(),
-                        new TerminalAdmissionFailure(semanticKey, semanticFingerprint));
-                SoundAttractMod.LOGGER.warn("[LivingWallCoordinator] post_admission_observation_rejected reason={} target={} anchor={} corridor={} observation={} workers={}",
+                if (!routeStats.budgetDeferred) {
+                    state.terminalAdmissionFailures.put(leader.getUUID(),
+                            new TerminalAdmissionFailure(semanticKey, semanticFingerprint));
+                }
+                com.example.soundattract.config.DebugLogLimiter.livingWallWarn("[LivingWallCoordinator] post_admission_observation_rejected reason={} target={} anchor={} corridor={} observation={} workers={}",
                         recomputed.failureReason(), selectedAnchor, evidence.anchor(), requestCorridor == null ? null : requestCorridor.corridorId(),
                         selected.observation() == null ? "null" : selected.observation().observationIndex(),
                         selected.observation() == null ? 0 : selected.observation().workers().size());
@@ -7861,12 +8657,12 @@ public final class LivingWallCoordinator {
         if (routeEvidenceReason != null) {
             state.terminalAdmissionFailures.put(leader.getUUID(),
                     new TerminalAdmissionFailure(semanticKey, semanticFingerprint));
-            SoundAttractMod.LOGGER.warn("[LivingBridgeSafeBaseRoute] admission_certificate_rejected planner={} worker={} target={} reason={} revision={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallWarn("[LivingBridgeSafeBaseRoute] admission_certificate_rejected planner={} worker={} target={} reason={} revision={}",
                     leader.getUUID(), routeEvidence.workerId(), threatDestination, routeEvidenceReason, revision);
             return null;
         }
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_CONSTRUCTION)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] route_evidence_handoff anchor={} worker={} intake={} routeNodes={} mode={} reason={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] route_evidence_handoff anchor={} worker={} intake={} routeNodes={} mode={} reason={}",
                     selectedAnchor, routeEvidence.workerId(), routeEvidence.intakeWindow(),
                     routeEvidence.routeNodes(), routeStats.routeMode, routeStats.failureReason);
         }
@@ -7897,13 +8693,16 @@ public final class LivingWallCoordinator {
         Vec3 center = cluster.stream().map(Mob::position).reduce(Vec3.ZERO, Vec3::add).scale(1.0D / cluster.size());
         BlockPos threat = threatDestination != null ? threatDestination : resolveEffectiveThreat(level, cluster, null);
         PerLevelState state = state(level);
-        LivingBridgePositionPlan plan = state.positionPlans.get(targetRosterFingerprint(cluster));
+        List<UUID> roster = targetRosterIdentity(cluster);
+        long rosterFingerprint = fingerprintTargetRoster(roster);
+        LivingBridgePositionPlan plan = state.positionPlans.get(rosterFingerprint);
         if (plan == null || !plan.isLive(level.getGameTime()) || threat == null
                 || !plan.destinationBucketContains(threat)) return null;
         TargetScanKey key = targetScanKey(new ColdStartSeedProvider(plan.sourceOrigin(), plan.lockedDestination()),
                 plan.windowGeneration());
         CachedTargetScan cached = state(level).targetScans.get(key);
-        if (!isValidCachedTargetScan(level, cluster, plan.lockedDestination(), level.getGameTime(),
+        if (!isValidCachedTargetScan(level, cluster, rosterFingerprint,
+                plan.lockedDestination(), level.getGameTime(),
                 plan.windowGeneration(), key, cached)) return null;
         for (SelectedTargetEvidence candidate : cached.selectedEvidence) {
             if (candidate != null && candidate.evidence() != null
@@ -8026,34 +8825,106 @@ public final class LivingWallCoordinator {
     }
 
     private static List<BlockPos> findClusterTargets(ServerLevel level, List<Mob> cluster, BlockPos threatDestination) {
-        if (cluster == null || cluster.isEmpty()) return List.of();
-        Vec3 center = cluster.stream().map(Mob::position).reduce(Vec3.ZERO, Vec3::add).scale(1.0D / cluster.size());
+        return scanClusterTargets(level, cluster, threatDestination).targets();
+    }
+
+    private static boolean hasSafeAlternativeThreatRoute(ServerLevel level, List<Mob> cluster, BlockPos threat,
+                                                          TargetScanKey key, PerLevelState state, long now,
+                                                          TargetRouteProbeStats stats) {
+        if (level == null || cluster == null || cluster.isEmpty() || threat == null || key == null || state == null) {
+            return false;
+        }
+        stats.alternativeRouteChecks++;
+        RouteProbeContext context = createRouteProbeContext(level, cluster);
+        List<RouteProbeWorker> workers = nearestRouteProbeWorkers(context, threat);
+        if (workers.isEmpty()) return false;
+        Mob probe = workers.get(0).mob();
+        CachedSafeThreatRoute cached = state.safeThreatRoutes.get(key);
+        if (cached != null && cached.expiresAt() > now && cached.terrainEpoch() == state.terrainEpoch
+                && cached.probeStart().equals(probe.blockPosition())) {
+            stats.alternativeRouteCacheHits++;
+            stats.alternativeRouteNodes = cached.routeNodes();
+            if (cached.reachable()) stats.alternativeRouteSuccesses++;
+            return cached.reachable();
+        }
+        if (cached != null) state.safeThreatRoutes.remove(key, cached);
+        if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) {
+            stats.budgetDeferred = true;
+            return false;
+        }
+
+        stats.routeProbeAttempts++;
+        stats.pathCreationAttempts++;
+        Path path = probe.getNavigation().createPath(threat, 0);
+        if (path == null || !path.canReach() || path.getTarget() == null
+                || path.getTarget().distSqr(threat) > 1.0D || path.getNodeCount() <= 0
+                || path.getNodeCount() > 512) {
+            if (state.safeThreatRoutes.size() >= MAX_TARGET_SCAN_CACHE_ENTRIES) state.safeThreatRoutes.clear();
+            state.safeThreatRoutes.put(key, new CachedSafeThreatRoute(probe.blockPosition().immutable(),
+                    state.terrainEpoch, now + 6L, false, path == null ? 0 : path.getNodeCount()));
+            return false;
+        }
+
+        for (int index = 0; index < path.getNodeCount(); index++) {
+            BlockPos feet = path.getNode(index).asBlockPos();
+            if (com.example.soundattract.pathfinding.HazardClassifier.isDangerous(
+                    level, probe, Vec3.atBottomCenterOf(feet))) {
+                if (state.safeThreatRoutes.size() >= MAX_TARGET_SCAN_CACHE_ENTRIES) state.safeThreatRoutes.clear();
+                state.safeThreatRoutes.put(key, new CachedSafeThreatRoute(probe.blockPosition().immutable(),
+                        state.terrainEpoch, now + 6L, false, path.getNodeCount()));
+                return false;
+            }
+        }
+        if (state.safeThreatRoutes.size() >= MAX_TARGET_SCAN_CACHE_ENTRIES) state.safeThreatRoutes.clear();
+        state.safeThreatRoutes.put(key, new CachedSafeThreatRoute(probe.blockPosition().immutable(),
+                state.terrainEpoch, now + 6L, true, path.getNodeCount()));
+        stats.alternativeRouteNodes = path.getNodeCount();
+        stats.alternativeRouteSuccesses++;
+        return true;
+    }
+
+    private static ClusterTargetScan scanClusterTargets(ServerLevel level, List<Mob> cluster, BlockPos threatDestination) {
+        TerrainMemo outer = terrainMemo;
+        if (level != null) terrainMemo = new TerrainMemo(level);
+        try {
+            return computeClusterTargets(level, cluster, threatDestination);
+        } finally {
+            terrainMemo = outer;
+        }
+    }
+
+    private static ClusterTargetScan computeClusterTargets(ServerLevel level, List<Mob> cluster, BlockPos threatDestination) {
+        if (cluster == null || cluster.isEmpty()) return ClusterTargetScan.EMPTY;
         Vec3 stableCenter = stableClusterCenter(cluster);
         int radius = LivingWallConfig.MAX_GAP.get();
         int height = LivingWallConfig.MAX_HEIGHT.get();
         BlockPos threat = threatDestination != null ? threatDestination : resolveEffectiveThreat(level, cluster, null);
         PerLevelState state = state(level);
         long now = level.getGameTime();
-        long rosterIdentity = targetRosterFingerprint(cluster);
+        List<UUID> roster = targetRosterIdentity(cluster);
+        long rosterIdentity = fingerprintTargetRoster(roster);
         LivingBridgePositionPlan positionPlan = state.positionPlans.get(rosterIdentity);
         if (positionPlan == null || !positionPlan.isLive(now)
-                || !positionPlan.acceptsRoster(cluster.stream().map(Mob::getUUID).toList())
+                || !positionPlan.rosterIdentity().equals(roster)
                 || threat != null && !positionPlan.destinationBucketContains(threat)) {
-            if (threat == null) return List.of();
+            if (threat == null) return ClusterTargetScan.EMPTY;
             BlockPos fixedSource = resolveStableSourceOrigin(level, cluster, stableCenter, threat);
-            if (fixedSource == null) return List.of();
+            if (fixedSource == null) return ClusterTargetScan.EMPTY;
+            fixedSource = startOfBridge(level, fixedSource, threat, radius);
+            fixedSource = outFromUnder(level, fixedSource, threat, now);
             Vec3 direction = Vec3.atBottomCenterOf(threat).subtract(Vec3.atBottomCenterOf(fixedSource));
             direction = new Vec3(direction.x, 0.0D, direction.z);
-            if (!Double.isFinite(direction.lengthSqr()) || direction.lengthSqr() < 1.0E-6D) return List.of();
+            if (!Double.isFinite(direction.lengthSqr()) || direction.lengthSqr() < 1.0E-6D) return ClusterTargetScan.EMPTY;
             positionPlan = new LivingBridgePositionPlan(level.dimension().location().toString(),
                     ++state.nextWindowGeneration, now, now + LivingBridgePositionPlan.WINDOW_TICKS,
                     fixedSource, threat, direction.normalize(), "NONE", height, radius, now, 0L,
-                    cluster.stream().map(Mob::getUUID).toList(), state.nextRequestRevision);
+                    roster, state.nextRequestRevision);
             state.positionPlans.put(rosterIdentity, positionPlan);
         }
         BlockPos fixedSource = positionPlan.sourceOrigin();
         BlockPos lockedDestination = positionPlan.lockedDestination();
-        int targetPressureTier = level.getServer() == null ? 0 : pressureTier(level.getServer().getAverageTickTimeNanos() / 1_000_000.0);
+        int targetPressureTier = level.getServer() == null ? 0 : pressureTier(ServerTickTiming.averageTickMillis(level.getServer()));
         int targetRayBudget = switch (targetPressureTier) {
             case 3 -> Math.min(8, MAX_TARGET_SCAN_RAYS);
             case 2 -> Math.min(16, MAX_TARGET_SCAN_RAYS);
@@ -8062,18 +8933,57 @@ public final class LivingWallCoordinator {
         };
         long generation = positionPlan.windowGeneration();
         TargetScanKey key = targetScanKey(new ColdStartSeedProvider(fixedSource, lockedDestination), generation);
+        TargetRouteProbeStats routeStats = new TargetRouteProbeStats();
         CachedTargetScan cached = state.targetScans.get(key);
-        if (isValidCachedTargetScan(level, cluster, lockedDestination, now, generation, key, cached)) return cached.targets();
-        double probeRadius = formationProbeRadius(cluster);
-        List<WallProfileScanner.RayEvidence> candidateRays = new ArrayList<>();
-        List<WallProfileScanner.RayEvidence> primary = WallProfileScanner.scanEvidence(level, fixedSource, lockedDestination,
-                height, radius, probeRadius, targetRayBudget);
-        candidateRays.addAll(primary);
-        if (primary.isEmpty()) {
-            List<WallProfileScanner.RayEvidence> fallback = WallProfileScanner.scanEvidenceFallback(level, fixedSource, lockedDestination,
-                    height, radius, probeRadius, targetRayBudget);
-            candidateRays.addAll(fallback);
+        if (cached != null && !cached.budgetDeferred && cached.evidence.isEmpty()
+                && isValidCachedTargetScan(level, cluster, rosterIdentity, lockedDestination, now, generation, key, cached)) {
+            return new ClusterTargetScan(List.of(), false);
         }
+        if (hasSafeAlternativeThreatRoute(level, cluster, lockedDestination, key, state, now, routeStats)) {
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Existing safe threat route center={} threat={} checks={} cacheHits={} routeNodes={} successes={}",
+                        stableCenter, lockedDestination, routeStats.alternativeRouteChecks,
+                        routeStats.alternativeRouteCacheHits, routeStats.alternativeRouteNodes,
+                        routeStats.alternativeRouteSuccesses);
+            }
+            return new ClusterTargetScan(List.of(), false);
+        }
+        if (routeStats.budgetDeferred) {
+            routeStats.recordCandidateFailure("alternative_route_probe_budget_exhausted");
+            return new ClusterTargetScan(List.of(), true);
+        }
+        boolean measureScan = DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION);
+        long cacheValidationStartedAt = measureScan ? System.nanoTime() : 0L;
+        boolean cacheValid = isValidCachedTargetScan(level, cluster, rosterIdentity,
+                lockedDestination, now, generation, key, cached);
+        if (measureScan) {
+            state.targetScanCacheChecks++;
+            if (cacheValid) state.targetScanCacheHits++;
+            state.targetScanCacheValidationNanos += System.nanoTime() - cacheValidationStartedAt;
+            if (state.targetScanMetricWindowStartTick < 0L) state.targetScanMetricWindowStartTick = now;
+            if (now - state.targetScanMetricWindowStartTick >= 200L) {
+                long averageValidationMicros = state.targetScanCacheChecks == 0 ? 0L
+                        : state.targetScanCacheValidationNanos / state.targetScanCacheChecks / 1_000L;
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Target cache checks={} hits={} validationUs={} averageValidationUs={}",
+                        state.targetScanCacheChecks, state.targetScanCacheHits,
+                        state.targetScanCacheValidationNanos / 1_000L, averageValidationMicros);
+                state.targetScanMetricWindowStartTick = now;
+                state.targetScanCacheValidationNanos = 0L;
+                state.targetScanCacheChecks = 0;
+                state.targetScanCacheHits = 0;
+            }
+        }
+        if (cacheValid) return new ClusterTargetScan(cached.targets(), cached.budgetDeferred);
+        long scanStartedAt = measureScan ? System.nanoTime() : 0L;
+        double probeRadius = formationProbeRadius(cluster);
+        long phaseStartedAt = measureScan ? System.nanoTime() : 0L;
+        List<WallProfileScanner.RayEvidence> candidateRays = WallProfileScanner.scanEvidence(
+                level, fixedSource, lockedDestination, height, radius, probeRadius, targetRayBudget);
+        if (candidateRays.isEmpty()) {
+            candidateRays = WallProfileScanner.scanEvidenceFallback(level, fixedSource, lockedDestination,
+                    height, radius, probeRadius, targetRayBudget);
+        }
+        long rayScanNanos = measureScan ? System.nanoTime() - phaseStartedAt : 0L;
         List<ScoredTarget> candidates = new ArrayList<>();
         int rays = 0;
         int hits = 0;
@@ -8085,8 +8995,17 @@ public final class LivingWallCoordinator {
         int rejectedSurface = 0;
         int rejectedTrigger = 0;
         int rejectedVertical = 0;
-        LandingRejectionCounts landingRejections = new LandingRejectionCounts();
         BlockPos sourcePivot = fixedSource;
+        LandingRejectionCounts landingRejections = new LandingRejectionCounts();
+        TargetLandingValidationCache landingValidationCache = new TargetLandingValidationCache(
+                candidateRays.size() > 1, Math.max(1, radius + 1) + 2);
+        Vec3 sourcePivotCenter = Vec3.atBottomCenterOf(sourcePivot);
+        BodyGeometry geometry = null;
+        boolean geometryComputed = false;
+        int clusterSize = cluster.size();
+        long landingValidationNanos = 0L;
+        long candidateScoreNanos = 0L;
+        int landingValidationCalls = 0;
         int[] scanCounts = {rays, hits, safeSurfaces, lowerCandidates, upperCandidates, hazardHits,
                 rejectedScenario, rejectedSurface, rejectedTrigger, rejectedVertical};
         int rayOrdinal = 0;
@@ -8100,9 +9019,18 @@ public final class LivingWallCoordinator {
             int rayLandings = 0;
             BlockPos lastRayLanding = null;
             for (BlockPos structuralCell : ray.structuralCells()) {
+                phaseStartedAt = measureScan ? System.nanoTime() : 0L;
+                if (!geometryComputed) {
+                    geometry = rosterGeometry(cluster);
+                    geometryComputed = true;
+                }
                 TargetLandingSelection landingSelection = selectTargetLanding(level, sourcePivot, lockedDestination, ray,
-                        rayOrdinal, structuralCell, structuralIndex, rosterGeometry(cluster), Vec3.atBottomCenterOf(sourcePivot),
-                        landingRejections);
+                        rayOrdinal, structuralCell, structuralIndex, geometry, sourcePivotCenter,
+                        landingRejections, landingValidationCache, radius, height);
+                if (measureScan) {
+                    landingValidationNanos += System.nanoTime() - phaseStartedAt;
+                    landingValidationCalls++;
+                }
                 structuralIndex++;
                 if (landingSelection == null) { scanCounts[7]++; continue; }
                 BlockPos candidate = landingSelection.landing();
@@ -8112,15 +9040,18 @@ public final class LivingWallCoordinator {
                 scanCounts[2]++;
                 if (candidate.getY() < sourcePivot.getY()) scanCounts[3]++;
                 if (candidate.getY() > sourcePivot.getY()) scanCounts[4]++;
-                List<BlockPos> hazards = carriedRayHazards(ray, sourcePivot, candidate);
                 ConstructionScenario scenario = parseConstructionScenario(decision.evidence().scenario());
                 WallProfileScanner.TargetEvidence targetEvidence = decision.evidence();
                 LivingWallBridgeAdapterPlanner.Candidate plannerCandidate = plannerCandidateFor(level, decision.corridor(), sourcePivot,
-                        targetEvidence, scenario, rosterGeometry(cluster));
+                        targetEvidence, scenario, geometry);
                 LivingWallBridgeAdapterPlanner.AdapterSpec plannerSpec = adapterSpecForScenario(scenario).orElse(null);
                 LivingWallBridgeAdapterPlanner.ScoredCandidate scoredCandidate = plannerCandidate == null || plannerSpec == null
                         ? null : LivingWallBridgeAdapterPlanner.score(plannerCandidate, plannerSpec, LivingWallConfig.MAX_BODIES.get()).orElse(null);
-                candidates.add(new ScoredTarget(targetEvidence, decision.corridor(), scoredCandidate));
+                phaseStartedAt = measureScan ? System.nanoTime() : 0L;
+                int buildingSpotScore = evaluateBuildingSpotScore(clusterSize, sourcePivot, lockedDestination,
+                        targetEvidence, decision.corridor(), scoredCandidate, scenario);
+                if (measureScan) candidateScoreNanos += System.nanoTime() - phaseStartedAt;
+                candidates.add(new ScoredTarget(targetEvidence, decision.corridor(), scoredCandidate, buildingSpotScore));
                 rayLandings++;
                 if (rayLandings >= 2) break;
             }
@@ -8129,11 +9060,11 @@ public final class LivingWallCoordinator {
         rays = scanCounts[0]; hits = scanCounts[1]; safeSurfaces = scanCounts[2]; lowerCandidates = scanCounts[3];
         upperCandidates = scanCounts[4]; hazardHits = scanCounts[5]; rejectedScenario = scanCounts[6];
         rejectedSurface = scanCounts[7]; rejectedTrigger = scanCounts[8]; rejectedVertical = scanCounts[9];
+        phaseStartedAt = measureScan ? System.nanoTime() : 0L;
         candidates.sort((left, right) -> {
-            int scoreLeft = evaluateBuildingSpotScore(level, cluster, sourcePivot, lockedDestination, left);
-            int scoreRight = evaluateBuildingSpotScore(level, cluster, sourcePivot, lockedDestination, right);
-            if (scoreLeft != scoreRight) {
-                return Integer.compare(scoreLeft, scoreRight);
+            int byBuildingSpotScore = Integer.compare(left.buildingSpotScore(), right.buildingSpotScore());
+            if (byBuildingSpotScore != 0) {
+                return byBuildingSpotScore;
             }
             LivingWallBridgeAdapterPlanner.ScoredCandidate first = left.scoredCandidate();
             LivingWallBridgeAdapterPlanner.ScoredCandidate second = right.scoredCandidate();
@@ -8146,38 +9077,57 @@ public final class LivingWallCoordinator {
             if (result != 0) return result;
             return Long.compareUnsigned(left.evidence().anchor().asLong(), right.evidence().anchor().asLong());
         });
-        TargetRouteProbeStats routeStats = new TargetRouteProbeStats();
-        List<SelectedTargetEvidence> finalSelected = selectDistinctCandidates(level, cluster, Vec3.atBottomCenterOf(sourcePivot), lockedDestination,
+        long candidateRankingNanos = measureScan ? candidateScoreNanos + System.nanoTime() - phaseStartedAt : 0L;
+        phaseStartedAt = measureScan ? System.nanoTime() : 0L;
+        List<SelectedTargetEvidence> finalSelected = selectDistinctCandidates(level, cluster, sourcePivotCenter, lockedDestination,
                 candidates, routeStats);
+        long routeValidationNanos = measureScan ? System.nanoTime() - phaseStartedAt : 0L;
         if (state.targetScans.size() >= MAX_TARGET_SCAN_CACHE_ENTRIES) state.targetScans.clear();
+        long scanExpiry = routeStats.budgetDeferred ? now + 1L
+                : now + (finalSelected.isEmpty() ? 60L : TARGET_SCAN_CACHE_TICKS);
+        phaseStartedAt = measureScan ? System.nanoTime() : 0L;
+        long[] terrainCells = targetTerrainCells(finalSelected);
+        long terrainFingerprint = targetTerrainFingerprint(level, terrainCells);
+        long terrainFingerprintNanos = measureScan ? System.nanoTime() - phaseStartedAt : 0L;
         state.targetScans.put(key, new CachedTargetScan(
                 finalSelected.stream().map(SelectedTargetEvidence::evidence).toList(),
-                finalSelected, now, now + (finalSelected.isEmpty() ? 60L : TARGET_SCAN_CACHE_TICKS), 0, now, generation,
-                targetRosterFingerprint(cluster), targetTerrainFingerprint(level, finalSelected)));
-        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Target scan center={} threat={} rays={} hits={} hazardHits={} safeSurfaces={} lowerCandidates={} upperCandidates={} rejectedSurface={} rejectedTrigger={} rejectedScenario={} rejectedVertical={} routeProbes={} routeSuccesses={} routeMode={} routeReuses={} routeRecomputations={} routeFailure={} candidates={} selected={} selectedTargets={} selectedDeltaY={}",
+                finalSelected, now, scanExpiry, 0, now, generation,
+                rosterIdentity, terrainFingerprint, terrainCells, routeStats.budgetDeferred));
+        if (measureScan) {
+            long totalScanNanos = System.nanoTime() - scanStartedAt;
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Target scan center={} threat={} rays={} hits={} hazardHits={} safeSurfaces={} lowerCandidates={} upperCandidates={} rejectedSurface={} rejectedTrigger={} rejectedScenario={} rejectedVertical={} routeWorkers={} routeGrounded={} routeProbes={} routeSuccesses={} alternativeRouteChecks={} alternativeRouteCacheHits={} alternativeRouteNodes={} alternativeRouteSuccesses={} routeMode={} routeReuses={} routeRecomputations={} routeFailure={} candidates={} selected={} selectedTargets={} selectedDeltaY={} scanUs={} rayScanUs={} landingCalls={} landingValidationUs={} rankingUs={} routeValidationUs={} terrainFingerprintUs={} landingCacheEntries={} landingCacheLookups={} landingCacheHits={} canonicalLookups={} canonicalHits={} routeLegLookups={} routeLegHits={} routeSearches={}",
                     stableCenter, threat, rays, hits, hazardHits, safeSurfaces, lowerCandidates, upperCandidates,
                     rejectedSurface, rejectedTrigger, rejectedScenario, rejectedVertical,
-                    routeStats.reservations, routeStats.successes, routeStats.routeMode, routeStats.routeReuses,
+                    routeStats.eligibleCandidates, routeStats.groundedCandidates,
+                    routeStats.reservations, routeStats.successes, routeStats.alternativeRouteChecks,
+                    routeStats.alternativeRouteCacheHits, routeStats.alternativeRouteNodes,
+                    routeStats.alternativeRouteSuccesses, routeStats.routeMode, routeStats.routeReuses,
                     routeStats.routeRecomputations, routeStats.failureReason,
                     candidates.size(), finalSelected.isEmpty() ? null : finalSelected.get(0).evidence().anchor(),
                     finalSelected.stream().map(selection -> selection.evidence().anchor()).toList(),
-                    finalSelected.isEmpty() ? "none" : finalSelected.get(0).evidence().anchor().getY() - sourcePivot.getY());
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] landing_rejection_breakdown {}", landingRejections);
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] route_candidate_failures counts={} last={}",
+                    finalSelected.isEmpty() ? "none" : finalSelected.get(0).evidence().anchor().getY() - sourcePivot.getY(),
+                    totalScanNanos / 1_000L, rayScanNanos / 1_000L, landingValidationCalls,
+                    landingValidationNanos / 1_000L, candidateRankingNanos / 1_000L,
+                    routeValidationNanos / 1_000L, terrainFingerprintNanos / 1_000L,
+                    landingValidationCache.size(), landingValidationCache.lookups(), landingValidationCache.hits(),
+                    landingValidationCache.canonicalLookups(), landingValidationCache.canonicalHits(),
+                    landingValidationCache.routeLegLookups(), landingValidationCache.routeLegCacheHits(),
+                    landingValidationCache.routeSearches());
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] landing_rejection_breakdown {}", landingRejections);
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] route_candidate_failures counts={} last={}",
                     routeStats.candidateFailureCounts, routeStats.lastCandidateFailure);
         }
-        return finalSelected.stream().map(selection -> selection.evidence().anchor()).toList();
+        return new ClusterTargetScan(finalSelected.stream().map(selection -> selection.evidence().anchor()).toList(),
+                routeStats.budgetDeferred);
     }
 
-    private static int evaluateBuildingSpotScore(ServerLevel level, List<Mob> cluster, BlockPos sourcePivot,
-                                                 BlockPos threatDestination, ScoredTarget target) {
-        if (target == null || target.evidence() == null) return Integer.MAX_VALUE;
-        int clusterSize = cluster == null ? 0 : cluster.size();
-        int requiredBodies = target.scoredCandidate() != null
-                ? target.scoredCandidate().candidate().bodyCount()
+    private static int evaluateBuildingSpotScore(int clusterSize, BlockPos sourcePivot, BlockPos threatDestination,
+                                                 WallProfileScanner.TargetEvidence evidence, CanonicalFeetCorridor corridor,
+                                                 LivingWallBridgeAdapterPlanner.ScoredCandidate scoredCandidate,
+                                                 ConstructionScenario scenario) {
+        int requiredBodies = scoredCandidate != null
+                ? scoredCandidate.candidate().bodyCount()
                 : Integer.MAX_VALUE;
-        ConstructionScenario scenario = parseConstructionScenario(target.evidence().scenario());
         int feasibilityCost;
         if (requiredBodies <= clusterSize) {
             feasibilityCost = requiredBodies * 20;
@@ -8191,8 +9141,8 @@ public final class LivingWallCoordinator {
         } else if (scenario == ConstructionScenario.JUMP_BRIDGE) {
             scenarioCost = -400;
         } else if (scenario == ConstructionScenario.DROP_TO_LEDGE) {
-            int dropHeight = sourcePivot != null && target.evidence().anchor() != null
-                    ? Math.abs(sourcePivot.getY() - target.evidence().anchor().getY())
+            int dropHeight = sourcePivot != null && evidence.anchor() != null
+                    ? Math.abs(sourcePivot.getY() - evidence.anchor().getY())
                     : 0;
             if (dropHeight <= 3) {
                 scenarioCost = 100;
@@ -8202,24 +9152,25 @@ public final class LivingWallCoordinator {
         } else {
             scenarioCost = 1000;
         }
-        BlockPos pivotPos = target.corridor() != null ? target.corridor().pivot() : sourcePivot;
+        BlockPos pivotPos = corridor != null ? corridor.pivot() : sourcePivot;
         int approachDist = sourcePivot != null && pivotPos != null ? sourcePivot.distManhattan(pivotPos) : 0;
         int approachCost = approachDist * 15;
         int threatCost = 0;
-        if (threatDestination != null && sourcePivot != null && target.evidence().anchor() != null) {
+        if (threatDestination != null && sourcePivot != null && evidence.anchor() != null) {
             int pivotThreatDist = sourcePivot.distManhattan(threatDestination);
-            int landingThreatDist = target.evidence().anchor().distManhattan(threatDestination);
+            int landingThreatDist = evidence.anchor().distManhattan(threatDestination);
             int progress = pivotThreatDist - landingThreatDist;
             if (progress > 0) {
                 threatCost = -progress * 40;
             } else {
                 threatCost = (-progress) * 60;
             }
+            if (evidence.anchor().getY() - threatDestination.getY() > MAX_STEP_DOWN_TO_THREAT) threatCost += 2000;
         }
-        int hazards = target.evidence().hazardCells() != null ? target.evidence().hazardCells().size() : 0;
+        int hazards = evidence.hazardCells() != null ? evidence.hazardCells().size() : 0;
         int hazardCost = hazards * 150;
         int egressCost = 0;
-        if (target.scoredCandidate() != null && target.scoredCandidate().candidate().supportedEgress()) {
+        if (scoredCandidate != null && scoredCandidate.candidate().supportedEgress()) {
             egressCost = -200;
         } else {
             egressCost = 300;
@@ -8231,11 +9182,38 @@ public final class LivingWallCoordinator {
         return findClusterTargets(level, cluster, threatDestination);
     }
 
+    /** Every place that is only a short walk away. Nobody builds a bridge around the corner of a cliff or over a hole beside the way. */
+    private static Set<Long> withinStroll(ServerLevel level, BlockPos start) {
+        Set<Long> reached = new HashSet<>();
+        if (level == null) return reached;
+        List<BlockPos> edge = List.of(start);
+        reached.add(start.asLong());
+        for (int step = 0; step < MAX_STROLL && !edge.isEmpty(); step++) {
+            List<BlockPos> next = new ArrayList<>();
+            for (BlockPos from : edge) {
+                for (Direction side : Direction.Plane.HORIZONTAL) {
+                    for (int y = 1; y >= -1; y--) {
+                        BlockPos to = from.relative(side).above(y);
+                        if (reached.contains(to.asLong())) break;
+                        if (!isSafeLanding(level, to)) continue;
+                        reached.add(to.asLong());
+                        next.add(to);
+                        break;
+                    }
+                }
+            }
+            edge = next;
+        }
+        return reached;
+    }
+
     private static List<SelectedTargetEvidence> selectDistinctCandidates(ServerLevel level, List<Mob> cluster,
                                                                          Vec3 center, BlockPos threat,
                                                                          List<ScoredTarget> candidates,
                                                                          TargetRouteProbeStats routeStats) {
         List<SelectedTargetEvidence> selected = new ArrayList<>();
+        RouteProbeContext routeProbeContext = null;
+        Map<BlockPos, Set<Long>> strolls = new HashMap<>();
         for (ScoredTarget candidate : candidates) {
             BlockPos routeTarget = candidate == null || candidate.evidence() == null ? null : candidate.evidence().anchor();
             CanonicalFeetCorridor corridor = candidate == null ? null : candidate.corridor();
@@ -8246,9 +9224,22 @@ public final class LivingWallCoordinator {
                 routeStats.recordCandidateFailure(routeStats.failureReason);
                 continue;
             }
-            RouteProbeOutcome probeOutcome = routeBudgetSatisfied(level, cluster, routeTarget, candidate.evidence(), corridor, routeStats);
+            BlockPos start = corridor == null ? null : corridor.pivot();
+            if (start != null && routeTarget != null
+                    && strolls.computeIfAbsent(start, from -> withinStroll(level, from)).contains(routeTarget.asLong())) {
+                routeStats.recordCandidateFailure("walkable");
+                continue;
+            }
+            if (routeProbeContext == null) routeProbeContext = createRouteProbeContext(level, cluster);
+            RouteProbeOutcome probeOutcome = routeBudgetSatisfied(level, cluster, routeTarget, candidate.evidence(), corridor,
+                    routeStats, routeProbeContext);
             if (!probeOutcome.successful()) {
                 routeStats.recordCandidateFailure(probeOutcome.failureReason());
+                if ("probe_budget_exhausted_defer".equals(probeOutcome.failureReason())) {
+                    routeStats.budgetDeferred = true;
+                    routeStats.failureReason = probeOutcome.failureReason();
+                    break;
+                }
                 continue;
             }
             boolean distinct = selected.stream().noneMatch(existing -> {
@@ -8268,9 +9259,16 @@ public final class LivingWallCoordinator {
 
     static RouteProbeProof routeBudgetSatisfiedForTest(ServerLevel level, List<Mob> cluster, BlockPos target,
                                                       WallProfileScanner.TargetEvidence evidence, CanonicalFeetCorridor corridor) {
+        return routeBudgetSatisfiedForTest(level, cluster, target, evidence, corridor, true);
+    }
+
+    static RouteProbeProof routeBudgetSatisfiedForTest(ServerLevel level, List<Mob> cluster, BlockPos target,
+                                                      WallProfileScanner.TargetEvidence evidence, CanonicalFeetCorridor corridor,
+                                                      boolean allowPathAttempt) {
         BlockPos routeTarget = target;
         TargetRouteProbeStats stats = new TargetRouteProbeStats();
-        RouteProbeOutcome outcome = routeBudgetSatisfied(level, cluster, routeTarget, evidence, corridor, stats);
+        RouteProbeOutcome outcome = routeBudgetSatisfied(level, cluster, routeTarget, evidence, corridor, stats,
+                (RouteProbeContext) null, (routeLevel, priority) -> allowPathAttempt);
         return new RouteProbeProof(corridor != null, stats.intakeResolutionAttempts, stats.routeProbeAttempts,
                 stats.reservations, stats.pathCreationAttempts, outcome.failureReason());
     }
@@ -8293,6 +9291,25 @@ public final class LivingWallCoordinator {
                                                           WallProfileScanner.TargetEvidence evidence,
                                                           CanonicalFeetCorridor corridor,
                                                           TargetRouteProbeStats routeStats) {
+        return routeBudgetSatisfied(level, cluster, routeTarget, evidence, corridor, routeStats, (RouteProbeContext) null);
+    }
+
+    private static RouteProbeOutcome routeBudgetSatisfied(ServerLevel level, List<Mob> cluster, BlockPos routeTarget,
+                                                          WallProfileScanner.TargetEvidence evidence,
+                                                          CanonicalFeetCorridor corridor,
+                                                          TargetRouteProbeStats routeStats,
+                                                          RouteProbeContext routeProbeContext) {
+        return routeBudgetSatisfied(level, cluster, routeTarget, evidence, corridor, routeStats, routeProbeContext,
+                (routeLevel, priority) -> com.example.soundattract.pathfinding.PathTaskScheduler
+                        .tryConsumePathAttempt(routeLevel, priority));
+    }
+
+    private static RouteProbeOutcome routeBudgetSatisfied(ServerLevel level, List<Mob> cluster, BlockPos routeTarget,
+                                                          WallProfileScanner.TargetEvidence evidence,
+                                                          CanonicalFeetCorridor corridor,
+                                                          TargetRouteProbeStats routeStats,
+                                                          RouteProbeContext routeProbeContext,
+                                                          BiPredicate<ServerLevel, com.example.soundattract.pathfinding.PathTaskScheduler.Priority> pathAttemptGate) {
         if (routeStats == null) routeStats = new TargetRouteProbeStats();
         if (level == null || cluster == null || cluster.isEmpty() || routeTarget == null) {
             routeStats.failureReason = "invalid_route_target";
@@ -8308,36 +9325,27 @@ public final class LivingWallCoordinator {
             routeStats.failureReason = routeValidation.reason().name().toLowerCase();
             return new RouteProbeOutcome(null, routeStats.failureReason);
         }
-        LivingBridgePositionPlan positionPlan = state(level).positionPlans.get(targetRosterFingerprint(cluster));
-        List<Mob> orderedWorkers = cluster.stream()
-                .filter(mob -> mob != null && mob.isAlive() && !mob.isRemoved() && isEligible(mob))
-                .sorted(Comparator.comparing((Mob mob) -> {
-                            GroundingObservation grounding = state(level).groundingObservations.get(mob.getUUID());
-                            return positionPlan == null || grounding != null && grounding.groundedTicks() >= 2 ? 0 : 1;
-                        })
-                        .thenComparingDouble(mob -> mob.distanceToSqr(Vec3.atBottomCenterOf(routeTarget))))
-                .limit(TARGET_ROUTE_PROBE_LIMIT)
-                .toList();
-        routeStats.eligibleCandidates = (int) cluster.stream()
-                .filter(mob -> mob != null && mob.isAlive() && !mob.isRemoved() && isEligible(mob)).count();
-        routeStats.groundedCandidates = (int) orderedWorkers.stream().filter(mob -> {
-            GroundingObservation grounding = state(level).groundingObservations.get(mob.getUUID());
-            return positionPlan == null || grounding != null && grounding.groundedTicks() >= 2;
-        }).count();
+        if (routeProbeContext == null) routeProbeContext = createRouteProbeContext(level, cluster);
+        RouteProbeContext probeContext = routeProbeContext;
+        List<RouteProbeWorker> orderedWorkers = nearestRouteProbeWorkers(probeContext, routeTarget);
+        routeStats.eligibleCandidates = probeContext.eligibleWorkers().size();
+        routeStats.groundedCandidates = (int) orderedWorkers.stream().filter(worker -> probeContext.positionPlan() == null
+                || worker.groundedTicks() >= 2).count();
         if (orderedWorkers.isEmpty()) {
             routeStats.failureReason = "no_eligible_worker";
             return new RouteProbeOutcome(null, routeStats.failureReason);
         }
         List<SourceStagingAttempt> attempts = new ArrayList<>();
         String deferredFailure = null;
-        for (Mob probe : orderedWorkers) {
+        for (RouteProbeWorker orderedWorker : orderedWorkers) {
+            Mob probe = orderedWorker.mob();
             WorkerRouteStartState start = resolveWorkerRouteStartState(level, probe);
             routeStats.intakeResolutionAttempts++;
-            GroundingObservation grounding = state(level).groundingObservations.get(probe.getUUID());
             boolean closeToAnchor = probe.distanceToSqr(Vec3.atBottomCenterOf(routeTarget)) <= 16.0D;
             boolean hasSupport = hasMobCompatibleStartSupport(level, probe, probe.getBoundingBox());
+            LivingBridgePositionPlan positionPlan = probeContext.positionPlan();
             if (positionPlan != null && positionPlan.startTick() < level.getGameTime()
-                    && (grounding == null || grounding.groundedTicks() < (closeToAnchor || hasSupport ? 1 : 2))) {
+                    && orderedWorker.groundedTicks() < (closeToAnchor || hasSupport ? 1 : 2)) {
                 deferredFailure = preferDeferredReason(deferredFailure, "worker_airborne_defer");
                 routeStats.deferredCandidates++;
                 routeStats.workerFailureReason = "worker_airborne_defer";
@@ -8383,6 +9391,12 @@ public final class LivingWallCoordinator {
                 routeStats.workerFailureReason = routeStats.failureReason;
                 break;
             }
+            if (!pathAttemptGate.test(level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) {
+                routeStats.budgetDeferred = true;
+                routeStats.failureReason = "probe_budget_exhausted_defer";
+                routeStats.workerFailureReason = routeStats.failureReason;
+                return new RouteProbeOutcome(null, routeStats.failureReason);
+            }
             routeStats.reservations++;
             routeStats.routeProbeAttempts++;
             routeStats.routeMode = "SOURCE_APPROACH";
@@ -8397,7 +9411,7 @@ public final class LivingWallCoordinator {
                 routeStats.failureReason = "intake_unreachable";
                 routeStats.workerFailureReason = routeStats.failureReason;
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-                    SoundAttractMod.LOGGER.info("[LivingWallCoordinator] route_probe_rejected worker={} target={} intake={} pathNull={} canReach={} pathTarget={} pathNodes={} failure={}",
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] route_probe_rejected worker={} target={} intake={} pathNull={} canReach={} pathTarget={} pathNodes={} failure={}",
                             attempt.worker().getUUID(), routeTarget, attempt.intakeWindow().feederApproach(),
                             path == null, path != null && path.canReach(), path == null ? null : path.getTarget(),
                             path == null ? 0 : path.getNodeCount(), routeStats.failureReason);
@@ -8408,7 +9422,7 @@ public final class LivingWallCoordinator {
                 routeStats.failureReason = "source_approach_invalid";
                 routeStats.workerFailureReason = routeStats.failureReason;
                 if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-                    SoundAttractMod.LOGGER.info("[LivingWallCoordinator] route_probe_rejected worker={} target={} intake={} pathTarget={} pathNodes={} failure={}",
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] route_probe_rejected worker={} target={} intake={} pathTarget={} pathNodes={} failure={}",
                             attempt.worker().getUUID(), routeTarget, attempt.intakeWindow().feederApproach(),
                             path.getTarget(), path.getNodeCount(), routeStats.failureReason);
                 }
@@ -8419,7 +9433,7 @@ public final class LivingWallCoordinator {
             routeStats.successes++;
             routeStats.failureReason = null;
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] route_probe_summary worker={} target={} intake={} routeProbes={} routeSuccesses={} routeNodes={} routeSamples={} routeMode={} routeFailure={}",
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] route_probe_summary worker={} target={} intake={} routeProbes={} routeSuccesses={} routeNodes={} routeSamples={} routeMode={} routeFailure={}",
                         attempt.worker().getUUID(), routeTarget, attempt.intakeWindow().feederApproach(),
                         routeStats.reservations, routeStats.successes, fullRoute.size(), routeStats.routeSamples,
                         routeStats.routeMode, routeStats.failureReason);
@@ -8751,6 +9765,17 @@ public final class LivingWallCoordinator {
         return false;
     }
 
+    private static boolean hasVerifiedPhysicalSupport(ServerLevel level, Mob worker, AABB body) {
+        if (level == null || worker == null || body == null || !level.noCollision(worker, body)) return false;
+        AABB contact = body.move(0.0D, -CONTACT_EPSILON, 0.0D);
+        return level.getBlockCollisions(worker, contact).iterator().hasNext();
+    }
+
+    private static boolean hasStrictRecoveryContact(ServerLevel level, Mob worker, AABB body) {
+        if (level == null || worker == null || body == null || !level.noCollision(worker, body)) return false;
+        return level.getBlockCollisions(worker, body.move(0.0D, -0.001D, 0.0D)).iterator().hasNext();
+    }
+
     static boolean isMobCompatibleWorkerSupportShape(VoxelShape shape, AABB body, BlockPos supportPos) {
         if (shape == null || shape.isEmpty() || body == null || supportPos == null) return false;
         AABB footprint = new AABB(body.minX, body.minY - CONTACT_EPSILON, body.minZ, body.maxX, body.minY + CONTACT_EPSILON, body.maxZ);
@@ -8791,7 +9816,7 @@ public final class LivingWallCoordinator {
             return;
         }
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)) {
-        SoundAttractMod.LOGGER.debug("[LivingWallCoordinator] admission_intake_rejected worker={} pos={} blockLoaded={} aboveLoaded={} belowLoaded={} grounded={} falling={} fluid={} referenceY={} reason={} scope={} candidateCount={} loadedCandidates={} rejectionCounts={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] admission_intake_rejected worker={} pos={} blockLoaded={} aboveLoaded={} belowLoaded={} grounded={} falling={} fluid={} referenceY={} reason={} scope={} candidateCount={} loadedCandidates={} rejectionCounts={}",
                 worker.getUUID(), worker.position(), start.blockLoaded(), start.aboveLoaded(), start.belowLoaded(),
                 start.grounded(), start.falling(), start.fluidState(), start.referenceY(), reason,
                 admissionIntakeFailureScope(reason), candidateCount, loadedCandidates, rejectionCounts);
@@ -8844,10 +9869,12 @@ public final class LivingWallCoordinator {
     private static void addAdmissionIntakeCandidate(Set<BlockPos> ordered, BlockPos routeTarget, Vec3 horizontal,
                                                     Vec3 side, int depth, int lateral) {
         if (ordered == null || routeTarget == null || horizontal == null || side == null || depth < 1) return;
-        Vec3 offset = horizontal.scale(depth).add(side.scale(lateral));
-        BlockPos adjusted = BlockPos.containing(Vec3.atBottomCenterOf(routeTarget).add(offset));
+        BlockPos adjusted = new BlockPos(
+                Mth.floor(routeTarget.getX() + 0.5D + (horizontal.x * depth + side.x * lateral)),
+                Mth.floor(routeTarget.getY() + 0.0D + (horizontal.y * depth + side.y * lateral)),
+                Mth.floor(routeTarget.getZ() + 0.5D + (horizontal.z * depth + side.z * lateral)));
         if (isAdmissionIntakeOnSourceSideVector(routeTarget, horizontal, adjusted)) {
-            ordered.add(adjusted.immutable());
+            ordered.add(adjusted);
         }
     }
 
@@ -8929,8 +9956,8 @@ public final class LivingWallCoordinator {
         if (intakeOrigin == null || horizontal == null || surface == null || horizontal.horizontalDistanceSqr() < 1.0E-6D) {
             return false;
         }
-        Vec3 delta = Vec3.atBottomCenterOf(surface).subtract(Vec3.atBottomCenterOf(intakeOrigin));
-        return delta.dot(horizontal) >= -0.15D;
+        return (surface.getX() - intakeOrigin.getX()) * horizontal.x + (surface.getY() - intakeOrigin.getY()) * horizontal.y
+                + (surface.getZ() - intakeOrigin.getZ()) * horizontal.z >= -0.15D;
     }
 
     static String localRouteBudgetFailureForTest(int reservations, int samples, int localSuccesses, int routeSize) {
@@ -8952,7 +9979,7 @@ public final class LivingWallCoordinator {
             return;
         }
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)) {
-        SoundAttractMod.LOGGER.debug("[LivingWallCoordinator] admission_intake_candidate worker={} origin={} candidate={} surface={} reason={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] admission_intake_candidate worker={} origin={} candidate={} surface={} reason={}",
                 worker.getUUID(), intakeOrigin, candidate, surface, reason);
         }
     }
@@ -8971,10 +9998,8 @@ public final class LivingWallCoordinator {
         String routeFailure = validateSourceApproachRoute(intakeOrigin, towardWorker, corridor, route);
         if (routeFailure != null) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)) {
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] SOURCE_APPROACH route_rejected worker={} target={} intake={} reason={} routeNodes={}",
+                com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] SOURCE_APPROACH route_rejected worker={} target={} intake={} reason={} routeNodes={}",
                         worker.getUUID(), routeTarget, intakeWindow.feederApproach(), routeFailure, route);
-                }
             }
             return List.of();
         }
@@ -9091,6 +10116,33 @@ public final class LivingWallCoordinator {
             }
         }
         return best;
+    }
+
+    /** Mobs still some way off would start where they stand: a bridge starts where the ground ends, a pillar near the wall. */
+    private static BlockPos startOfBridge(ServerLevel level, BlockPos source, BlockPos threat, int maximumDistance) {
+        int dx = threat.getX() - source.getX();
+        int dz = threat.getZ() - source.getZ();
+        int steps = Math.max(Math.abs(dx), Math.abs(dz));
+        double reach = configOrDefault(LivingWallConfig.MAX_PILLAR_TILT_DISTANCE, 6.25D) - 1.0D;
+        List<BlockPos> walked = new ArrayList<>();
+        BlockPos current = source;
+        for (int step = 1; step <= Math.min(steps, maximumDistance); step++) {
+            walked.add(current);
+            BlockPos ahead = new BlockPos(source.getX() + Math.round(dx * step / (float) steps), current.getY(),
+                    source.getZ() + Math.round(dz * step / (float) steps));
+            if (!level.isLoaded(ahead)) return source;
+            BlockPos next = isSafeLanding(level, ahead) ? ahead : isSafeLanding(level, ahead.below()) ? ahead.below()
+                    : isSafeLanding(level, ahead.above()) ? ahead.above() : null;
+            if (next == null) {
+                int surface = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                        ahead.getX(), ahead.getZ());
+                if (surface <= current.getY() - 2) return current;
+                boolean outOfReach = horizontalDistance(source, ahead) > reach;
+                return outOfReach ? walked.get(Math.max(0, walked.size() - 1 - PILLAR_WALL_DISTANCE)) : source;
+            }
+            current = next;
+        }
+        return source;
     }
 
     private static int compareBlockCoordinates(BlockPos first, BlockPos second) {
@@ -9301,6 +10353,10 @@ public final class LivingWallCoordinator {
                 .min(Comparator.comparingDouble(mob -> mob.distanceToSqr(Vec3.atBottomCenterOf(target))))
                 .orElse(null);
         if (probe == null) return false;
+        var pathPriority = formation == null
+                ? com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL
+                : com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED;
+        if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(level, pathPriority)) return false;
         var path = probe.getNavigation().createPath(target, 0);
         boolean reachable = path != null && path.canReach() && path.getTarget() != null
                 && path.getTarget().distSqr(target) <= 1.0D;
@@ -9439,7 +10495,7 @@ public final class LivingWallCoordinator {
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)
                 && now >= scanState.nextDangerLogTick) {
             scanState.nextDangerLogTick = now + TARGET_SCAN_CACHE_TICKS;
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Danger target scan pivot={} probes={} lowerCandidates={} rejectedLanding={} rejectedRoute={} selected={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Danger target scan pivot={} probes={} lowerCandidates={} rejectedLanding={} rejectedRoute={} selected={}",
                     pivot, probes, lowerCandidates, rejectedLanding, rejectedRoute, best);
         }
         return best;
@@ -9486,21 +10542,29 @@ public final class LivingWallCoordinator {
                                                               BlockPos threat, WallProfileScanner.RayEvidence ray,
                                                               int rayOrdinal, BlockPos structuralCell,
                                                               int structuralIndex, BodyGeometry geometry,
-                                                              Vec3 center, LandingRejectionCounts counts) {
+                                                              Vec3 center, LandingRejectionCounts counts,
+                                                              TargetLandingValidationCache validationCache,
+                                                              int maximumConfiguredGap, int maximumConfiguredHeight) {
         if (level == null || pivot == null || threat == null || ray == null || structuralCell == null
                 || geometry == null || center == null) return null;
-        LinkedHashSet<BlockPos> candidates = new LinkedHashSet<>();
-        BlockPos canonical = resolveStructuralLanding(level, structuralCell, pivot, ray.direction());
-        if (canonical != null) candidates.add(canonical.immutable());
+        BlockPos canonical = validationCache.resolveCanonicalLanding(level, structuralCell, pivot, ray.direction());
+        int configuredMaximumGap = maximumConfiguredGap + 1;
         int horizontalDistance = Math.min(MAX_EXTERIOR_LANDING_DISTANCE,
-                Math.max(1, LivingWallConfig.MAX_GAP.get() + 1));
-        int verticalDistance = Math.min(MAX_EXTERIOR_LANDING_HEIGHT,
-                Math.max(0, LivingWallConfig.MAX_HEIGHT.get()));
-        candidates.addAll(WallProfileScanner.exteriorLandingCandidates(structuralCell, pivot, ray.direction(),
-                horizontalDistance, verticalDistance));
+                Math.max(1, configuredMaximumGap));
+        double maximumGap = configuredMaximumGap;
+        double maximumGapSqr = maximumGap * maximumGap;
+        int verticalDistance = Math.min(MAX_EXTERIOR_LANDING_HEIGHT, Math.max(0, maximumConfiguredHeight));
+        Iterator<BlockPos> candidates = WallProfileScanner.exteriorLandingCandidates(
+                canonical, structuralCell, pivot, ray.direction(), horizontalDistance, verticalDistance);
+        TargetLandingValidationCache.BarrenKey barrenKey = new TargetLandingValidationCache.BarrenKey(structuralCell.asLong(),
+                pivot.asLong(), canonical == null ? Long.MIN_VALUE : canonical.asLong(),
+                WallProfileScanner.landingSide(ray.direction()));
+        if (validationCache.barren.contains(barrenKey)) return null;
+        boolean anyQualified = false;
         TargetLandingSelection fallbackDrop = null;
         int inspected = 0;
-        for (BlockPos candidate : candidates) {
+        while (candidates.hasNext()) {
+            BlockPos candidate = candidates.next();
             if (candidate == null) { counts.nullCandidate++; continue; }
             inspected++;
             if (inspected > MAX_EXTERIOR_LANDING_CANDIDATES) {
@@ -9508,27 +10572,40 @@ public final class LivingWallCoordinator {
                 break;
             }
             counts.inspectedCandidates++;
-            boolean landingSurface = isSafeLanding(level, candidate) || isInvasionEndpoint(level, pivot, candidate);
-            if (!landingSurface) { counts.unsafeSurface++; continue; }
-            if (!hasBridgeNeed(level, pivot, candidate)) { counts.tooShort++; continue; }
-            if (bridgeLength(pivot, candidate) < 1.5D) { counts.tooShort++; continue; }
-            if (horizontalDistance(pivot, candidate) > LivingWallConfig.MAX_GAP.get() + 1.0D) { counts.tooFar++; continue; }
+            double dx = candidate.getX() - pivot.getX();
+            double dy = candidate.getY() - pivot.getY();
+            double dz = candidate.getZ() - pivot.getZ();
+            if (dx * dx + dy * dy + dz * dz < 2.25D) { counts.tooShort++; continue; }
+            if (dx * dx + dz * dz > maximumGapSqr) { counts.tooFar++; continue; }
             if (!isTargetVerticalCompatible(center, threat, candidate)) {
                 if (canonical == null || candidate.getY() < canonical.getY()) {
                     counts.verticalMismatch++;
                     continue;
                 }
             }
+            if (!hasThreatProgress(pivot, candidate, threat)) { counts.threatRejected++; continue; }
+            if (isOnRoofOver(validationCache.coverHeight(level, threat), threat, candidate)) { counts.onRoof++; continue; }
+            if (isUselessTreetop(level, threat, candidate)) { counts.onRoof++; continue; }
+            boolean landingSurface = validationCache.isLandingSurface(level, pivot, candidate);
+            if (!landingSurface) { counts.unsafeSurface++; continue; }
+            if (!validationCache.hasBridgeNeed(level, pivot, candidate)) { counts.tooShort++; continue; }
+            if (isFartherBehindBarrier(level, pivot, candidate)) { counts.behindBarrier++; continue; }
+            anyQualified = true;
             CanonicalCorridorDecision decision = evaluateCanonicalCorridorAtCandidate(level, pivot, threat, ray,
                     rayOrdinal, structuralCell, structuralIndex, candidate);
             if (!decision.accepted()) { counts.corridorRejected++; continue; }
             ConstructionScenario scenario = parseConstructionScenario(decision.evidence().scenario());
-            if (scenario == null || scenario == ConstructionScenario.NONE) { counts.scenarioRejected++; continue; }
-            List<BlockPos> hazards = carriedRayHazards(ray, pivot, candidate);
-            if (scenario == ConstructionScenario.HAZARD_AND_WALL && hazards.isEmpty()) { counts.hazardRejected++; continue; }
+            if (scenario == null || scenario == ConstructionScenario.NONE
+                    || scenario == ConstructionScenario.DROP_TO_LEDGE && dropsBelowThreat(candidate, threat)) {
+                counts.scenarioRejected++;
+                continue;
+            }
+            if (scenario == ConstructionScenario.HAZARD_AND_WALL && decision.evidence().hazardCells().isEmpty()) {
+                counts.hazardRejected++;
+                continue;
+            }
             if (!hasWallProgress(pivot, candidate, decision.evidence().wallFace())) { counts.spanRejected++; continue; }
-            if (!hasThreatProgress(pivot, candidate, threat)) { counts.threatRejected++; continue; }
-            CanonicalFeetCorridor executable = executableCorridor(level, decision.corridor(), geometry);
+            CanonicalFeetCorridor executable = executableCorridor(level, decision.corridor(), geometry, validationCache);
             if (executable == null) { counts.executableRejected++; continue; }
             if (!orderedCorridorTransitionValid(executable, decision.evidence(), threat, scenario)) { counts.transitionRejected++; continue; }
             if (!hasWallProgress(pivot, executable.egressFeet(), decision.evidence().wallFace())) { counts.egressSpanRejected++; continue; }
@@ -9540,7 +10617,26 @@ public final class LivingWallCoordinator {
                 fallbackDrop = new TargetLandingSelection(candidate, new CanonicalCorridorDecision(decision.evidence(), executable, null));
             }
         }
+        if (!anyQualified) validationCache.barren.add(barrenKey);
         return fallbackDrop;
+    }
+
+    /** Whoever climbs onto the roof over the target is no closer to it than before. */
+    private static boolean isOnRoofOver(int coverHeight, BlockPos threat, BlockPos landing) {
+        return coverHeight <= landing.getY() + 1 && landing.getY() > threat.getY() + MAX_STEP_DOWN_TO_THREAT
+                && Math.abs(landing.getX() - threat.getX()) <= ROOF_REACH && Math.abs(landing.getZ() - threat.getZ()) <= ROOF_REACH;
+    }
+
+    /** A tree on the way is not worth climbing, unless the target sits in it. */
+    private static boolean isUselessTreetop(ServerLevel level, BlockPos threat, BlockPos landing) {
+        if (Math.abs(landing.getX() - threat.getX()) <= ROOF_REACH && Math.abs(landing.getZ() - threat.getZ()) <= ROOF_REACH
+                && Math.abs(landing.getY() - threat.getY()) <= ROOF_REACH) return false;
+        return level.isLoaded(landing) && level.getBlockState(landing.below()).is(BlockTags.LEAVES);
+    }
+
+    /** Climbing down into a ravine leads nowhere when the target is up on its other side. */
+    private static boolean dropsBelowThreat(BlockPos landing, BlockPos threat) {
+        return landing.getY() < threat.getY() - 2;
     }
 
     private static final class LandingRejectionCounts {
@@ -9555,6 +10651,8 @@ public final class LivingWallCoordinator {
         int hazardRejected;
         int spanRejected;
         int threatRejected;
+        int onRoof;
+        int behindBarrier;
         int executableRejected;
         int transitionRejected;
         int egressSpanRejected;
@@ -9566,32 +10664,338 @@ public final class LivingWallCoordinator {
             return "null=" + nullCandidate + ",budget=" + candidateBudget + ",unsafe=" + unsafeSurface
                     + ",short=" + tooShort + ",far=" + tooFar + ",vertical=" + verticalMismatch
                     + ",corridor=" + corridorRejected + ",scenario=" + scenarioRejected + ",hazard=" + hazardRejected
-                    + ",span=" + spanRejected + ",threat=" + threatRejected + ",executable=" + executableRejected
+                    + ",span=" + spanRejected + ",roof=" + onRoof + ",barrier=" + behindBarrier + ",threat=" + threatRejected + ",executable=" + executableRejected
                     + ",transition=" + transitionRejected + ",egressSpan=" + egressSpanRejected
                     + ",egressThreat=" + egressThreatRejected;
         }
+    }
+
+    private static final class TargetLandingValidationCache {
+        private static final byte SAFE_CHECKED = 1;
+        private static final byte SAFE_RESULT = 1 << 1;
+        private static final byte BRIDGE_NEED_CHECKED = 1 << 2;
+        private static final byte BRIDGE_NEED_RESULT = 1 << 3;
+
+        private boolean enabled;
+        private int lookups;
+        private int hits;
+
+        TargetLandingValidationCache(boolean enabled) {
+            this(enabled, Math.max(1, LivingWallConfig.MAX_GAP.get() + 1) + 2);
+        }
+
+        TargetLandingValidationCache(boolean canReuse, int validationRadius) {
+            this.enabled = canReuse;
+            this.validationRadius = validationRadius;
+        }
+
+        private final int validationRadius;
+        private boolean initialized;
+        private it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap candidateFlags;
+        private Map<CanonicalLandingKey, BlockPos> canonicalLandingResults;
+        private Map<RouteLegKey, List<BlockPos>> routeLegResults;
+        private int canonicalLookups;
+        private int canonicalHits;
+        private int routeLegLookups;
+        private int routeLegCacheHits;
+        private int routeSearches;
+
+        private record CanonicalLandingKey(long structural, long pivot, int rayX, int rayZ,
+                                           int maximumGap, int maximumHeight) {}
+        private record BarrenKey(long structural, long pivot, long canonical, int side) {}
+        private final Set<BarrenKey> barren = new HashSet<>();
+        private BlockPos coverOver;
+        private int coverHeight;
+
+        /** Height of the first block over the head of whoever stands there; far away under the open sky. */
+        int coverHeight(ServerLevel level, BlockPos feet) {
+            if (feet.equals(coverOver)) return coverHeight;
+            coverOver = feet;
+            coverHeight = Integer.MAX_VALUE;
+            for (int y = feet.getY() + 2; y <= feet.getY() + MAX_COVER_HEIGHT; y++) {
+                BlockPos cell = new BlockPos(feet.getX(), y, feet.getZ());
+                if (level.isLoaded(cell) && !level.getBlockState(cell).getCollisionShape(level, cell).isEmpty()) {
+                    coverHeight = y;
+                    break;
+                }
+            }
+            return coverHeight;
+        }
+        private record RouteLegKey(long start, long end, long widthBits, long heightBits) {}
+
+        List<BlockPos> findRoute(ServerLevel level, BlockPos start, BlockPos end, double width, double height) {
+            if (level == null || start == null || end == null || !prepare(level, start)) {
+                return LivingBridgeRouteSearch.findRoute(level, start, end, width, height,
+                        LivingBridgeRouteSearch.MAX_NODE_BUDGET);
+            }
+            routeLegLookups++;
+            RouteLegKey key = new RouteLegKey(start.asLong(), end.asLong(),
+                    Double.doubleToLongBits(width), Double.doubleToLongBits(height));
+            if (routeLegResults != null && routeLegResults.containsKey(key)) {
+                routeLegCacheHits++;
+                return routeLegResults.get(key);
+            }
+            routeSearches++;
+            List<BlockPos> route = LivingBridgeRouteSearch.findRoute(level, start, end, width, height,
+                    LivingBridgeRouteSearch.MAX_NODE_BUDGET);
+            if (routeLegResults == null) routeLegResults = new HashMap<>(32);
+            if (routeLegResults.size() < MAX_TARGET_ROUTE_LEG_CACHE_ENTRIES) {
+                routeLegResults.put(key, route);
+            }
+            return route;
+        }
+
+        BlockPos resolveCanonicalLanding(ServerLevel level, BlockPos structural, BlockPos pivot, Vec3 rayDirection) {
+            if (!enabled || level == null || structural == null || pivot == null) {
+                return resolveStructuralLanding(level, structural, pivot, rayDirection);
+            }
+
+            int maximumGap = LivingWallConfig.MAX_GAP.get();
+            int maximumHeight = LivingWallConfig.MAX_HEIGHT.get();
+            int rayX = rayDirection == null ? 0 : rayComponentSign(rayDirection.x);
+            int rayZ = rayDirection == null ? 0 : rayComponentSign(rayDirection.z);
+            canonicalLookups++;
+            if (canonicalLandingResults != null) {
+                CanonicalLandingKey key = new CanonicalLandingKey(structural.asLong(), pivot.asLong(),
+                        rayX, rayZ, maximumGap, maximumHeight);
+                if (canonicalLandingResults.containsKey(key)) {
+                    canonicalHits++;
+                    return canonicalLandingResults.get(key);
+                }
+            }
+
+            int searchRadius = Math.max(2, Math.min(4, Math.max(1, maximumGap))) + 2;
+            if (!targetLandingChunksLoaded(level, structural, searchRadius)) {
+                return resolveStructuralLanding(level, structural, pivot, rayDirection);
+            }
+
+            CanonicalLandingKey key = new CanonicalLandingKey(structural.asLong(), pivot.asLong(),
+                    rayX, rayZ, maximumGap, maximumHeight);
+            BlockPos resolved = LivingWallCoordinator.resolveCanonicalLanding(
+                    level, structural, pivot, rayDirection, maximumGap, maximumHeight);
+            if (canonicalLandingResults == null) canonicalLandingResults = new HashMap<>(32);
+            if (canonicalLandingResults.size() < MAX_TARGET_LANDING_CACHE_ENTRIES) {
+                canonicalLandingResults.put(key, resolved == null ? null : resolved.immutable());
+            }
+            return resolved;
+        }
+
+        int canonicalLookups() {
+            return canonicalLookups;
+        }
+
+        int canonicalHits() {
+            return canonicalHits;
+        }
+
+        int routeLegLookups() {
+            return routeLegLookups;
+        }
+
+        int routeLegCacheHits() {
+            return routeLegCacheHits;
+        }
+
+        int routeSearches() {
+            return routeSearches;
+        }
+
+        int canonicalSize() {
+            return canonicalLandingResults == null ? 0 : canonicalLandingResults.size();
+        }
+
+        boolean isLandingSurface(ServerLevel level, BlockPos pivot, BlockPos candidate) {
+            if (!prepare(level, pivot)) return isSafeLanding(level, candidate);
+            long key = candidate.asLong();
+            byte flags = candidateFlags.get(key);
+            lookups++;
+            if ((flags & SAFE_CHECKED) != 0) {
+                hits++;
+            } else {
+                boolean safe = isSafeLanding(level, candidate);
+                flags |= SAFE_CHECKED;
+                if (safe) flags |= SAFE_RESULT;
+                flags = store(key, flags);
+                if (safe) return true;
+            }
+            return (flags & SAFE_RESULT) != 0;
+        }
+
+        boolean hasBridgeNeed(ServerLevel level, BlockPos pivot, BlockPos candidate) {
+            if (!prepare(level, pivot)) return LivingWallCoordinator.hasBridgeNeed(level, pivot, candidate);
+            long key = candidate.asLong();
+            byte flags = candidateFlags.get(key);
+            lookups++;
+            if ((flags & BRIDGE_NEED_CHECKED) != 0) {
+                hits++;
+                return (flags & BRIDGE_NEED_RESULT) != 0;
+            }
+            boolean needed = LivingWallCoordinator.hasBridgeNeed(level, pivot, candidate);
+            flags |= BRIDGE_NEED_CHECKED;
+            if (needed) flags |= BRIDGE_NEED_RESULT;
+            store(key, flags);
+            return needed;
+        }
+
+        private byte store(long key, byte flags) {
+            if (candidateFlags.containsKey(key) || candidateFlags.size() < MAX_TARGET_LANDING_CACHE_ENTRIES) {
+                candidateFlags.put(key, flags);
+            }
+            return flags;
+        }
+
+        private boolean prepare(ServerLevel level, BlockPos pivot) {
+            if (!initialized) {
+                initialized = true;
+                if (enabled && targetLandingChunksLoaded(level, pivot, validationRadius)) {
+                    candidateFlags = new it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap(128);
+                    candidateFlags.defaultReturnValue((byte) 0);
+                } else {
+                    enabled = false;
+                }
+            }
+            return enabled;
+        }
+
+        int size() {
+            return candidateFlags == null ? 0 : candidateFlags.size();
+        }
+
+        int lookups() {
+            return lookups;
+        }
+
+        int hits() {
+            return hits;
+        }
+    }
+
+    private static boolean targetLandingChunksLoaded(ServerLevel level, BlockPos pivot, int radius) {
+        if (level == null || pivot == null || radius < 0) return false;
+        int minChunkX = Math.floorDiv(pivot.getX() - radius, 16);
+        int maxChunkX = Math.floorDiv(pivot.getX() + radius, 16);
+        int minChunkZ = Math.floorDiv(pivot.getZ() - radius, 16);
+        int maxChunkZ = Math.floorDiv(pivot.getZ() + radius, 16);
+        for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
+            for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
+                if (level.getChunkSource().getChunkNow(chunkX, chunkZ) == null) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean recoveryTerrainChunksLoaded(ServerLevel level, Mob mob, AABB sweptBody,
+                                                        BlockPos endpoint) {
+        if (level == null || mob == null) return false;
+        if (endpoint != null && !targetLandingChunksLoaded(level, endpoint, 1)) return false;
+        AABB body = sweptBody == null ? mob.getBoundingBox() : sweptBody;
+        int minChunkX = Mth.floor(body.minX - 1.0E-7D) - 1 >> 4;
+        int maxChunkX = Mth.floor(body.maxX + 1.0E-7D) + 1 >> 4;
+        int minChunkZ = Mth.floor(body.minZ - 1.0E-7D) - 1 >> 4;
+        int maxChunkZ = Mth.floor(body.maxZ + 1.0E-7D) + 1 >> 4;
+        for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
+            for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
+                if (level.getChunkSource().getChunkNow(chunkX, chunkZ) == null) return false;
+            }
+        }
+        return true;
     }
 
     static int rayComponentSign(double component) {
         return component > 1.0E-6D ? 1 : component < -1.0E-6D ? -1 : 0;
     }
 
+    private static final class CanonicalLandingChoice {
+        private final ServerLevel level;
+        private final BlockPos structural;
+        private final BlockPos pivot;
+        private final int dx;
+        private final int dz;
+        private BlockPos bestCandidate;
+        private double bestScore = Double.POSITIVE_INFINITY;
+
+        private CanonicalLandingChoice(ServerLevel level, BlockPos structural, BlockPos pivot, int dx, int dz) {
+            this.level = level;
+            this.structural = structural;
+            this.pivot = pivot;
+            this.dx = dx;
+            this.dz = dz;
+        }
+
+        private boolean consider(BlockPos candidate) {
+            double score = candidate.distSqr(structural);
+            if (candidate.getY() > structural.getY()) score *= 0.5D;
+            if (score >= bestScore || isSheerWallFace(level, candidate, dx, dz)
+                    || !hasLandingAndEgress(level, candidate, pivot, candidate)) return bestScore == 1.0D;
+            bestCandidate = candidate;
+            bestScore = score;
+            return score == 1.0D;
+        }
+
+        /** Considers every block from the structure's height upwards, skipping those already known to be no landing. */
+        private boolean considerColumn(TerrainMemo memo, int x, int z, int maxHeight) {
+            int stretch = Integer.MIN_VALUE;
+            long[] landings = null;
+            for (int up = 0; up <= maxHeight; up++) {
+                if (!canImprove(x, up, z)) {
+                    if (up > 0) return false;
+                    continue;
+                }
+                int y = structural.getY() + up;
+                if (memo != null) {
+                    if (y >> 6 != stretch) {
+                        stretch = y >> 6;
+                        landings = memo.landings(pivot, structural.getX() + x, stretch, structural.getZ() + z, dx, dz);
+                    }
+                    long worthwhile = (~landings[0] | landings[1]) >>> (y & 63);
+                    int skipped = worthwhile == 0L ? 64 - (y & 63) : Long.numberOfTrailingZeros(worthwhile);
+                    if (skipped > 0) {
+                        up += skipped - 1;
+                        continue;
+                    }
+                }
+                BlockPos candidate = structural.offset(x, up, z);
+                boolean best = consider(candidate);
+                if (memo != null) {
+                    landings[0] |= 1L << (y & 63);
+                    if (bestCandidate == candidate) landings[1] |= 1L << (y & 63);
+                }
+                if (best) return true;
+            }
+            return false;
+        }
+
+        private boolean canImprove(int x, int y, int z) {
+            double score = (double) x * x + (double) y * y + (double) z * z;
+            if (y > 0) score *= 0.5D;
+            return score < bestScore;
+        }
+    }
+
     private static BlockPos resolveCanonicalLanding(ServerLevel level, BlockPos structural,
                                                      BlockPos pivot, Vec3 rayDirection) {
         if (level == null || structural == null || pivot == null) return null;
+        return resolveCanonicalLanding(level, structural, pivot, rayDirection,
+                LivingWallConfig.MAX_GAP.get(), LivingWallConfig.MAX_HEIGHT.get());
+    }
+
+    private static BlockPos resolveCanonicalLanding(ServerLevel level, BlockPos structural,
+                                                     BlockPos pivot, Vec3 rayDirection,
+                                                     int maximumGap, int maximumHeight) {
+        if (level == null || structural == null || pivot == null) return null;
         int dx = Integer.compare(structural.getX(), pivot.getX());
         int dz = Integer.compare(structural.getZ(), pivot.getZ());
-        int maxHeight = LivingWallConfig.MAX_HEIGHT.get();
+        int maxHeight = maximumHeight;
         int crestY = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, structural.getX(), structural.getZ());
         if (crestY > structural.getY() && crestY <= structural.getY() + maxHeight + 2) {
             BlockPos crest = new BlockPos(structural.getX(), crestY, structural.getZ());
-            if (isSafeLanding(level, crest) && hasLandingAndEgress(level, crest, pivot, crest)
+            if (hasLandingAndEgress(level, crest, pivot, crest)
                     && !isSheerWallFace(level, crest, dx, dz)) {
                 return crest.immutable();
             }
             if (dx != 0 || dz != 0) {
                 BlockPos forwardCrest = crest.offset(dx, 0, dz);
-                if (isSafeLanding(level, forwardCrest) && hasLandingAndEgress(level, forwardCrest, pivot, forwardCrest)
+                if (hasLandingAndEgress(level, forwardCrest, pivot, forwardCrest)
                         && !isSheerWallFace(level, forwardCrest, dx, dz)) {
                     return forwardCrest.immutable();
                 }
@@ -9599,58 +11003,54 @@ public final class LivingWallCoordinator {
         }
         for (int up = maxHeight; up >= 1; up--) {
             BlockPos above = structural.above(up);
-            if (!level.isLoaded(above) || !level.isLoaded(above.above()) || !level.isLoaded(above.below())) continue;
-            BlockState aboveState = level.getBlockState(above);
-            if (aboveState.getCollisionShape(level, above).isEmpty()
-                    && level.getBlockState(above.above()).getCollisionShape(level, above.above()).isEmpty()
-                    && hasStableSupport(level, above.below(), level.getBlockState(above.below()))) {
-                if (isSafeLanding(level, above) && hasLandingAndEgress(level, above, pivot, above)
+            if (remembered(level, above, TerrainMemo.STANDABLE, 0, 0, LivingWallCoordinator::isStandable)) {
+                if (hasLandingAndEgress(level, above, pivot, above)
                         && !isSheerWallFace(level, above, dx, dz)) {
                     return above.immutable();
                 }
                 if (dx != 0 || dz != 0) {
                     BlockPos forward = above.offset(dx, 0, dz);
-                    if (isSafeLanding(level, forward) && hasLandingAndEgress(level, forward, pivot, forward)
+                    if (hasLandingAndEgress(level, forward, pivot, forward)
                             && !isSheerWallFace(level, forward, dx, dz)) {
                         return forward.immutable();
                     }
                 }
             }
         }
-        List<BlockPos> candidates = new ArrayList<>();
+        CanonicalLandingChoice choice = new CanonicalLandingChoice(level, structural, pivot, dx, dz);
         if (dx != 0 || dz != 0) {
-            candidates.add(structural.offset(dx, 0, dz));
-            candidates.add(structural.offset(dx, 1, dz));
-            candidates.add(structural.offset(2 * dx, 0, 2 * dz));
-            candidates.add(structural.offset(2 * dx, 1, 2 * dz));
+            if (choice.consider(structural.offset(dx, 0, dz))) return choice.bestCandidate.immutable();
+            if (choice.consider(structural.offset(dx, 1, dz))) return choice.bestCandidate.immutable();
+            if (choice.consider(structural.offset(2 * dx, 0, 2 * dz))) return choice.bestCandidate.immutable();
+            if (choice.consider(structural.offset(2 * dx, 1, 2 * dz))) return choice.bestCandidate.immutable();
         }
         if (rayDirection != null) {
             int rx = rayComponentSign(rayDirection.x);
             int rz = rayComponentSign(rayDirection.z);
-            if (rx != 0 || rz != 0) candidates.add(structural.offset(rx, 0, rz));
+            if ((rx != 0 || rz != 0) && choice.consider(structural.offset(rx, 0, rz))) {
+                return choice.bestCandidate.immutable();
+            }
         }
-        int maxRad = Math.min(4, Math.max(1, LivingWallConfig.MAX_GAP.get()));
+        int maxRad = Math.min(4, Math.max(1, maximumGap));
+        TerrainMemo memo = terrainMemo(level);
         for (int radius = 1; radius <= maxRad; radius++) {
+            if (minimumCanonicalLandingRingScore(radius, maxHeight) >= choice.bestScore) break;
             for (int x = -radius; x <= radius; x++) {
                 for (int z = -radius; z <= radius; z++) {
                     if (Math.max(Math.abs(x), Math.abs(z)) != radius) continue;
-                    for (int yOff = 0; yOff <= maxHeight; yOff++) {
-                        candidates.add(structural.offset(x, yOff, z));
-                    }
+                    if (choice.considerColumn(memo, x, z, maxHeight)) return choice.bestCandidate.immutable();
                 }
             }
         }
-        return candidates.stream().filter(candidate -> !isSheerWallFace(level, candidate, dx, dz)
-                        && (isSafeLanding(level, candidate) || isInvasionEndpoint(level, pivot, candidate))
-                        && hasLandingAndEgress(level, candidate, pivot, candidate))
-                .min(Comparator.comparingDouble(candidate -> {
-                    double distSqr = candidate.distSqr(structural);
-                    if (candidate.getY() > structural.getY()) {
-                        distSqr *= 0.5D;
-                    }
-                    return distSqr;
-                }))
-                .map(BlockPos::immutable).orElse(null);
+        return choice.bestCandidate == null ? null : choice.bestCandidate.immutable();
+    }
+
+    static double minimumCanonicalLandingRingScore(int radius, int maxHeight) {
+        int safeRadius = Math.max(1, radius);
+        int safeHeight = Math.max(0, maxHeight);
+        double horizontalMinimum = (double) safeRadius * safeRadius;
+        return safeHeight > 0 ? Math.min(horizontalMinimum, (horizontalMinimum + 1.0D) * 0.5D)
+                : horizontalMinimum;
     }
 
     private static boolean isOpenTrapdoor(BlockState state) {
@@ -9664,7 +11064,7 @@ public final class LivingWallCoordinator {
         boolean important = reason.startsWith("formation admitted") || reason.startsWith("build rejected: footprint_conflict");
         if (!important && now < state.nextAdmissionLogTick) return;
         if (!important) state.nextAdmissionLogTick = now + RECRUITMENT_TIMEOUT_TICKS;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Non-raid admission: {}", reason);
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Non-raid admission: {}", reason);
     }
 
     private static void recordBuildGate(PerLevelState state, String reason) {
@@ -9681,7 +11081,7 @@ public final class LivingWallCoordinator {
         long now = level.getGameTime();
         if (now < state.nextPlanDiagnosticLogTick) return;
         state.nextPlanDiagnosticLogTick = now + 20L;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Plan search rejected seed={} anchor={} target={} columns={} hazards={} reasons={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Plan search rejected seed={} anchor={} target={} columns={} hazards={} reasons={}",
                 seed, anchor, target, columns, hazards, rejections);
     }
 
@@ -9705,7 +11105,7 @@ public final class LivingWallCoordinator {
         RejectedLivingWallCandidate diagnostic = projectRejectedLivingWallCandidate(scanGeneration, now, ray,
                 evidenceCell, threat, landing, candidateHazards, egress, reason);
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)) {
-        SoundAttractMod.LOGGER.debug("[LivingWallCoordinator] living_bridge_candidate_rejected candidateId={} source={} edge={} firstSolidComponent={} hazardInterval={} gapInterval={} landing={} egress={} reason={} scanGeneration={} captureTick={} scanExpiresAt={} requestRevision={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] living_bridge_candidate_rejected candidateId={} source={} edge={} firstSolidComponent={} hazardInterval={} gapInterval={} landing={} egress={} reason={} scanGeneration={} captureTick={} scanExpiresAt={} requestRevision={}",
                 diagnostic.candidateId(), diagnostic.source(), diagnostic.edge(), diagnostic.firstSolidComponent(),
                 diagnostic.hazardInterval(), diagnostic.gapInterval(), diagnostic.landing(), diagnostic.egress(),
                 diagnostic.reason(), diagnostic.scanGeneration(), diagnostic.captureTick(),
@@ -9772,7 +11172,7 @@ public final class LivingWallCoordinator {
         state.buildGateRejections.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey())
                 .forEach(entry -> reasons.add(entry.getKey() + "=" + entry.getValue()));
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Build gate summary attempts={} reasons={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Build gate summary attempts={} reasons={}",
                 state.buildGateAttempts, String.join(",", reasons));
         state.buildGateAttempts = 0;
         state.buildGateRejections.clear();
@@ -9915,6 +11315,7 @@ public final class LivingWallCoordinator {
         formation.lastMemberRefreshPhase = formation.phase;
         Mob leader = resolvePlannerMob(level, formation);
         if (!formation.rosterFrozen) refreshLocalRoster(level, formation, leader, now);
+        else refreshSupplementalRecruitmentRoster(level, formation, leader, now);
         formation.recruitmentBlacklist.entrySet().removeIf(entry -> entry.getValue() <= now);
         List<Mob> candidates = new ArrayList<>();
         for (UUID id : formation.localRoster) {
@@ -9923,52 +11324,62 @@ public final class LivingWallCoordinator {
                 candidates.add(candidate);
             }
         }
+        for (UUID id : formation.supplementalRecruitmentIds) {
+            Mob candidate = getMob(level, id);
+            if (candidate != null) candidates.add(candidate);
+        }
         Set<UUID> alreadyChosen = new HashSet<>(formation.members);
         alreadyChosen.addAll(formation.pendingBuilderIds);
         PerLevelState state = state(level);
         double maxDistSqr = ACTIVE_ASSEMBLY_MAX_RECRUITMENT_DISTANCE * ACTIVE_ASSEMBLY_MAX_RECRUITMENT_DISTANCE;
+        Vec3 pivotCenter = Vec3.atBottomCenterOf(formation.pivot);
         candidates.removeIf(m -> m == leader || !m.isAlive() || m.isRemoved() || !isEligible(m)
-                || m.distanceToSqr(Vec3.atBottomCenterOf(formation.pivot)) > maxDistSqr
+                || m.distanceToSqr(pivotCenter) > maxDistSqr
                 || alreadyChosen.contains(m.getUUID()) || isBeyondAnchor(formation, m)
                 || !compatibleGeometry(m, formation)
                 || formation.recruitmentBlacklist.containsKey(m.getUUID())
                 || formation.terminalSafeBaseFailures.contains(m.getUUID())
-                || shouldYieldBridgeCombat(m)
                 || state.basinEvacuations.containsKey(m.getUUID())
                 || state.mobOwners.containsKey(m.getUUID()) && !formation.id.equals(state.mobOwners.get(m.getUUID())));
-        candidates.sort(Comparator.comparingDouble((Mob mob) -> {
-                    double dist = distanceToNearestAssemblyCell(mob, formation);
-
-                    return dist <= 8.0D ? 0 : 1;
-                })
-                .thenComparingInt((Mob mob) -> recruitmentElevationOrder(formation.pivot.getY(), mob.getY()))
-                .thenComparing((Mob mob) -> !formation.transferredWorkerIds.contains(mob.getUUID()))
-                .thenComparingDouble(mob -> distanceToNearestAssemblyCell(mob, formation))
-                .thenComparing(mob -> mob.getUUID().toString()));
+        sortRecruitmentCandidates(formation, candidates);
         if (candidates.size() > MAX_SCAN_CANDIDATES) candidates = new ArrayList<>(candidates.subList(0, MAX_SCAN_CANDIDATES));
+        double witnessMaxWidth = formation.traversalWitness == null ? 0.0D : formation.traversalWitness.maxWidth();
+        double witnessMaxHeight = formation.traversalWitness == null ? 0.0D : formation.traversalWitness.maxHeight();
+        candidates.removeIf(m -> {
+            UUID id = m.getUUID();
+            if (formation.supplementalRecruitmentIds.contains(id)) {
+                boolean assigned = formation.ticketGoals.containsKey(id)
+                        || formation.candidateHoldingGoals.containsKey(id)
+                        || formation.members.contains(id) || formation.pendingBuilderIds.contains(id);
+                if (!isSupplementalCandidateEligible(level, formation, m, pivotCenter, maxDistSqr,
+                        witnessMaxWidth, witnessMaxHeight, !assigned)) {
+                    formation.supplementalRecruitmentIds.remove(id);
+                    return true;
+                }
+            }
+            return shouldYieldBridgeCombat(m);
+        });
+        recruitFromCrowd(level, formation, candidates, now);
         syncClaimedBridgeWorkers(level, formation, candidates);
         refreshCandidateHolding(level, formation, candidates, now);
+        grantReadyAssembledIntakeTickets(level, formation, now);
         if (!refreshAssignmentRanking(formation, candidates, now)) return;
-        int nextLayerLimit = nextLayerLimit(formation);
-        int structuralCapacity = Math.max(0, nextLayerLimit - formation.members.size()
-                - formation.pendingBuilderIds.size() - intakeAssignments(formation));
         int activeAssemblyReleaseLimit = activeAssemblyReleaseLimit();
-        int assemblyCapacity = Math.max(0, Math.min(activeAssemblyReleaseLimit, formation.plan.assemblySlots().size())
-                - activeTicketAssignments(formation));
+        int staffingDeficit = Math.max(0, formation.requiredBodies - formation.members.size()
+                - formation.pendingBuilderIds.size() - activeRecruitmentWorkersNotYetPlaced(formation));
+        int assemblyCapacity = Math.max(0, Math.min(staffingDeficit,
+                Math.min(activeAssemblyReleaseLimit, formation.plan.assemblySlots().size())
+                        - activeTicketAssignments(formation)));
         if (!tickElapsed(now, formation.lastAssemblyReleaseTick, ASSEMBLY_RELEASE_INTERVAL_TICKS)) {
             assemblyCapacity = 0;
         }
         for (Mob mob : candidates) {
-            if (structuralCapacity <= 0 && assemblyCapacity <= 0) {
+            if (assemblyCapacity <= 0) {
                 break;
             }
             boolean alreadyRecruiting = formation.ticketGoals.containsKey(mob.getUUID());
             MobTicket ticket = formation.mobTickets.get(mob.getUUID());
-            if (structuralCapacity > 0 && ticket != null && ticket.state == MobTicketState.ASSEMBLED) {
-                if (grantIntakeTicket(level, mob, formation, nextLayerLimit, now)) {
-                    structuralCapacity--;
-                }
-            } else if (!alreadyRecruiting && (formation.phase == Phase.SCAN || formation.phase == Phase.ASSEMBLE)
+            if (!alreadyRecruiting && (formation.phase == Phase.SCAN || formation.phase == Phase.ASSEMBLE)
                     && assemblyCapacity > 0) {
                 if (ticket == null || (ticket.state == MobTicketState.RELEASED && now >= ticket.releaseUntil)) {
                     AssemblyAssignment assembly = findReachableAssemblySlot(level, formation, mob, now,
@@ -10010,6 +11421,143 @@ public final class LivingWallCoordinator {
         formation.lastValidationTick = now;
     }
 
+    /**
+     * Whoever already stands at the foot is simply the next one. The others who are still on the way there come later, and
+     * where the crowd is thick there is no room to line up in at all.
+     */
+    private static void recruitFromCrowd(ServerLevel level, Formation formation, List<Mob> candidates, long now) {
+        int next = formation.assembledSlots;
+        if (formation.phase != Phase.ASSEMBLE || next < 1) return;
+        if (formation.activeMemberSuctionEngaged) next++;
+        while (next < formation.members.size() && formation.climbers.containsKey(formation.members.get(next))) next++;
+        if (next >= formation.requiredBodies || next > formation.assembledSlots + (formation.directSpan ? MAX_FOLLOWING_CLIMBERS : 0)
+                || next > formation.members.size()) return;
+        Vec3 foot = formation.structuralSlotPositions.getOrDefault(0, formationSlotPosition(formation, 0, 0.0D));
+        for (int slot = next; slot < formation.members.size(); slot++) {
+            Mob queued = getMob(level, formation.members.get(slot));
+            if (queued == null || !queued.isAlive() || !isWithinClimbReach(queued, foot)) continue;
+            if (slot != next) Collections.swap(formation.members, slot, next);
+            return;
+        }
+        if (formation.members.size() + formation.pendingBuilderIds.size() >= formation.requiredBodies) return;
+        Mob nearest = null;
+        for (Mob mob : candidates) {
+            MobTicket ticket = formation.mobTickets.get(mob.getUUID());
+            if (!isWithinClimbReach(mob, foot) || !mob.onGround() || mob.isPassenger() || isControlled(mob)
+                    || ticket != null && ticket.state != MobTicketState.RELEASED) continue;
+            if (nearest == null || mob.distanceToSqr(foot) < nearest.distanceToSqr(foot)) nearest = mob;
+        }
+        if (nearest == null) return;
+        UUID id = nearest.getUUID();
+        removeRecruitmentGoal(nearest, formation);
+        reserveMob(nearest, formation);
+        nearest.setNoGravity(false);
+        nearest.noPhysics = false;
+        formation.members.add(next, id);
+        formation.structuralBuilderIds.add(id);
+        formation.builderReservations.add(id);
+        candidates.remove(nearest);
+        formation.lastRecruitmentProgressTick = now;
+        formation.lastAssemblyProgressTick = now;
+    }
+
+    /** The next body has no gravity while it is pulled into place. If the pull pauses, a jump of its own would carry it off. */
+    private static void holdPulledMember(ServerLevel level, Formation formation) {
+        if (!formation.activeMemberSuctionEngaged || formation.assembledSlots >= formation.members.size()) return;
+        UUID id = formation.members.get(formation.assembledSlots);
+        Mob pulled = getMob(level, id);
+        Vec3 reached = formation.assemblyHoldPositions.get(id);
+        if (pulled == null || reached == null || !pulled.isNoGravity()) return;
+        pinAssemblyWorker(pulled, reached);
+    }
+
+    /** The next ones follow close behind whoever is climbing, so that a long bridge need not wait for each of them in turn. */
+    private static void followClimber(ServerLevel level, Formation formation) {
+        for (UUID id : formation.climbers.keySet()) {
+            Mob waiting = getMob(level, id);
+            if (waiting == null) continue;
+            waiting.getNavigation().stop();
+            waiting.setDeltaMovement(Vec3.ZERO);
+        }
+        holdPulledMember(level, formation);
+        StructuralRoute route = formation.activeStructuralRoute;
+        if (!formation.directSpan || !formation.activeMemberSuctionEngaged || route == null || route.waypoints == null) return;
+        int placed = formation.assembledSlots;
+        int ahead = route.waypointIndex;
+        double speed = Math.min(LivingWallConfig.CLIMB_SPEED_BLOCKS_PER_TICK.get(), 1.5D);
+        Vec3 foot = formation.structuralSlotPositions.getOrDefault(0, formationSlotPosition(formation, 0, 0.0D));
+        int last = Math.min(formation.members.size() - 1, placed + MAX_FOLLOWING_CLIMBERS);
+        for (int slot = placed + 1; slot <= last; slot++) {
+            Mob mob = getMob(level, formation.members.get(slot));
+            if (mob == null || !mob.isAlive() || mob.isRemoved()) return;
+            Integer reached = formation.climbers.get(mob.getUUID());
+            if (reached == null && (ahead < CLIMBER_SPACING || !isWithinClimbReach(mob, foot))) return;
+            int column = slot % formation.columnCount;
+            int lastRow = (placed - 1 - column) / formation.columnCount;
+            int at = reached == null ? 0 : Math.min(reached, lastRow);
+            int body = at * formation.columnCount + column;
+            Vec3 goal = formation.structuralSlotPositions.getOrDefault(body, formationSlotPosition(formation, body, 0.0D));
+            Vec3 way = goal.subtract(mob.position());
+            double distance = way.length();
+            Vec3 next = goal;
+            if (distance > speed) {
+                next = chooseSupportedAssemblyStep(level, formation, slot, mob, way.scale(speed / distance), speed);
+                if (next == null) return;
+            } else if (at + CLIMBER_SPACING < ahead && at < lastRow) {
+                at++;
+            }
+            if (reached == null) forgetSafeBaseRoute(formation, mob);
+            formation.climbers.put(mob.getUUID(), at);
+            mob.getNavigation().stop();
+            mob.setNoGravity(true);
+            mob.noPhysics = true;
+            mob.setDeltaMovement(Vec3.ZERO);
+            mob.setPos(next.x, next.y, next.z);
+            mob.fallDistance = 0.0F;
+            formation.assemblyHoldPositions.put(mob.getUUID(), next);
+            ahead = at;
+        }
+    }
+
+    private static void grantReadyAssembledIntakeTickets(ServerLevel level, Formation formation, long now) {
+        if (level == null || formation == null
+                || formation.phase != Phase.SCAN && formation.phase != Phase.ASSEMBLE) return;
+        int nextLayerLimit = nextLayerLimit(formation);
+        int structuralCapacity = Math.max(0, nextLayerLimit - formation.members.size()
+                - formation.pendingBuilderIds.size() - intakeAssignments(formation));
+        if (structuralCapacity <= 0) return;
+        PerLevelState state = state(level);
+        List<UUID> activeTicketIds = new ArrayList<>(Math.min(formation.ticketGoals.size(), MAX_SCAN_CANDIDATES));
+        for (UUID id : formation.ticketGoals.keySet()) {
+            if (activeTicketIds.size() >= MAX_SCAN_CANDIDATES) break;
+            activeTicketIds.add(id);
+        }
+        for (UUID id : activeTicketIds) {
+            if (structuralCapacity <= 0) break;
+            MobTicket ticket = formation.mobTickets.get(id);
+            if (id == null || ticket == null || ticket.state != MobTicketState.ASSEMBLED
+                    || formation.members.contains(id)
+                    || formation.pendingBuilderIds.contains(id)) continue;
+            Mob mob = getMob(level, id);
+            UUID owner = state.mobOwners.get(id);
+            if (mob == null || !mob.isAlive() || mob.isRemoved() || !isEligible(mob)
+                    || !compatibleGeometry(mob, formation) || isBeyondAnchor(formation, mob)
+                    || formation.recruitmentBlacklist.containsKey(id)
+                    || formation.terminalSafeBaseFailures.contains(id) || state.basinEvacuations.containsKey(id)
+                    || owner != null && !formation.id.equals(owner)
+                    || !isCurrentAssemblyOwner(level, formation, mob, ticket)
+                    || shouldYieldBridgeCombat(mob)) continue;
+            if (formation.supplementalRecruitmentIds.contains(id)) {
+                Vec3 pivot = Vec3.atBottomCenterOf(formation.pivot);
+                if (formation.traversalWitness == null
+                        || !isSupplementalCandidateEligible(level, formation, mob, pivot,
+                        ACTIVE_ASSEMBLY_MAX_RECRUITMENT_DISTANCE * ACTIVE_ASSEMBLY_MAX_RECRUITMENT_DISTANCE,
+                        formation.traversalWitness.maxWidth(), formation.traversalWitness.maxHeight(), false)) continue;
+            }
+            if (grantIntakeTicket(level, mob, formation, nextLayerLimit, now)) structuralCapacity--;
+        }
+    }
+
     private static void syncClaimedBridgeWorkers(ServerLevel level, Formation formation, List<Mob> candidates) {
         if (level == null || formation == null) return;
         Set<UUID> desired = new LinkedHashSet<>();
@@ -10031,6 +11579,7 @@ public final class LivingWallCoordinator {
                 if (desired.size() >= claimLimit) break;
                 if (candidate == null || !candidate.isAlive() || candidate.isRemoved()) continue;
                 UUID id = candidate.getUUID();
+                if (formation.supplementalRecruitmentIds.contains(id)) continue;
                 UUID owner = state(level).mobOwners.get(id);
                 if (owner == null || formation.id.equals(owner)) desired.add(id);
             }
@@ -10112,8 +11661,10 @@ public final class LivingWallCoordinator {
             return;
         }
         Set<UUID> desired = new HashSet<>();
-        int capacity = Math.max(0, Math.min(activeAssemblyReleaseLimit(), candidates.size())
-                - activeTicketAssignments(formation));
+        int staffingDeficit = Math.max(0, formation.requiredBodies - formation.members.size()
+                - formation.pendingBuilderIds.size() - activeRecruitmentWorkersNotYetPlaced(formation));
+        int capacity = Math.max(0, Math.min(staffingDeficit,
+                Math.min(activeAssemblyReleaseLimit(), candidates.size()) - activeTicketAssignments(formation)));
         long rosterSignature = candidateRosterSignature(candidates);
         long searchSignature = candidateHoldingSearchSignature(formation, rosterSignature);
         if (formation.lastHoldingSearchSignature != searchSignature) {
@@ -10196,6 +11747,11 @@ public final class LivingWallCoordinator {
                 continue;
             }
             if (pathBudget > 0) {
+                if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                        level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) {
+                    search.cursor--;
+                    break;
+                }
                 pathBudget--;
                 var path = mob.getNavigation().createPath(cell, 0);
                 if (path == null || !path.canReach() || path.getTarget() == null
@@ -10393,9 +11949,37 @@ public final class LivingWallCoordinator {
     private static void logCandidateHoldingEvent(Formation formation, Mob mob, String event, Vec3 target) {
         if (SoundAttractConfig.COMMON == null || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)
                 || formation == null) return;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] CandidateHolding bridge={} event={} mob={} pos={} target={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] CandidateHolding bridge={} event={} mob={} pos={} target={}",
                 formation.id, event, mob == null ? "none" : mob.getUUID(),
                 mob == null ? "none" : mob.position(), target);
+    }
+
+    private record RecruitmentCandidate(Mob mob, int proximityOrder, int elevationOrder, boolean notTransferred,
+                                        double distanceToAssembly, String workerId) {
+    }
+
+    private static final Comparator<RecruitmentCandidate> RECRUITMENT_CANDIDATE_ORDER =
+            Comparator.comparingInt(RecruitmentCandidate::proximityOrder)
+                    .thenComparingInt(RecruitmentCandidate::elevationOrder)
+                    .thenComparing(RecruitmentCandidate::notTransferred)
+                    .thenComparingDouble(RecruitmentCandidate::distanceToAssembly)
+                    .thenComparing(RecruitmentCandidate::workerId);
+
+    private static void sortRecruitmentCandidates(Formation formation, List<Mob> candidates) {
+        if (candidates.size() < 2) return;
+        int pivotY = formation.pivot.getY();
+        List<RecruitmentCandidate> ranked = new ArrayList<>(candidates.size());
+        for (Mob mob : candidates) {
+            double distance = distanceToNearestAssemblyCell(mob, formation);
+            UUID workerId = mob.getUUID();
+            ranked.add(new RecruitmentCandidate(mob, distance <= 8.0D ? 0 : 1,
+                    recruitmentElevationOrder(pivotY, mob.getY()), !formation.transferredWorkerIds.contains(workerId),
+                    distance, workerId.toString()));
+        }
+        ranked.sort(RECRUITMENT_CANDIDATE_ORDER);
+        for (int index = 0; index < ranked.size(); index++) {
+            candidates.set(index, ranked.get(index).mob());
+        }
     }
 
     private static double distanceToNearestAssemblyCell(Mob mob, Formation formation) {
@@ -10434,6 +12018,8 @@ public final class LivingWallCoordinator {
         if (cells.size() > 6) cells = new ArrayList<>(cells.subList(0, 6));
         return firstRankedAssemblyMatch(cells, cell -> {
             if (isAssemblySlotAssigned(formation, cell) || !isSafeAssemblySlot(level, mob, cell, formation)) return null;
+            Vec3 exactTarget = Vec3.atBottomCenterOf(cell);
+            if (findAssemblyOccupant(level, formation, mob, exactTarget, exactTarget, cell) != null) return null;
             if (isNavigableAssemblySurface(level, cell) && hasReachableSurvey(level, formation, mob, cell, now)) {
                 return isAssemblyLaneAvailable(formation, mob.getUUID(), cell)
                         ? new AssemblyAssignment(cell, null) : null;
@@ -10576,11 +12162,11 @@ public final class LivingWallCoordinator {
         PathSurvey cached = formation.pathSurveys.get(key);
         BlockPos source = mob.blockPosition();
         if (cached != null && cached.source().distSqr(source) <= 1.0D) return cached.reachable();
-        if (mob.distanceToSqr(Vec3.atBottomCenterOf(cell)) <= 9.0D) {
-            formation.pathSurveys.put(key, new PathSurvey(true, source, now + PATH_SURVEY_CACHE_TICKS));
-            return true;
-        }
+        Vec3 position = mob.position();
+        if (withinAssemblySurveyShortcut(position, cell) && hasFoundationTerrainSupport(level, mob, position)) return true;
         if (state(level).pathSurveysRemaining <= 0) return false;
+        if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) return false;
         state(level).pathSurveysRemaining--;
         var path = mob.getNavigation().createPath(cell, 0);
         boolean reachable = path != null && ((path.canReach() && path.getTarget() != null && path.getTarget().distSqr(cell) <= 4.0D)
@@ -10598,12 +12184,17 @@ public final class LivingWallCoordinator {
         }
         formation.pathSurveys.put(key, new PathSurvey(reachable, source, now + PATH_SURVEY_CACHE_TICKS));
         if (!reachable && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)) {
-            SoundAttractMod.LOGGER.debug("[LivingWallCoordinator] admission_route_rejected bridge={} mob={} slot={} source={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] admission_route_rejected bridge={} mob={} slot={} source={}",
                     formation.id, mob.getUUID(), cell, source);
-            }
         }
         return reachable;
+    }
+
+    static boolean withinAssemblySurveyShortcut(Vec3 position, BlockPos cell) {
+        if (position == null || cell == null || Math.abs(position.y - cell.getY()) > 1.0D) return false;
+        double dx = position.x - (cell.getX() + 0.5D);
+        double dz = position.z - (cell.getZ() + 0.5D);
+        return dx * dx + dz * dz <= 9.0D;
     }
 
     private static void replanFeederRecruitment(ServerLevel level, Formation formation, Mob mob,
@@ -10615,6 +12206,7 @@ public final class LivingWallCoordinator {
                 && now - assignment.lastIntakeReplanTick < CAPTURE_RETRY_COOLDOWN_TICKS) return;
         assignment.lastIntakeReplanTick = now;
         logRecruitmentEvent(formation, mob, "capture_retry:" + reason, assignment, null);
+        formation.deferredRecruitmentRouteProbes.remove(mob.getUUID());
         IntakeWindow previous = assignment.intakeWindow;
         IntakeWindow replacement = null;
         if (formation.plan != null && formation.plan.intakeWindows() != null) {
@@ -10628,11 +12220,13 @@ public final class LivingWallCoordinator {
             }
         }
         if (replacement != null) {
+            formation.deferredRecruitmentRouteProbes.remove(mob.getUUID());
             assignment.intakeWindow = replacement;
             assignment.intakeWindowFailures = 0;
             logRecruitmentEvent(formation, mob, "feeder_replan:" + reason, assignment,
                     Vec3.atBottomCenterOf(replacement.feederCell()));
         } else {
+            if (formation.deferredRecruitmentRouteProbes.remove(mob.getUUID())) return;
             assignment.intakeWindowFailures++;
             if (shouldTerminateIntakeCaptureFailure(assignment.intakeWindowFailures)) {
                 logRecruitmentEvent(formation, mob, "intake_terminal_release:" + reason, assignment, null);
@@ -10687,6 +12281,7 @@ public final class LivingWallCoordinator {
                     continue;
                 }
                 if (assignment.state == MobTicketState.MOVING_TO_ASSEMBLY) {
+                    if (!hasReachedAssemblyStagingSurface(level, mob, assignment)) continue;
                     transitionTicket(assignment, MobTicketState.STAGING_AT_ASSEMBLY);
                     assignment.assemblyStageStartedTick = now;
                     assignment.assemblyLastProgressTick = now;
@@ -10699,12 +12294,13 @@ public final class LivingWallCoordinator {
                         continue;
                     }
                 }
-                if (!preflightFoundationSupport(level, formation, mob, assignment)
+                boolean acquiringFoundation = formation.members.size() < formation.columnCount;
+                if ((acquiringFoundation && !preflightFoundationSupport(level, formation, mob, assignment))
                         || !finalizeAssemblyLock(level, formation, mob, assignment,
                         Vec3.atBottomCenterOf(assignment.assemblySlot), true)) {
                     continue;
                 }
-                if (formation.members.size() < formation.columnCount) {
+                if (acquiringFoundation) {
                     commitFoundationWorker(level, formation, mob, assignment, now);
                 }
             } else if (assignment.state == MobTicketState.MOVING_TO_FEEDER
@@ -10772,7 +12368,7 @@ public final class LivingWallCoordinator {
                 continue;
             }
             if (formation.committedFoundationIds.contains(entry.getKey())) {
-
+                if (formation.directSpan && formation.assembledSlots > 0) continue;
                 recordAssemblyAcquisitionHold(formation.assemblyHoldPositions, entry.getKey(), exactTarget);
                 pinAssemblyWorker(mob, exactTarget);
                 continue;
@@ -10822,12 +12418,13 @@ public final class LivingWallCoordinator {
                 destination = assignment.intakeWindow.feederApproach();
             }
             double distance = mob.position().distanceToSqr(Vec3.atBottomCenterOf(destination));
-            if (formation.movementDiagnostics++ < 160) {
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)
+                    && SoundAttractMod.LOGGER.isInfoEnabled() && formation.movementDiagnostics++ < 160) {
                 boolean navDone = mob.getNavigation().isDone();
                 String authority = mob.goalSelector.getAvailableGoals().stream().filter(goal -> goal.isRunning())
                         .map(wrapped -> wrapped.getGoal().getClass().getSimpleName())
                         .collect(java.util.stream.Collectors.joining(","));
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] recruitment_progress_diagnostic bridge={} tick={} worker={} state={} pos={} target={} distance={} bestDistance={} distanceDelta={} navigationDone={} delta={} authority={} retries={} pathFailures={} releasePredicate={} observationAge={}",
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] recruitment_progress_diagnostic bridge={} tick={} worker={} state={} pos={} target={} distance={} bestDistance={} distanceDelta={} navigationDone={} delta={} authority={} retries={} pathFailures={} releasePredicate={} observationAge={}",
                         formation.id, now, entry.getKey(), assignment.state, mob.position(),
                         Vec3.atBottomCenterOf(destination), distance, assignment.bestDistanceSqr,
                         assignment.bestDistanceSqr == Double.MAX_VALUE ? Double.NaN : distance - assignment.bestDistanceSqr,
@@ -10889,11 +12486,11 @@ public final class LivingWallCoordinator {
         String running = mob == null ? "missing" : mob.goalSelector.getAvailableGoals().stream().filter(goal -> goal.isRunning())
                 .map(wrapped -> wrapped.getGoal().getClass().getSimpleName() + "@" + wrapped.getPriority())
                 .collect(java.util.stream.Collectors.joining(","));
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] MobTicket bridge={} event={} mob={} state={} pos={} target={} assemblySlot={} retries={} pathFailures={} accepted={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] MobTicket bridge={} event={} mob={} state={} pos={} target={} assemblySlot={} retries={} pathFailures={} accepted={}",
                 formation.id, event, mob == null ? "missing" : mob.getUUID(), assignment.state,
                 mob == null ? "missing" : mob.position(), destination, assignment.assemblySlot,
                 assignment.retries, assignment.pathFailures, assignment.navigationAccepted);
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Recruiter movement bridge={} mob={} running={} horizontalCollision={} onGround={} pushable={} delta={} distanceSqr={} assignedBlockers={} assignedBlockerIds={} unassignedBlockers={} unassignedBlockerIds={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Recruiter movement bridge={} mob={} running={} horizontalCollision={} onGround={} pushable={} delta={} distanceSqr={} assignedBlockers={} assignedBlockerIds={} unassignedBlockers={} unassignedBlockerIds={}",
                 formation.id, mob == null ? "missing" : mob.getUUID(), running,
                 mob != null && mob.horizontalCollision, mob != null && mob.onGround(), mob != null && mob.isPushable(),
                 mob == null ? "missing" : mob.getDeltaMovement(),
@@ -10926,6 +12523,7 @@ public final class LivingWallCoordinator {
             for (Mob blocker : findCrowdBlockers(level, formation, worker, destination).unassigned()) {
                 if (cleared >= RECRUITMENT_LANE_BLOCKER_LIMIT) break;
                 if (!logged.add(blocker.getUUID())) continue;
+                if (blocker.getTarget() != null || blocker.isAggressive()) continue;
                 Vec3 away = awayFromRecruitmentLane(worker.position(), destination, blocker.position());
                 Vec3 nudgeTarget = blocker.position().add(away.x * 0.5D, 0.0D, away.z * 0.5D);
                 if (com.example.soundattract.pathfinding.HazardClassifier.isDangerous(level, blocker, nudgeTarget)) continue;
@@ -10938,7 +12536,7 @@ public final class LivingWallCoordinator {
             }
         }
         if (cleared > 0 && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Recruitment lane cleared bridge={} blockers={} tick={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Recruitment lane cleared bridge={} blockers={} tick={}",
                     formation.id, cleared, now);
         }
     }
@@ -11043,7 +12641,7 @@ public final class LivingWallCoordinator {
                     <= STRUCTURAL_RECRUITMENT_RADIUS * STRUCTURAL_RECRUITMENT_RADIUS) nearBase++;
         }
         Mob planner = resolvePlannerMob(level, formation);
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Bridge {} {} phase={} age={} planner={} plannerAlive={} pivot={} anchor={} scenario={} kind={} spanEnd={} direct={} roster={} recruiters={} approaching={} rallied={} waiting={} released={} nearBase={} staged={} pending={} members={} assembled={} required={} layers={} columns={} oneColumn={} available={} usable={} bodyLimit={} width={} height={} chain={} verticalTouch={} pillarStep={} surveyed={} reachable={} pathFailures={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Bridge {} {} phase={} age={} planner={} plannerAlive={} pivot={} anchor={} scenario={} kind={} spanEnd={} direct={} roster={} recruiters={} approaching={} rallied={} waiting={} released={} nearBase={} staged={} pending={} members={} assembled={} required={} layers={} columns={} oneColumn={} available={} usable={} bodyLimit={} width={} height={} chain={} verticalTouch={} pillarStep={} surveyed={} reachable={} pathFailures={}",
                 formation.id, reason, formation.phase, now - formation.createdTick, formation.plannerId,
                 plannerSessionAlive(formation, planner != null && planner.isAlive() && !planner.isRemoved()), formation.pivot, formation.anchor,
                 formation.plan.scenario(), bridgeKind(formation.plan.scenario()), formation.spanEnd, formation.directSpan,
@@ -11121,7 +12719,7 @@ public final class LivingWallCoordinator {
         formation.phaseStartTick = now;
         formation.lastLoggedPhase = next;
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Bridge {} phase_transition from={} to={} reason={} tick={} assembled={} members={} required={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Bridge {} phase_transition from={} to={} reason={} tick={} assembled={} members={} required={}",
                     formation.id, previous, next, reason, now, formation.assembledSlots,
                     formation.members.size(), formation.requiredBodies);
         }
@@ -11157,7 +12755,7 @@ public final class LivingWallCoordinator {
         UUID owner = state(level).mobOwners.get(id);
         BlockPos slot = assignment.assemblySlot;
         UUID slotOwner = formation.assemblySlotOwners.get(slot);
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] post_foundation_diagnostic bridge={} tick={} worker={} alive={} removed={} owner={} ticket={} committed={} slot={} slotOwner={} pos={} target={} phase={} members={} builders={} assembled={} required={} retries={} pathFailures={} stageAge={} observationAge={} exactLock={} predicate={} requestRevision={} intentRevision={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] post_foundation_diagnostic bridge={} tick={} worker={} alive={} removed={} owner={} ticket={} committed={} slot={} slotOwner={} pos={} target={} phase={} members={} builders={} assembled={} required={} retries={} pathFailures={} stageAge={} observationAge={} exactLock={} predicate={} requestRevision={} intentRevision={}",
                 formation.id, now, id, mob != null && mob.isAlive(), mob == null || mob.isRemoved(), owner,
                 assignment.state, formation.committedFoundationIds.contains(id), slot, slotOwner,
                 mob == null ? null : mob.position(), target, formation.phase, formation.members.size(),
@@ -11225,6 +12823,7 @@ public final class LivingWallCoordinator {
     private static void applyControlledHold(Mob mob, Formation formation, boolean markMarker) {
         if (mob == null || formation == null) return;
         UUID id = mob.getUUID();
+        PillarMound.letGo(mob);
         restoreSnapshotFromMarkerIfPresent(mob, formation);
         if (!formation.originalGravity.containsKey(id)
                 || !formation.originalPersistence.containsKey(id)
@@ -11279,27 +12878,71 @@ public final class LivingWallCoordinator {
         }
     }
 
-    private static boolean hasLiveFormation(ServerLevel level, UUID session) {
-        if (level == null || session == null) return false;
+    private static boolean hasLiveFormationWorker(ServerLevel level, UUID session, UUID workerId) {
+        if (level == null || session == null || workerId == null) return false;
         PerLevelState state = LEVELS.get(level.dimension().location());
         if (state == null) return false;
         synchronized (state.formations) {
             Formation formation = state.formations.get(session);
-            return formation != null && !formation.collapsed;
+            return formation != null && !formation.collapsed
+                    && session.equals(state.mobOwners.get(workerId))
+                    && isBridgeWorkerClaimedWithoutPassiveSet(formation, workerId);
         }
     }
 
     private static void recoverStaleControlledMob(ServerLevel level, Mob mob, String reason) {
         if (level == null || mob == null || mob.isRemoved() || !mob.isAlive()) return;
         CompoundTag root = com.example.soundattract.component.LivingBridgeEntityData.get(mob);
+        Formation localOwner = getFormation(mob);
+        if (localOwner != null && !localOwner.collapsed) return;
+        LivingBridgeRouteSnapshot trusted = trustedDurableRouteSnapshot(level, mob);
+        if (trusted != null && hasLiveFormationWorker(level, trusted.formationId(), mob.getUUID())) return;
+        if (root.contains(CONTROL_TAG, net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+            CompoundTag marker = root.getCompound(CONTROL_TAG);
+            if (marker.hasUUID(CONTROL_SESSION)
+                    && hasLiveFormationWorker(level, marker.getUUID(CONTROL_SESSION), mob.getUUID())) return;
+        }
+        if (!"entity_join".equals(reason) && level.getGameTime()
+                < state(level).durableRecoveryRetryAfter.getOrDefault(mob.getUUID(), Long.MIN_VALUE)) {
+            holdDurableRouteOwner(mob);
+            queueDurableRecovery(level, mob.getUUID());
+            return;
+        }
+        if (!"entity_join".equals(reason) && state(level).durableRecoveryStepTick.getOrDefault(
+                mob.getUUID(), Long.MIN_VALUE) == level.getGameTime()) {
+            queueDurableRecovery(level, mob.getUUID());
+            return;
+        }
+        if ("entity_join".equals(reason) && trusted != null
+                && !LivingBridgeRouteData.isTerminalLaneState(trusted.lifecycleState())) {
+            BlockPos endpoint = trusted.safeEndpoint() == null ? null : BlockPos.containing(
+                    trusted.safeEndpoint().x() / 4096.0D, trusted.safeEndpoint().y() / 4096.0D,
+                    trusted.safeEndpoint().z() / 4096.0D);
+            boolean recovering = "RECOVERING_TO_SAFE_ENDPOINT".equals(trusted.lifecycleState())
+                    && ("RECOVERING_TO_SAFE_ENDPOINT".equals(trusted.movementMode())
+                    || "ORPHAN_RECOVERY_TO_SAFE_ENDPOINT".equals(trusted.movementMode()));
+            boolean walking = "WALKING_TO_STAGING".equals(trusted.lifecycleState())
+                    && "SAFE_STAGING_NAVIGATION".equals(trusted.movementMode());
+            if (recovering || walking || endpoint != null && BlockPos.containing(mob.position()).equals(endpoint)) {
+                holdDurableRouteOwner(mob);
+                queueDurableRecovery(level, mob.getUUID());
+            }
+            return;
+        }
         if (!"entity_join".equals(reason)) {
-            boolean recovered = advanceControlledSafeRecovery(level, mob);
-            if (recovered || completeSafeRecoveryAtPersistedEndpoint(level, mob)) {
+            boolean progressed = advanceControlledSafeRecovery(level, mob);
+            boolean completed = !progressed && completeSafeRecoveryAtPersistedEndpoint(level, mob);
+            if (!progressed && !completed) progressed = beginUnsupportedOrphanRecovery(level, mob);
+            if (completed || progressed && !mustPreserveDurableRouteOwner(level, mob)) {
                 root.remove("livingBridgeRecoveryRequiredLogged");
+            }
+            if (!progressed && !completed && mustPreserveDurableRouteOwner(level, mob)) {
+                deferDurableRecovery(level, mob);
             }
         }
         if (mustPreserveDurableRouteOwner(level, mob)) {
             holdDurableRouteOwner(mob);
+            if (shouldQueueDurableRecovery(level, mob)) queueDurableRecovery(level, mob.getUUID());
             if (!root.getBoolean("livingBridgeRecoveryRequiredLogged")) {
                 root.putBoolean("livingBridgeRecoveryRequiredLogged", true);
                 SoundAttractMod.LOGGER.warn("[LivingWallCoordinator] durable_route_owner_held reason={} mob={} dimension={} pos={} resolution=restore_trusted_formation_or_operator_safe_recovery",
@@ -11320,7 +12963,7 @@ public final class LivingWallCoordinator {
         if (hasControl) {
             CompoundTag marker = root.getCompound(CONTROL_TAG);
             session = marker.hasUUID(CONTROL_SESSION) ? marker.getUUID(CONTROL_SESSION) : null;
-            if (hasLiveFormation(level, session)) return;
+            if (hasLiveFormationWorker(level, session, mob.getUUID())) return;
             originalGravity = marker.contains(CONTROL_ORIGINAL_GRAVITY)
                     ? marker.getBoolean(CONTROL_ORIGINAL_GRAVITY) : true;
             originalNoPhysics = marker.contains(CONTROL_ORIGINAL_NO_PHYSICS)
@@ -11338,6 +12981,23 @@ public final class LivingWallCoordinator {
             }
         }
 
+        if (hasRouteControl) {
+            try {
+                CompoundTag capsule = root.getCompound("livingBridgeControl");
+                if (capsule.getInt("schema") == LivingBridgeRouteData.CURRENT_SCHEMA) {
+                    LivingBridgeRouteSnapshot entity = LivingBridgeRouteSnapshot.fromTag(capsule.getCompound("snapshot"));
+                    LivingBridgeRouteSnapshot saved = LivingBridgeRouteData.get(level).snapshot(entity.reservationId());
+                    if (saved != null && saved.exactlyEquals(entity) && entity.ownerId().equals(mob.getUUID())
+                            && entity.dimension().equals(level.dimension().location().toString())
+                            && LivingBridgeRouteData.isTerminalLaneState(entity.lifecycleState())) {
+                        originalGravity = !entity.originalNoGravity();
+                        originalNoPhysics = entity.originalNoPhysics();
+                    }
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+
         mob.setNoGravity(!originalGravity);
         mob.noPhysics = originalNoPhysics;
         ((MobAccessor) mob).setPersistenceRequiredFlag(originalPersistence);
@@ -11350,14 +13010,102 @@ public final class LivingWallCoordinator {
         root.remove("livingBridgeSafeBaseRouteActive");
         root.remove("livingBridgeRecoveryRequiredLogged");
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_RECOVERY)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] stale_marker_restored reason={} mob={} session={} pos={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] stale_marker_restored reason={} mob={} session={} pos={}",
                     reason, mob.getUUID(), session, mob.position());
         }
+    }
+
+    private static boolean shouldQueueDurableRecovery(ServerLevel level, Mob mob) {
+        LivingBridgeRouteSnapshot current = trustedDurableRouteSnapshot(level, mob);
+        Formation owner = getFormation(mob);
+        if (current == null || current.safeEndpoint() == null
+                || hasLiveFormationWorker(level, current.formationId(), mob.getUUID())
+                || owner != null && !owner.collapsed) return false;
+        BlockPos endpoint = BlockPos.containing(current.safeEndpoint().x() / 4096.0D,
+                current.safeEndpoint().y() / 4096.0D, current.safeEndpoint().z() / 4096.0D);
+        if (BlockPos.containing(mob.position()).equals(endpoint)) return true;
+        if ("RECOVERING_TO_SAFE_ENDPOINT".equals(current.lifecycleState())) {
+            return "RECOVERING_TO_SAFE_ENDPOINT".equals(current.movementMode())
+                    || "ORPHAN_RECOVERY_TO_SAFE_ENDPOINT".equals(current.movementMode());
+        }
+        if (!"WALKING_TO_STAGING".equals(current.lifecycleState())
+                || !"SAFE_STAGING_NAVIGATION".equals(current.movementMode())) return false;
+        return true;
+    }
+
+    private static LivingBridgeRouteSnapshot trustedDurableRouteSnapshot(ServerLevel level, Mob mob) {
+        if (level == null || mob == null || level.getServer() == null || !level.getServer().isSameThread()
+                || !com.example.soundattract.component.LivingBridgeEntityData.get(mob).contains("livingBridgeControl", net.minecraft.nbt.Tag.TAG_COMPOUND)) return null;
+        try {
+            CompoundTag capsule = com.example.soundattract.component.LivingBridgeEntityData.get(mob).getCompound("livingBridgeControl");
+            if (!capsule.contains("schema", net.minecraft.nbt.Tag.TAG_INT)
+                    || capsule.getInt("schema") != LivingBridgeRouteData.CURRENT_SCHEMA) return null;
+            LivingBridgeRouteSnapshot current = LivingBridgeRouteSnapshot.fromTag(capsule.getCompound("snapshot"));
+            LivingBridgeRouteData data = LivingBridgeRouteData.get(level);
+            if (!current.ownerId().equals(mob.getUUID())
+                    || !current.dimension().equals(level.dimension().location().toString())
+                    || !data.canRecoverOwner(current)
+                    || !current.digest().equals(capsule.getString("snapshotDigest"))) return null;
+            return current;
+        } catch (RuntimeException malformed) {
+            return null;
+        }
+    }
+
+    private static void queueDurableRecovery(ServerLevel level, UUID ownerId) {
+        if (level == null || ownerId == null) return;
+        PerLevelState state = state(level);
+        if (state.pendingDurableRecoveryIds.add(ownerId)) state.pendingDurableRecoveries.addLast(ownerId);
+    }
+
+    private static void processPendingDurableRecoveries(ServerLevel level, PerLevelState state) {
+        if (level == null || state == null || level.getServer() == null || !level.getServer().isSameThread()) return;
+        int attempts = Math.min(state.durableRecoveryWorkRemaining, state.pendingDurableRecoveries.size());
+        for (int processed = 0; processed < attempts; processed++) {
+            UUID ownerId = state.pendingDurableRecoveries.pollFirst();
+            if (ownerId == null) return;
+            state.durableRecoveryWorkRemaining--;
+            state.pendingDurableRecoveryIds.remove(ownerId);
+            if (!(level.getEntity(ownerId) instanceof Mob mob) || !mob.isAlive() || mob.isRemoved()) {
+                clearDurableRecoveryState(state, ownerId);
+                continue;
+            }
+            long retryAfter = state.durableRecoveryRetryAfter.getOrDefault(ownerId, Long.MIN_VALUE);
+            if (level.getGameTime() < retryAfter) {
+                queueDurableRecovery(level, ownerId);
+                continue;
+            }
+            LivingBridgeRouteSnapshot trusted = trustedDurableRouteSnapshot(level, mob);
+            Formation localOwner = getFormation(mob);
+            if (trusted != null && (hasLiveFormationWorker(level, trusted.formationId(), mob.getUUID())
+                    || localOwner != null && !localOwner.collapsed)) {
+                queueDurableRecovery(level, ownerId);
+                continue;
+            }
+            if (!shouldQueueDurableRecovery(level, mob)) {
+                clearDurableRecoveryState(state, ownerId);
+                continue;
+            }
+            recoverStaleControlledMob(level, mob, "durable_recovery_tick");
+        }
+    }
+
+    private static void clearDurableRecoveryState(PerLevelState state, UUID ownerId) {
+        if (state == null || ownerId == null) return;
+        state.durableRecoveryRetryAfter.remove(ownerId);
+        state.durableRecoveryStepTick.remove(ownerId);
     }
 
     private static boolean isAtAssemblySlot(Vec3 position, BlockPos cell) {
         return exactAssemblyDistanceSqr(position, cell)
                 <= CONTROLLED_INTAKE_SETTLE_DISTANCE * CONTROLLED_INTAKE_SETTLE_DISTANCE;
+    }
+
+    private static boolean hasReachedAssemblyStagingSurface(ServerLevel level, Mob mob, MobTicket assignment) {
+        BlockPos slot = assignment.assemblySlot;
+        return isWithinAssemblyAcceptanceEnvelope(mob.position(), slot)
+                && Math.abs(mob.getY() - slot.getY()) <= CONTACT_EPSILON
+                && hasFoundationTerrainSupport(level, mob, mob.position());
     }
 
     static boolean isWithinAssemblyAcceptanceEnvelope(Vec3 position, BlockPos cell) {
@@ -11383,26 +13131,20 @@ public final class LivingWallCoordinator {
         return mob.getUUID().equals(formation.assemblySlotOwners.get(assignment.assemblySlot));
     }
 
-    private static SafeBaseNavigationReservation findSafeBaseNavigationRoute(ServerLevel level,
-                                                                              Formation formation,
-                                                                              Mob mob, int slot) {
+    private static SafeBaseRouteSearch findSafeBaseNavigationRoute(ServerLevel level,
+                                                                    Formation formation,
+                                                                    Mob mob, int slot) {
         if (level == null || formation == null || formation.request == null || formation.plan == null
                 || mob == null || formation.request.sourceCenter() == null
                 || formation.request.sourceBucket() == null
-                || level.getServer() == null || !level.getServer().isSameThread()) return null;
+                || level.getServer() == null || !level.getServer().isSameThread()) return new SafeBaseRouteSearch(null, false);
         if (!safeBaseBuilderAuthorization(level, mob, formation, slot, slot,
-                formation.request.revision(), formation.phase)) {
-            logSafeBaseEarlyRejection(level, formation, mob, slot, "builder_authorization");
-            return null;
-        }
+                formation.request.revision(), formation.phase)) return new SafeBaseRouteSearch(null, false);
         SafeBaseNavigationReservation existing = formation.safeBaseNavigation.get(mob.getUUID());
         if (existing != null && existing.routeRevision() == formation.request.revision()
-                && safeBaseReservationBoundToBuilder(level, mob, formation, existing)) return existing;
-        if (!mob.onGround() && !repairSafeBaseGroundState(level, formation, mob, slot)) {
-            logSafeBaseEarlyRejection(level, formation, mob, slot, "ground_state_repair");
-            return null;
-        }
-        boolean diagnosticEnabled = DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_RECOVERY);
+                && safeBaseReservationBoundToBuilder(level, mob, formation, existing)) return new SafeBaseRouteSearch(existing, false);
+        if (!mob.onGround() && !repairSafeBaseGroundState(level, formation, mob, slot)) return new SafeBaseRouteSearch(null, false);
+        boolean diagnosticEnabled = DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING);
         long requestRevision = formation.request.revision();
         boolean diagnosticSuppressed = diagnosticEnabled
                 && Long.valueOf(requestRevision).equals(
@@ -11411,7 +13153,7 @@ public final class LivingWallCoordinator {
                 ? new SafeBaseStagingDiagnostics() : null;
         Vec3 forward = LivingBridgeSafeBaseRoute.verifiedForward(
                 formation.plan.pivot(), formation.plan.spanEnd(), formation.plan.forward());
-        if (forward == null) return null;
+        if (forward == null) return new SafeBaseRouteSearch(null, false);
         Vec3 pivot = Vec3.atBottomCenterOf(formation.plan.pivot());
         Vec3 sourceCenter = formation.request.sourceCenter();
         BlockPos sourceBucket = formation.request.sourceBucket();
@@ -11467,6 +13209,10 @@ public final class LivingWallCoordinator {
                 if (diagnostics != null) diagnostics.record("prior_candidate", candidate);
                 continue;
             }
+            if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                    level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED)) {
+                return new SafeBaseRouteSearch(null, true);
+            }
             if (diagnostics != null) diagnostics.pathAttempts++;
             var path = mob.getNavigation().createPath(candidate, 0);
             if (path == null) {
@@ -11497,33 +13243,14 @@ public final class LivingWallCoordinator {
                     mob.position(), mob.getBoundingBox(), mob.getPose(), worldFingerprint);
             LivingBridgeSafeBaseRoute.Result validation = safeBasePathValidation(
                     level, mob, formation, reservation, path);
-            if (validation.safe()) return reservation;
+            if (validation.safe()) return new SafeBaseRouteSearch(reservation, false);
             if (diagnostics != null) diagnostics.record(validation.rejection().name(), validation.firstUnsafeCell());
         }
         if (diagnostics != null) {
             diagnostics.log(level, formation, mob, slot, requestRevision, pivot, sourceBucket);
             formation.lastReportedSafeBaseStagingDiagnostics.put(mob.getUUID(), requestRevision);
         }
-        return null;
-    }
-
-    private static void logSafeBaseEarlyRejection(ServerLevel level, Formation formation, Mob mob,
-                                                  int slot, String reason) {
-        if (level == null || formation == null || mob == null
-                || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_RECOVERY)) return;
-        long revision = formation.request == null ? Long.MIN_VALUE : formation.request.revision();
-        if (Long.valueOf(revision).equals(formation.lastReportedSafeBaseStagingDiagnostics.get(mob.getUUID()))) return;
-        formation.lastReportedSafeBaseStagingDiagnostics.put(mob.getUUID(), revision);
-        BlockPos feet = mob.blockPosition();
-        BlockPos support = feet.below();
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] safe_base_staging_early_rejection formation={} worker={} reason={} slot={} memberIndex={} members={} assembledSlots={} activeStructuralSlot={} structuralBuilder={} phase={} owner={} onGround={} noGravity={} noPhysics={} pos={} feetState={} supportState={} safeGround={} nearHazard={}",
-                formation.id, mob.getUUID(), reason, slot, formation.members.indexOf(mob.getUUID()),
-                formation.members.size(), formation.assembledSlots, formation.activeStructuralSlot,
-                formation.structuralBuilderIds.contains(mob.getUUID()), formation.phase,
-                state(level).mobOwners.get(mob.getUUID()), mob.onGround(), mob.isNoGravity(), mob.noPhysics,
-                mob.position(), level.getBlockState(feet), level.getBlockState(support),
-                com.example.soundattract.pathfinding.HazardClassifier.isSafeGround(level, feet),
-                isNearHazard(level, feet, formation.plan.hazardCells(), formation.plan.forward()));
+        return new SafeBaseRouteSearch(null, false);
     }
 
     private static boolean repairSafeBaseGroundState(ServerLevel level, Formation formation, Mob mob, int slot) {
@@ -11544,12 +13271,10 @@ public final class LivingWallCoordinator {
                 || supportState.getCollisionShape(level, support).isEmpty()
                 || supportState.is(BlockTags.TRAPDOORS) || supportState.getBlock() instanceof TrapDoorBlock
                 || !feetState.getFluidState().isEmpty() || !headState.getFluidState().isEmpty()
+                || !feetState.getCollisionShape(level, feet).isEmpty()
+                || !headState.getCollisionShape(level, feet.above()).isEmpty()
                 || feetState.is(BlockTags.TRAPDOORS) || feetState.getBlock() instanceof TrapDoorBlock
-
-
-
-
-                || !safeBaseFootingResult(level, feet).safe()
+                || !com.example.soundattract.pathfinding.HazardClassifier.isSafeGround(level, feet)
                 || isNearHazard(level, feet, formation.plan.hazardCells(), formation.plan.forward())) {
             return false;
         }
@@ -11574,7 +13299,7 @@ public final class LivingWallCoordinator {
         void log(ServerLevel level, Formation formation, Mob mob, int slot, long revision,
                  Vec3 pivot, BlockPos sourceBucket) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-            SoundAttractMod.LOGGER.debug("[LivingWallCoordinator] safe_source_staging_diagnostic formation={} member={} slot={} revision={} sourceBucket={} pivot={} surfaceProbes={} resolvedCandidates={} safeCandidates={} cappedCandidates={} pathAttempts={} rejectionCounts={} firstCells={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallDebug("[LivingWallCoordinator] safe_source_staging_diagnostic formation={} member={} slot={} revision={} sourceBucket={} pivot={} surfaceProbes={} resolvedCandidates={} safeCandidates={} cappedCandidates={} pathAttempts={} rejectionCounts={} firstCells={}",
                     formation.id, mob.getUUID(), slot, revision, sourceBucket, pivot,
                     surfaceProbes, resolvedCandidates, safeCandidates, cappedCandidates,
                     pathAttempts, rejectionCounts, firstCells);
@@ -11612,10 +13337,7 @@ public final class LivingWallCoordinator {
             return new LivingBridgeSafeBaseRoute.Result(
                     LivingBridgeSafeBaseRoute.Rejection.SWEEP_BUDGET_EXCEEDED, null);
         }
-        BlockPos prior = null;
-        double bodyMargin = mob.getBbWidth() * 0.5D
-                * (Math.abs(reservation.forward().x) + Math.abs(reservation.forward().z))
-                + APPROACH_LANE_SPACING * 0.5D;
+        Vec3 previous = mob.position();
         for (int index = 0; index < path.getNodeCount(); index++) {
             BlockPos node = path.getNode(index).asBlockPos();
             if (node.getY() < level.getMinBuildHeight() || node.getY() >= level.getMaxBuildHeight()
@@ -11628,30 +13350,11 @@ public final class LivingWallCoordinator {
                 return new LivingBridgeSafeBaseRoute.Result(LivingBridgeSafeBaseRoute.Rejection.COLLISION, node);
             }
             Vec3 position = Vec3.atBottomCenterOf(node);
-            AABB body = mob.getDimensions(mob.getPose()).makeBoundingBox(position);
             LivingBridgeSafeBaseRoute.Result footing = safeBaseFootingResult(level, node);
             if (!footing.safe()) return footing;
-            LivingBridgeSafeBaseRoute.Result bodySweep = structuralSweepResult(level, mob, body);
-            if (!bodySweep.safe()) return bodySweep;
-            if (prior != null) {
-                Vec3 from = Vec3.atBottomCenterOf(prior);
-                Vec3 delta = position.subtract(from);
-                int subdivisions = LivingBridgeSafeBaseRoute.subdivisions(delta.length());
-                if (subdivisions > LivingBridgeSafeBaseRoute.MAX_SWEEP_SUBDIVISIONS) {
-                    return new LivingBridgeSafeBaseRoute.Result(
-                            LivingBridgeSafeBaseRoute.Rejection.SWEEP_BUDGET_EXCEEDED, node);
-                }
-                for (int sample = 1; sample <= subdivisions; sample++) {
-                    Vec3 sweptPosition = from.lerp(position, sample / (double) subdivisions);
-                    LivingBridgeSafeBaseRoute.Result sweptFooting = safeBaseFootingResult(
-                            level, BlockPos.containing(sweptPosition));
-                    if (!sweptFooting.safe()) return sweptFooting;
-                    AABB sweptBody = mob.getDimensions(mob.getPose()).makeBoundingBox(sweptPosition);
-                    LivingBridgeSafeBaseRoute.Result edgeSweep = structuralSweepResult(level, mob, sweptBody);
-                    if (!edgeSweep.safe()) return edgeSweep;
-                }
-            }
-            prior = node;
+            LivingBridgeSafeBaseRoute.Result sweep = safeBaseGroundSweepResult(level, mob, previous, position);
+            if (!sweep.safe()) return sweep;
+            previous = position;
         }
         if (path.getEndNode() == null) {
             return new LivingBridgeSafeBaseRoute.Result(LivingBridgeSafeBaseRoute.Rejection.INCOMPLETE_PATH, null);
@@ -11869,15 +13572,35 @@ public final class LivingWallCoordinator {
                     || LivingBridgeRouteData.isTerminalLaneState(current.lifecycleState())) return false;
             BlockPos endpoint = BlockPos.containing(current.safeEndpoint().x() / 4096.0D,
                     current.safeEndpoint().y() / 4096.0D, current.safeEndpoint().z() / 4096.0D);
-            if (!BlockPos.containing(mob.position()).equals(endpoint) || !isSafeSite(level, endpoint)
-                    || !com.example.soundattract.pathfinding.HazardClassifier.isSafeGround(level, endpoint)
-                    || mob.isInLava() || !isEntityClearAt(level, mob, mob.position(), mob.position())) return false;
+            Vec3 endpointPosition = new Vec3(current.safeEndpoint().x() / 4096.0D,
+                    current.safeEndpoint().y() / 4096.0D, current.safeEndpoint().z() / 4096.0D);
+            boolean orphanRecovery = "ORPHAN_RECOVERY_TO_SAFE_ENDPOINT".equals(current.movementMode());
+            Vec3 completionPosition = orphanRecovery ? endpointPosition : mob.position();
+            if (!BlockPos.containing(mob.position()).equals(endpoint)
+                    || orphanRecovery && mob.position().distanceToSqr(endpointPosition) > 0.0025D) return false;
+            if (!recoveryTerrainChunksLoaded(level, mob, mob.getBoundingBox(), endpoint)) {
+                return deferDurableRecovery(level, mob);
+            }
+            boolean strictOrphanLanding = orphanRecovery
+                    && isLoadedSafeOrphanLanding(level, mob, endpoint, mob.position());
+            boolean footprintOrphanLanding = orphanRecovery
+                    && isLoadedRecoveryFootprintLanding(level, mob, endpoint, mob.position());
+            if (orphanRecovery && (!isLoadedRecoveryFootprintLanding(level, mob, endpoint, endpointPosition)
+                    || !orphanRecoverySweepClear(level, mob, mob.position(), endpointPosition))) return false;
+            if (orphanRecovery && !strictOrphanLanding && !footprintOrphanLanding
+                    || !footprintOrphanLanding && (!isSafeSite(level, endpoint)
+                    || !com.example.soundattract.pathfinding.HazardClassifier.isSafeGroundUncached(level, endpoint))
+                    || mob.isInLava() || !hasStrictRecoveryContact(level, mob, mob.getBoundingBox())
+                    || !isEntityClearAt(level, mob, mob.position(), completionPosition)) return false;
             LivingBridgeRouteSnapshot terminal = LivingBridgeRouteData.safeRecoverySnapshot(current,
                     mob.chunkPosition().x, mob.chunkPosition().z);
             if (!data.commitSafeRecoveryTransition(current, terminal, mob)) return false;
+            PerLevelState levelState = state(level);
+            clearDurableRecoveryState(levelState, mob.getUUID());
             mob.getNavigation().stop();
             mob.setDeltaMovement(Vec3.ZERO);
             mob.fallDistance = 0.0F;
+            if (orphanRecovery) mob.setPos(endpointPosition.x, endpointPosition.y, endpointPosition.z);
             mob.setNoGravity(terminal.originalNoGravity());
             mob.noPhysics = terminal.originalNoPhysics();
             com.example.soundattract.component.LivingBridgeEntityData.get(mob).remove("livingBridgeSafeBaseRouteActive");
@@ -11907,13 +13630,18 @@ public final class LivingWallCoordinator {
         try {
             LivingBridgeRouteSnapshot current = LivingBridgeRouteSnapshot.fromTag(capsule.getCompound("snapshot"));
             LivingBridgeRouteSnapshot saved = data.snapshot(current.reservationId());
+            Formation localOwner = getFormation(mob);
             if (saved == null || !saved.exactlyEquals(current)
                     || !current.digest().equals(capsule.getString("snapshotDigest"))
                     || !current.ownerId().equals(mob.getUUID())
                     || !current.dimension().equals(level.dimension().location().toString())
                     || current.safeEndpoint() == null
                     || !data.canRecoverOwner(current)
-                    || LivingBridgeRouteData.isTerminalLaneState(current.lifecycleState())) return false;
+                    || LivingBridgeRouteData.isTerminalLaneState(current.lifecycleState())
+                    || localOwner != null && !localOwner.collapsed) return false;
+            PerLevelState levelState = state(level);
+            if (levelState.durableRecoveryStepTick.getOrDefault(mob.getUUID(), Long.MIN_VALUE)
+                    == level.getGameTime()) return false;
 
             LivingBridgeRouteSnapshot recovering = current;
             if (!"RECOVERING_TO_SAFE_ENDPOINT".equals(current.lifecycleState())) {
@@ -11951,13 +13679,24 @@ public final class LivingWallCoordinator {
                     }
                 }
                 if (sampled.size() < 2) return false;
+                BlockPos safe = BlockPos.containing(endpoint);
+                for (int i = 1; i < sampled.size(); i++) {
+                    Vec3 from = new Vec3(sampled.get(i - 1).x() / 4096.0D,
+                            sampled.get(i - 1).y() / 4096.0D, sampled.get(i - 1).z() / 4096.0D);
+                    Vec3 to = new Vec3(sampled.get(i).x() / 4096.0D,
+                            sampled.get(i).y() / 4096.0D, sampled.get(i).z() / 4096.0D);
+                    if (!recoveryTerrainChunksLoaded(level, mob,
+                            translatedBoundingBox(mob, from).minmax(translatedBoundingBox(mob, to)), safe)) {
+                        return deferDurableRecovery(level, mob);
+                    }
+                }
                 List<BlockPos> lane = sampled.stream().map(point -> BlockPos.containing(
                         point.x() / 4096.0D, point.y() / 4096.0D, point.z() / 4096.0D)).distinct().toList();
                 double width = current.halfWidth() * 2.0D / 4096.0D;
                 if (data.hasConflictingRecoveryLane(current, lane, width, APPROACH_LANE_SPACING)) return false;
-                BlockPos safe = BlockPos.containing(endpoint);
-                if (!level.isLoaded(safe) || !isSafeSite(level, safe)
-                        || !com.example.soundattract.pathfinding.HazardClassifier.isSafeGround(level, safe)) return false;
+                if (!recoveryTerrainChunksLoaded(level, mob, mob.getBoundingBox(), safe)
+                        || !level.isLoaded(safe) || !isSafeSite(level, safe)
+                        || !com.example.soundattract.pathfinding.HazardClassifier.isSafeGroundUncached(level, safe)) return false;
                 recovering = LivingBridgeRouteData.recoveringSnapshot(current, sampled, 1,
                         mob.chunkPosition().x, mob.chunkPosition().z);
                 if (!data.commitRecoveryTransition(current, recovering, mob)) return false;
@@ -11969,16 +13708,37 @@ public final class LivingWallCoordinator {
 
             List<LivingBridgeRouteSnapshot.Point> route = recovering.recoveryRoute();
             int nextIndex = recovering.recoveryIndex();
+            boolean orphanRecovery = "ORPHAN_RECOVERY_TO_SAFE_ENDPOINT".equals(recovering.movementMode());
             if (route.size() < 2 || nextIndex < 1 || nextIndex > route.size()) return false;
-            if (nextIndex == route.size()) return completeSafeRecoveryAtPersistedEndpoint(level, mob, data);
+            if (nextIndex == route.size()) {
+                return orphanRecovery
+                        ? continueSegmentedOrphanRecovery(level, mob, data, recovering)
+                        : completeSafeRecoveryAtPersistedEndpoint(level, mob, data);
+            }
             LivingBridgeRouteSnapshot.Point previous = route.get(nextIndex - 1);
             LivingBridgeRouteSnapshot.Point next = route.get(nextIndex);
             Vec3 expected = new Vec3(previous.x() / 4096.0D, previous.y() / 4096.0D, previous.z() / 4096.0D);
             Vec3 target = new Vec3(next.x() / 4096.0D, next.y() / 4096.0D, next.z() / 4096.0D);
             Vec3 actual = mob.position();
             double quantizedStepLimit = 0.2D + Math.sqrt(3.0D) / 4096.0D;
-            if (actual.distanceToSqr(expected) > 0.01D || actual.distanceTo(target) > quantizedStepLimit
-                    || !isEntityClearAt(level, mob, actual, target)) return false;
+            if (actual.distanceToSqr(expected) > 0.01D || actual.distanceTo(target) > quantizedStepLimit) return false;
+            AABB sweptBody = translatedBoundingBox(mob, actual).minmax(translatedBoundingBox(mob, target));
+            BlockPos safe = BlockPos.containing(recovering.safeEndpoint().x() / 4096.0D,
+                    recovering.safeEndpoint().y() / 4096.0D, recovering.safeEndpoint().z() / 4096.0D);
+            if (!recoveryTerrainChunksLoaded(level, mob, sweptBody, safe)) {
+                return deferDurableRecovery(level, mob);
+            }
+            if (orphanRecovery) {
+                if (!orphanRecoverySweepClear(level, mob, actual, target)) {
+                    if (recoveryTerrainChunksLoaded(level, mob, sweptBody, safe)
+                            && !orphanRecoveryTerrainSweepClear(level, mob, actual, target)) {
+                        replanBlockedOrphanRecovery(level, mob);
+                    }
+                    return false;
+                }
+            } else if (!isEntityClearAt(level, mob, actual, target)) {
+                return false;
+            }
             List<BlockPos> lane = route.subList(nextIndex - 1, route.size()).stream()
                     .map(point -> BlockPos.containing(point.x() / 4096.0D,
                             point.y() / 4096.0D, point.z() / 4096.0D)).distinct().toList();
@@ -11987,19 +13747,401 @@ public final class LivingWallCoordinator {
             LivingBridgeRouteSnapshot advanced = LivingBridgeRouteData.recoveringSnapshot(recovering, route,
                     nextIndex + 1, mob.chunkPosition().x, mob.chunkPosition().z);
             if (!data.commitRecoveryTransition(recovering, advanced, mob)) return false;
+            levelState.durableRecoveryStepTick.put(mob.getUUID(), level.getGameTime());
             mob.setNoGravity(true);
             mob.noPhysics = true;
             mob.getNavigation().stop();
             mob.setDeltaMovement(Vec3.ZERO);
             mob.setPos(target.x, target.y, target.z);
             mob.fallDistance = 0.0F;
-            if (nextIndex + 1 == route.size()) return completeSafeRecoveryAtPersistedEndpoint(level, mob, data);
+            if (nextIndex + 1 == route.size()) {
+                if (orphanRecovery) continueSegmentedOrphanRecovery(level, mob, data, advanced);
+                else completeSafeRecoveryAtPersistedEndpoint(level, mob, data);
+            }
             return true;
         } catch (RuntimeException malformed) {
             data.quarantine("SAFE_RECOVERY_ROUTE_DIVERGENCE", null, capsule,
                     level.dimension().location().toString());
             return false;
         }
+    }
+
+    private static boolean beginUnsupportedOrphanRecovery(ServerLevel level, Mob mob) {
+        return beginUnsupportedOrphanRecovery(level, mob, false);
+    }
+
+    private static boolean continueSegmentedOrphanRecovery(ServerLevel level, Mob mob,
+                                                             LivingBridgeRouteData data,
+                                                             LivingBridgeRouteSnapshot current) {
+        if (level == null || mob == null || data == null || current == null
+                || !"ORPHAN_RECOVERY_TO_SAFE_ENDPOINT".equals(current.movementMode())
+                || current.safeEndpoint() == null) return false;
+        Vec3 endpoint = new Vec3(current.safeEndpoint().x() / 4096.0D,
+                current.safeEndpoint().y() / 4096.0D, current.safeEndpoint().z() / 4096.0D);
+        Vec3 start = mob.position();
+        if (start.distanceToSqr(endpoint) <= 3.0D / (4096.0D * 4096.0D)) {
+            return completeSafeRecoveryAtPersistedEndpoint(level, mob, data);
+        }
+        double segmentDrop = Math.floor((LivingBridgeRouteSnapshot.MAX_ROUTE_POINTS - 1) * 0.2D) - 1.0D;
+        double segmentY = Math.max(endpoint.y, start.y - segmentDrop);
+        if (segmentY >= start.y) return false;
+        Vec3 segmentEndpoint = new Vec3(endpoint.x, segmentY, endpoint.z);
+        List<LivingBridgeRouteSnapshot.Point> route = buildOrphanRecoveryRoute(level, mob, start, segmentEndpoint);
+        if (route == null || route.size() < 2) return false;
+        List<BlockPos> lane = route.stream().map(point -> BlockPos.containing(
+                point.x() / 4096.0D, point.y() / 4096.0D, point.z() / 4096.0D)).distinct().toList();
+        if (data.hasConflictingRecoveryLane(current, lane,
+                current.halfWidth() * 2.0D / 4096.0D, APPROACH_LANE_SPACING)) return false;
+        LivingBridgeRouteSnapshot next = LivingBridgeRouteData.orphanRecoveringSnapshot(current, route, 1,
+                current.safeEndpoint(), mob.chunkPosition().x, mob.chunkPosition().z);
+        if (!data.commitRecoveryTransition(current, next, mob)) return false;
+        holdDurableRouteOwner(mob);
+        return true;
+    }
+
+    private static boolean beginUnsupportedOrphanRecovery(ServerLevel level, Mob mob, boolean blockedRoute) {
+        if (level == null || mob == null || level.getServer() == null || !level.getServer().isSameThread()
+                || !mob.isAlive() || mob.isRemoved() || mob.isNoGravity() == false || !mob.noPhysics
+                || !com.example.soundattract.component.LivingBridgeEntityData.get(mob).contains("livingBridgeControl", net.minecraft.nbt.Tag.TAG_COMPOUND)) return false;
+        CompoundTag capsule = com.example.soundattract.component.LivingBridgeEntityData.get(mob).getCompound("livingBridgeControl");
+        if (!capsule.contains("schema", net.minecraft.nbt.Tag.TAG_INT)
+                || capsule.getInt("schema") != LivingBridgeRouteData.CURRENT_SCHEMA) return false;
+        try {
+            LivingBridgeRouteSnapshot current = LivingBridgeRouteSnapshot.fromTag(capsule.getCompound("snapshot"));
+            LivingBridgeRouteData data = LivingBridgeRouteData.get(level);
+            PerLevelState levelState = state(level);
+            Formation localOwner = getFormation(mob);
+            if (levelState.durableRecoveryStepTick.getOrDefault(mob.getUUID(), Long.MIN_VALUE)
+                    == level.getGameTime()) return false;
+            if (!current.ownerId().equals(mob.getUUID())
+                    || !current.dimension().equals(level.dimension().location().toString())
+                    || !knownOrphanRecoverySource(current)
+                    || current.safeEndpoint() == null || current.originalNoGravity() || current.originalNoPhysics()
+                    || !current.digest().equals(capsule.getString("snapshotDigest"))
+                    || !data.canRecoverOwner(current)
+                    || hasLiveFormationWorker(level, current.formationId(), mob.getUUID())
+                    || localOwner != null && !localOwner.collapsed
+                    || !blockedRoute && current.recoveryIndex() < current.recoveryRoute().size()
+                    && positionWithinStoredRoute(mob.position(), current.corridor(),
+                    Math.max(1.0D, current.halfWidth() / 4096.0D + mob.getBbWidth()))
+                    && isAtPersistedRecoveryCursor(mob, current)) return false;
+            if (level.getGameTime() < levelState.durableRecoveryRetryAfter.getOrDefault(
+                    mob.getUUID(), Long.MIN_VALUE)) return false;
+            if (!recoveryTerrainChunksLoaded(level, mob, mob.getBoundingBox(), null)) {
+                return deferDurableRecovery(level, mob);
+            }
+            if (hasStrictRecoveryContact(level, mob, mob.getBoundingBox())) {
+                return completeSafeRecoveryAtPhysicalLanding(level, mob, data, current, capsule);
+            }
+
+            Vec3 start = mob.position();
+            int maximumPoints = LivingBridgeRouteSnapshot.MAX_ROUTE_POINTS;
+            int maxDrop = (int) Math.floor((maximumPoints - 1) * 0.2D);
+            int firstFeetY = Mth.floor(start.y);
+            for (int feetY = firstFeetY; feetY >= level.getMinBuildHeight() + 2; feetY--) {
+                for (int landingPass = 0; landingPass < 2; landingPass++) {
+                    boolean footprintFallback = landingPass == 1;
+                    for (int[] offset : blockedRoute ? ORPHAN_REPLAN_LANDING_OFFSETS : ORPHAN_LANDING_OFFSETS) {
+                        double landingX = start.x + offset[0];
+                        double landingZ = start.z + offset[1];
+                    Vec3 endpoint = new Vec3(landingX, feetY, landingZ);
+                    LivingBridgeRouteSnapshot.Point persistedEndpoint = LivingBridgeRouteSnapshot.Point.from(
+                            endpoint.x, endpoint.y, endpoint.z);
+                    Vec3 committedEndpoint = new Vec3(persistedEndpoint.x() / 4096.0D,
+                            persistedEndpoint.y() / 4096.0D, persistedEndpoint.z() / 4096.0D);
+                    BlockPos feet = BlockPos.containing(committedEndpoint);
+                    BlockPos supportPos = feet.below();
+                    if (!level.isLoaded(supportPos)) continue;
+                    BlockState supportState = level.getBlockState(supportPos);
+                    if (supportState.is(BlockTags.LEAVES) || supportState.isAir()
+                            || supportState.getCollisionShape(level, supportPos, CollisionContext.of(mob)).isEmpty()) continue;
+                    boolean strictLanding = isLoadedSafeOrphanLanding(level, mob, feet, committedEndpoint);
+                    if (!strictLanding && (!footprintFallback
+                            || !isLoadedRecoveryFootprintLanding(level, mob, feet, committedEndpoint))) continue;
+                    Vec3 routeEndpoint = committedEndpoint;
+                    if (start.y - committedEndpoint.y > maxDrop - 1.0D) {
+                        routeEndpoint = new Vec3(start.x, start.y - (maxDrop - 1.0D), start.z);
+                    }
+                    List<LivingBridgeRouteSnapshot.Point> route = buildOrphanRecoveryRoute(
+                            level, mob, start, routeEndpoint);
+                    if (route == null) continue;
+                    List<BlockPos> lane = route.stream().map(point -> BlockPos.containing(
+                            point.x() / 4096.0D, point.y() / 4096.0D, point.z() / 4096.0D)).distinct().toList();
+                    double width = current.halfWidth() * 2.0D / 4096.0D;
+                    if (data.hasConflictingRecoveryLane(current, lane, width, APPROACH_LANE_SPACING)) continue;
+                    LivingBridgeRouteSnapshot recovering = LivingBridgeRouteData.orphanRecoveringSnapshot(current,
+                            route, 1, persistedEndpoint, mob.chunkPosition().x, mob.chunkPosition().z);
+                    if (!data.commitRecoveryTransition(current, recovering, mob)) continue;
+                    levelState.durableRecoveryRetryAfter.remove(mob.getUUID());
+                    holdDurableRouteOwner(mob);
+                    return true;
+                }
+                }
+            }
+            return deferDurableRecovery(level, mob);
+        } catch (RuntimeException malformed) {
+            return false;
+        }
+    }
+
+    private static boolean isAtPersistedRecoveryCursor(Mob mob, LivingBridgeRouteSnapshot current) {
+        if (mob == null || current == null
+                || !"RECOVERING_TO_SAFE_ENDPOINT".equals(current.lifecycleState())) return false;
+        List<LivingBridgeRouteSnapshot.Point> route = current.recoveryRoute();
+        int nextIndex = current.recoveryIndex();
+        if (route.size() < 2 || nextIndex < 1 || nextIndex >= route.size()) return false;
+        LivingBridgeRouteSnapshot.Point previous = route.get(nextIndex - 1);
+        LivingBridgeRouteSnapshot.Point next = route.get(nextIndex);
+        Vec3 actual = mob.position();
+        Vec3 expected = new Vec3(previous.x() / 4096.0D, previous.y() / 4096.0D, previous.z() / 4096.0D);
+        Vec3 target = new Vec3(next.x() / 4096.0D, next.y() / 4096.0D, next.z() / 4096.0D);
+        double quantizedStepLimit = 0.2D + Math.sqrt(3.0D) / 4096.0D;
+        return actual.distanceToSqr(expected) <= 0.01D && actual.distanceTo(target) <= quantizedStepLimit;
+    }
+
+    private static boolean knownOrphanRecoverySource(LivingBridgeRouteSnapshot snapshot) {
+        if (snapshot == null) return false;
+        if ("WALKING_TO_STAGING".equals(snapshot.lifecycleState())) {
+            return "SAFE_STAGING_NAVIGATION".equals(snapshot.movementMode());
+        }
+        return "RECOVERING_TO_SAFE_ENDPOINT".equals(snapshot.lifecycleState())
+                && ("RECOVERING_TO_SAFE_ENDPOINT".equals(snapshot.movementMode())
+                || "ORPHAN_RECOVERY_TO_SAFE_ENDPOINT".equals(snapshot.movementMode()));
+    }
+
+    private static boolean deferDurableRecovery(ServerLevel level, Mob mob) {
+        if (level != null && mob != null && level.getServer() != null && level.getServer().isSameThread()) {
+            PerLevelState levelState = state(level);
+            levelState.durableRecoveryRetryAfter.put(mob.getUUID(), level.getGameTime() + 20L);
+        }
+        return false;
+    }
+
+    private static void replanBlockedOrphanRecovery(ServerLevel level, Mob mob) {
+        if (level == null || mob == null) return;
+        PerLevelState levelState = state(level);
+        long now = level.getGameTime();
+        if (now < levelState.durableRecoveryRetryAfter.getOrDefault(mob.getUUID(), Long.MIN_VALUE)) return;
+        if (beginUnsupportedOrphanRecovery(level, mob, true)) {
+            levelState.durableRecoveryRetryAfter.remove(mob.getUUID());
+        } else {
+            levelState.durableRecoveryRetryAfter.put(mob.getUUID(), now + 20L);
+        }
+    }
+
+    private static boolean positionWithinStoredRoute(Vec3 position,
+                                                     List<LivingBridgeRouteSnapshot.Point> route,
+                                                     double tolerance) {
+        if (position == null || route == null || route.isEmpty()) return false;
+        double bestDistanceSqr = Double.POSITIVE_INFINITY;
+        Vec3 previous = new Vec3(route.get(0).x() / 4096.0D, route.get(0).y() / 4096.0D,
+                route.get(0).z() / 4096.0D);
+        for (int index = 1; index < route.size(); index++) {
+            LivingBridgeRouteSnapshot.Point point = route.get(index);
+            Vec3 next = new Vec3(point.x() / 4096.0D, point.y() / 4096.0D, point.z() / 4096.0D);
+            Vec3 segment = next.subtract(previous);
+            double lengthSqr = segment.lengthSqr();
+            double projection = lengthSqr < 1.0E-12D ? 0.0D
+                    : Mth.clamp(position.subtract(previous).dot(segment) / lengthSqr, 0.0D, 1.0D);
+            bestDistanceSqr = Math.min(bestDistanceSqr,
+                    position.distanceToSqr(previous.add(segment.scale(projection))));
+            previous = next;
+        }
+        if (route.size() == 1) bestDistanceSqr = position.distanceToSqr(previous);
+        return bestDistanceSqr <= tolerance * tolerance;
+    }
+
+    private static boolean isLoadedSafeOrphanLanding(ServerLevel level, Mob mob, BlockPos feet, Vec3 position) {
+        if (level == null || mob == null || feet == null
+                || !recoveryTerrainChunksLoaded(level, mob, translatedBoundingBox(mob, position), feet)
+                || !level.isLoaded(feet)
+                || !level.isLoaded(feet.below()) || !level.isLoaded(feet.above())) return false;
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            if (!level.isLoaded(feet.offset(dx, -1, dz)) || !level.isLoaded(feet.offset(dx, 0, dz))) return false;
+        }
+        BlockState support = level.getBlockState(feet.below());
+        if (support.is(BlockTags.LEAVES) || !support.getFluidState().isEmpty()
+                || !level.getBlockState(feet).getFluidState().isEmpty()
+                || !level.getBlockState(feet.above()).getFluidState().isEmpty()
+                || level.getBlockState(feet).is(net.minecraft.world.level.block.Blocks.FIRE)
+                || level.getBlockState(feet).is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)
+                || level.getBlockState(feet.above()).is(net.minecraft.world.level.block.Blocks.FIRE)
+                || level.getBlockState(feet.above()).is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)) return false;
+        AABB body = translatedBoundingBox(mob, position);
+        return isSafeSite(level, feet)
+                && com.example.soundattract.pathfinding.HazardClassifier.isSafeGroundUncached(level, feet)
+                && hasMobCompatibleStartSupport(level, mob, body)
+                && hasStrictRecoveryContact(level, mob, body)
+                && orphanRecoverySweepClear(level, mob, position, position);
+    }
+
+    private static boolean isLoadedRecoveryFootprintLanding(ServerLevel level, Mob mob, BlockPos feet,
+                                                             Vec3 position) {
+        if (level == null || mob == null || feet == null || position == null
+                || !recoveryTerrainChunksLoaded(level, mob, translatedBoundingBox(mob, position), feet)
+                || !level.isLoaded(feet) || !level.isLoaded(feet.below()) || !level.isLoaded(feet.above())) return false;
+        BlockState support = level.getBlockState(feet.below());
+        BlockState bodyState = level.getBlockState(feet);
+        BlockState headState = level.getBlockState(feet.above());
+        if (support.is(BlockTags.LEAVES) || support.is(BlockTags.TRAPDOORS)
+                || !hasStructuralSupport(level, feet.below(), support)
+                || !support.getFluidState().isEmpty() || !bodyState.getFluidState().isEmpty()
+                || !headState.getFluidState().isEmpty()
+                || isRecoveryContactHazard(bodyState) || isRecoveryContactHazard(headState)
+                || isRecoveryContactHazard(support)
+                || isUnsafeColumn(level, feet)) return false;
+        AABB body = translatedBoundingBox(mob, position);
+        return level.noCollision(mob, body)
+                && recoveryLandingFootprintIsHazardFree(level, mob, body)
+                && hasMobCompatibleStartSupport(level, mob, body)
+                && hasStrictRecoveryContact(level, mob, body)
+                && orphanRecoverySweepClear(level, mob, position, position);
+    }
+
+    private static boolean recoveryLandingFootprintIsHazardFree(ServerLevel level, Mob mob, AABB body) {
+        if (level == null || mob == null || body == null) return false;
+        int minX = Mth.floor(body.minX + CONTACT_EPSILON);
+        int maxX = Mth.floor(body.maxX - CONTACT_EPSILON);
+        int minY = Mth.floor(body.minY + CONTACT_EPSILON);
+        int maxY = Mth.floor(body.maxY - CONTACT_EPSILON);
+        int minZ = Mth.floor(body.minZ + CONTACT_EPSILON);
+        int maxZ = Mth.floor(body.maxZ - CONTACT_EPSILON);
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int x = minX; x <= maxX; x++) for (int y = minY; y <= maxY; y++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                cursor.set(x, y, z);
+                if (!level.isLoaded(cursor) || isRecoveryContactHazard(level.getBlockState(cursor))) return false;
+            }
+        }
+        int supportY = Mth.floor(body.minY - CONTACT_EPSILON);
+        for (int x = minX; x <= maxX; x++) for (int z = minZ; z <= maxZ; z++) {
+            cursor.set(x, supportY, z);
+            if (!level.isLoaded(cursor)) return false;
+            BlockState support = level.getBlockState(cursor);
+            if (isRecoveryContactHazard(support)
+                    && isMobCompatibleWorkerSupportShape(support.getCollisionShape(level, cursor,
+                    CollisionContext.of(mob)), body, cursor)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isRecoveryContactHazard(BlockState blockState) {
+        if (blockState == null) return true;
+        return blockState.is(net.minecraft.world.level.block.Blocks.FIRE)
+                || blockState.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)
+                || blockState.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
+                || blockState.is(net.minecraft.world.level.block.Blocks.CACTUS)
+                || blockState.is(net.minecraft.world.level.block.Blocks.CAMPFIRE)
+                || blockState.is(net.minecraft.world.level.block.Blocks.SOUL_CAMPFIRE)
+                || blockState.is(net.minecraft.world.level.block.Blocks.SWEET_BERRY_BUSH)
+                || blockState.is(net.minecraft.world.level.block.Blocks.WITHER_ROSE)
+                || blockState.is(net.minecraft.world.level.block.Blocks.POWDER_SNOW);
+    }
+
+    private static boolean completeSafeRecoveryAtPhysicalLanding(ServerLevel level, Mob mob,
+                                                                   LivingBridgeRouteData data,
+                                                                   LivingBridgeRouteSnapshot current,
+                                                                   CompoundTag capsule) {
+        if (level == null || mob == null || data == null || current == null || capsule == null
+                || !current.digest().equals(capsule.getString("snapshotDigest"))
+                || !current.ownerId().equals(mob.getUUID())
+                || !data.canRecoverOwner(current)
+                || !isLoadedRecoveryFootprintLanding(level, mob, BlockPos.containing(mob.position()), mob.position())) {
+            return false;
+        }
+        LivingBridgeRouteSnapshot terminal = LivingBridgeRouteData.safeRecoverySnapshot(current,
+                LivingBridgeRouteSnapshot.Point.from(mob.getX(), mob.getY(), mob.getZ()),
+                mob.chunkPosition().x, mob.chunkPosition().z);
+        if (!data.commitSafeRecoveryTransition(current, terminal, mob)) return false;
+        clearDurableRecoveryState(state(level), mob.getUUID());
+        mob.getNavigation().stop();
+        mob.setDeltaMovement(Vec3.ZERO);
+        mob.fallDistance = 0.0F;
+        mob.setNoGravity(terminal.originalNoGravity());
+        mob.noPhysics = terminal.originalNoPhysics();
+        com.example.soundattract.component.LivingBridgeEntityData.get(mob).remove("livingBridgeSafeBaseRouteActive");
+        com.example.soundattract.component.LivingBridgeEntityData.get(mob).remove("livingBridgeRecoveryRequiredLogged");
+        return true;
+    }
+
+    private static List<LivingBridgeRouteSnapshot.Point> buildOrphanRecoveryRoute(ServerLevel level, Mob mob,
+                                                                                   Vec3 start, Vec3 endpoint) {
+        if (level == null || mob == null || start == null || endpoint == null) return null;
+        Vec3 staging = new Vec3(endpoint.x, start.y, endpoint.z);
+        Vec3[] waypoints = {staging, endpoint};
+        List<LivingBridgeRouteSnapshot.Point> route = new ArrayList<>();
+        route.add(LivingBridgeRouteSnapshot.Point.from(start.x, start.y, start.z));
+        Vec3 previous = start;
+        if (!orphanRecoverySweepClear(level, mob, start, start)) return null;
+        for (Vec3 waypoint : waypoints) {
+            Vec3 segmentStart = previous;
+            if (segmentStart.distanceToSqr(waypoint) <= 1.0E-12D) continue;
+            int steps = Math.max(1, Mth.ceil(segmentStart.distanceTo(waypoint) / 0.2D));
+            if (route.size() + steps > LivingBridgeRouteSnapshot.MAX_ROUTE_POINTS) return null;
+            for (int step = 1; step <= steps; step++) {
+                Vec3 next = segmentStart.lerp(waypoint, step / (double) steps);
+                if (!orphanRecoverySweepClear(level, mob, previous, next)) return null;
+                route.add(LivingBridgeRouteSnapshot.Point.from(next.x, next.y, next.z));
+                previous = next;
+            }
+        }
+        return route;
+    }
+
+    private static boolean orphanRecoverySweepClear(ServerLevel level, Mob mob, Vec3 from, Vec3 to) {
+        if (level == null || mob == null || from == null || to == null) return false;
+        AABB body = translatedBoundingBox(mob, from).minmax(translatedBoundingBox(mob, to));
+        if (!recoveryTerrainChunksLoaded(level, mob, body, null) || !isEntityClearAt(level, mob, from, to)) return false;
+        return orphanRecoveryTerrainSweepClear(level, mob, from, to);
+    }
+
+    private static boolean orphanRecoveryTerrainSweepClear(ServerLevel level, Mob mob, Vec3 from, Vec3 to) {
+        if (level == null || mob == null || from == null || to == null) return false;
+        AABB body = translatedBoundingBox(mob, from).minmax(translatedBoundingBox(mob, to));
+        if (!recoveryTerrainChunksLoaded(level, mob, body, null)) return false;
+        int minX = Mth.floor(body.minX - 1.0E-7D);
+        int maxX = Mth.floor(body.maxX + 1.0E-7D);
+        int minY = Mth.floor(body.minY - 1.0E-7D);
+        int maxY = Mth.floor(body.maxY + 1.0E-7D);
+        int minZ = Mth.floor(body.minZ - 1.0E-7D);
+        int maxZ = Mth.floor(body.maxZ + 1.0E-7D);
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    BlockPos cell = new BlockPos(x, y, z);
+                    if (y < level.getMinBuildHeight() || y >= level.getMaxBuildHeight()
+                            || !level.isLoaded(cell)) return false;
+                    BlockState state = level.getBlockState(cell);
+                    if (!state.getFluidState().isEmpty()
+                            || state.is(net.minecraft.world.level.block.Blocks.FIRE)
+                            || state.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)) return false;
+                    VoxelShape collision = state.getCollisionShape(level, cell, CollisionContext.of(mob));
+                    for (AABB shape : collision.toAabbs()) {
+                        if (shape.move(x, y, z).intersects(body)) return false;
+                    }
+                }
+            }
+        }
+        AABB fromBody = translatedBoundingBox(mob, from);
+        AABB toBody = translatedBoundingBox(mob, to);
+        for (int x = Mth.floor(toBody.minX); x <= Mth.floor(toBody.maxX); x++) {
+            for (int y = Mth.floor(toBody.minY); y <= Mth.floor(toBody.maxY); y++) {
+                for (int z = Mth.floor(toBody.minZ); z <= Mth.floor(toBody.maxZ); z++) {
+                    BlockPos cell = new BlockPos(x, y, z);
+                    if (!isRecoveryContactHazard(level.getBlockState(cell))) continue;
+                    AABB hazard = new AABB(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D);
+                    if (overlapVolume(toBody, hazard) > overlapVolume(fromBody, hazard) + 1.0E-9D) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static double overlapVolume(AABB first, AABB second) {
+        double x = Math.max(0.0D, Math.min(first.maxX, second.maxX) - Math.max(first.minX, second.minX));
+        double y = Math.max(0.0D, Math.min(first.maxY, second.maxY) - Math.max(first.minY, second.minY));
+        double z = Math.max(0.0D, Math.min(first.maxZ, second.maxZ) - Math.max(first.minZ, second.minZ));
+        return x * y * z;
     }
 
     private static boolean isStructuralApproachLaneAvailable(ServerLevel level, Formation formation, UUID ownerId,
@@ -12037,7 +14179,8 @@ public final class LivingWallCoordinator {
 
     private static boolean isAssemblyStagePoseValid(ServerLevel level, Formation formation, Mob mob,
                                                     MobTicket assignment, Vec3 next) {
-        if (level == null || formation == null || mob == null || assignment == null || next == null) return false;
+        if (level == null || formation == null || formation.plan == null || mob == null
+                || assignment == null || next == null) return false;
         if (!isCurrentAssemblyOwner(level, formation, mob, assignment)) return false;
         if (!isSafeAssemblySlot(level, mob, assignment.assemblySlot, formation)) return false;
         if (!isWithinAssemblyAcceptanceEnvelope(next, assignment.assemblySlot)) return false;
@@ -12045,16 +14188,18 @@ public final class LivingWallCoordinator {
             return false;
         }
 
-        boolean isBridge = isCanonicalLivingBridge(formation);
-        Vec3 clearanceTarget = isBridge ? Vec3.atBottomCenterOf(assignment.assemblySlot) : next;
-        double progress = formation != null ? formation.assembledSlots + 1.0D : 0.0D;
-        if (!resolveClearance(level, mob, clearanceTarget, mob.maxUpStep(), formation, progress).clear()) return false;
-        return findAssemblyOccupant(level, formation, mob, mob.position(), next, assignment.assemblySlot, true) == null;
+        int assemblySlot = assemblySlotIndex(formation, assignment.assemblySlot);
+        if (assemblySlot < 0 || !hasSupportedAssemblyMove(level, formation, assemblySlot, mob, mob.position(), next)) {
+            return false;
+        }
+        double progress = formation.assembledSlots + 1.0D;
+        if (!resolveClearance(level, mob, next, mob.maxUpStep(), formation, progress).clear()) return false;
+        return isAssemblyStageTransitClear(level, formation, mob, mob.position(), next);
     }
 
     private static void logAssemblyStagePoseRejection(ServerLevel level, Formation formation, Mob mob,
                                                       MobTicket assignment, Vec3 candidate) {
-        if (formation == null || formation.assemblyRejectionDiagnostics >= 32) return;
+        if (!shouldLogAssemblyDiagnostics() || formation == null || formation.assemblyRejectionDiagnostics >= 32) return;
         String reason;
         if (!isCurrentAssemblyOwner(level, formation, mob, assignment)) {
             reason = "ownership";
@@ -12066,36 +14211,33 @@ public final class LivingWallCoordinator {
                 formation.plan.forward())) {
             reason = "hazard";
         } else {
-            Vec3 clearanceTarget = isCanonicalLivingBridge(formation)
-                    ? Vec3.atBottomCenterOf(assignment.assemblySlot) : candidate;
-            ClearanceResolution clearance = resolveClearance(level, mob, clearanceTarget, mob.maxUpStep(), formation,
-                    formation.assembledSlots + 1.0D);
-            if (!clearance.clear()) {
-                ClearanceBlockage blockage = clearance.blockage();
-                reason = "clearance:blocker=" + clearance.blocker() + ":state=" + clearance.blockerState()
-                        + ":lava=" + clearance.lava() + ":unloaded=" + clearance.unloaded()
-                        + ":blockage=" + blockage;
+            int assemblySlot = assemblySlotIndex(formation, assignment.assemblySlot);
+            if (assemblySlot < 0 || !hasSupportedAssemblyMove(level, formation, assemblySlot, mob, mob.position(), candidate)) {
+                reason = "unsupported_step";
             } else {
-                Entity occupant = findAssemblyOccupant(level, formation, mob, mob.position(), candidate,
-                        assignment.assemblySlot, true);
-                reason = occupant == null ? "unknown" : "occupant:" + occupant.getType()
-                        + ":uuid=" + occupant.getUUID() + ":box=" + occupant.getBoundingBox();
+                ClearanceResolution clearance = resolveClearance(level, mob, candidate, mob.maxUpStep(), formation,
+                        formation.assembledSlots + 1.0D);
+                if (!clearance.clear()) {
+                    ClearanceBlockage blockage = clearance.blockage();
+                    reason = "clearance:blocker=" + clearance.blocker() + ":state=" + clearance.blockerState()
+                            + ":lava=" + clearance.lava() + ":unloaded=" + clearance.unloaded()
+                            + ":blockage=" + blockage;
+                } else {
+                    Entity occupant = findAssemblyOccupant(level, formation, mob, mob.position(), candidate,
+                            assignment.assemblySlot);
+                    reason = occupant == null ? "unknown" : "occupant:" + occupant.getType()
+                            + ":uuid=" + occupant.getUUID() + ":box=" + occupant.getBoundingBox();
+                }
             }
         }
         formation.assemblyRejectionDiagnostics++;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] assembly_stage_pose_rejected bridge={} worker={} tick={} reason={} pos={} candidate={} slot={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] assembly_stage_pose_rejected bridge={} worker={} tick={} reason={} pos={} candidate={} slot={}",
                 formation.id, mob.getUUID(), level.getGameTime(), reason, mob.position(), candidate,
                 assignment.assemblySlot);
     }
 
     private static Entity findAssemblyOccupant(ServerLevel level, Formation formation, Mob mob,
                                                Vec3 current, Vec3 next, BlockPos slot) {
-        return findAssemblyOccupant(level, formation, mob, current, next, slot, false);
-    }
-
-    private static Entity findAssemblyOccupant(ServerLevel level, Formation formation, Mob mob,
-                                               Vec3 current, Vec3 next, BlockPos slot,
-                                               boolean allowFormationRosterTransit) {
         if (level == null || mob == null || current == null || next == null || slot == null) return null;
         double halfWidth = mob.getBbWidth() * 0.5D;
         AABB currentBox = new AABB(current.x - halfWidth, current.y, current.z - halfWidth,
@@ -12104,9 +14246,10 @@ public final class LivingWallCoordinator {
                 next.x + halfWidth, next.y + mob.getBbHeight(), next.z + halfWidth);
         AABB swept = currentBox.minmax(nextBox).inflate(1.0E-3D);
         List<Entity> blockers = level.getEntities(mob, swept,
-                candidate -> candidate instanceof LivingEntity && candidate.isAlive()
-                        && !candidate.isRemoved() && candidate != mob
-                        && isAssemblyOccupantEligible(formation, candidate, allowFormationRosterTransit));
+                candidate -> candidate.isAlive() && !candidate.isRemoved() && candidate != mob
+                        && (formation == null || (!formation.members.contains(candidate.getUUID())
+                                && !formation.pendingBuilderIds.contains(candidate.getUUID())
+                                && (formation.mobTickets == null || !formation.mobTickets.containsKey(candidate.getUUID())))));
         for (Entity candidate : blockers) {
             if (boxesPenetrate(candidate.getBoundingBox(), nextBox)
                     || boxesPenetrate(candidate.getBoundingBox(), swept)) {
@@ -12116,31 +14259,45 @@ public final class LivingWallCoordinator {
         return null;
     }
 
-    private static boolean isAssemblyOccupantEligible(Formation formation, Entity candidate,
-                                                       boolean allowFormationRosterTransit) {
-        if (formation == null || candidate == null) return true;
-        UUID candidateId = candidate.getUUID();
-        if (formation.members.contains(candidateId) || formation.pendingBuilderIds.contains(candidateId)
-                || (formation.mobTickets != null && formation.mobTickets.containsKey(candidateId))) return false;
-        return !allowFormationRosterTransit || !formation.localRoster.contains(candidateId);
+    private static boolean isAssemblyStageTransitClear(ServerLevel level, Formation formation, Mob mob,
+                                                       Vec3 current, Vec3 next) {
+        if (level == null || mob == null || current == null || next == null) return false;
+        double halfWidth = mob.getBbWidth() * 0.5D;
+        AABB currentBox = new AABB(current.x - halfWidth, current.y, current.z - halfWidth,
+                current.x + halfWidth, current.y + mob.getBbHeight(), current.z + halfWidth);
+        AABB nextBox = new AABB(next.x - halfWidth, next.y, next.z - halfWidth,
+                next.x + halfWidth, next.y + mob.getBbHeight(), next.z + halfWidth);
+        AABB swept = currentBox.minmax(nextBox).inflate(1.0E-3D);
+        List<Entity> blockers = level.getEntities(mob, swept,
+                candidate -> candidate.isAlive() && !candidate.isRemoved() && candidate != mob
+                        && (formation == null || (!formation.members.contains(candidate.getUUID())
+                                && !formation.pendingBuilderIds.contains(candidate.getUUID())
+                                && (formation.mobTickets == null || !formation.mobTickets.containsKey(candidate.getUUID())))));
+        for (Entity candidate : blockers) {
+            if (candidate instanceof Mob) continue;
+            if (boxesPenetrate(candidate.getBoundingBox(), nextBox)
+                    || boxesPenetrate(candidate.getBoundingBox(), swept)) return false;
+        }
+        return true;
     }
 
     private static boolean isExactAssemblyLockValid(ServerLevel level, Formation formation, Mob mob,
                                                     MobTicket assignment, Vec3 exactTarget) {
-        if (level == null || formation == null || mob == null || assignment == null || exactTarget == null) return false;
+        if (level == null || formation == null || formation.plan == null || mob == null
+                || assignment == null || exactTarget == null) return false;
         if (!isCurrentAssemblyOwner(level, formation, mob, assignment)) return false;
         if (!isAtAssemblySlot(mob.position(), assignment.assemblySlot)) return false;
-        boolean isBridge = isCanonicalLivingBridge(formation);
-        boolean isFoundationSlot = formation.plan != null && formation.plan.assemblySlots() != null
-                && !formation.plan.assemblySlots().isEmpty()
-                && assignment.assemblySlot.equals(formation.plan.assemblySlots().get(0));
-        if (!isBridge || isFoundationSlot) {
-            if (!hasFoundationTerrainSupport(level, exactTarget)) return false;
-        }
+        int assemblySlot = assemblySlotIndex(formation, assignment.assemblySlot);
+        if (assemblySlot < 0 || !hasVerifiedSupport(level, formation, assemblySlot, mob, exactTarget)) return false;
         double progress = formation != null ? formation.assembledSlots + 1.0D : 0.0D;
         if (!resolveClearance(level, mob, exactTarget, 0.0D, formation, progress).clear()) return false;
         return isEntityClearAt(level, mob, mob.position(), exactTarget)
                 && findAssemblyOccupant(level, formation, mob, exactTarget, exactTarget, assignment.assemblySlot) == null;
+    }
+
+    private static int assemblySlotIndex(Formation formation, BlockPos slot) {
+        return formation == null || formation.plan == null || formation.plan.assemblySlots() == null || slot == null
+                ? -1 : formation.plan.assemblySlots().indexOf(slot);
     }
 
     static boolean foundationMayAssembleWithoutIntake(int slot, int columns, BlockPos intakeCell) {
@@ -12231,8 +14388,10 @@ public final class LivingWallCoordinator {
         if (assignment == null || assignment.state != MobTicketState.ASSEMBLED
                 || !isAtAssemblySlot(mob.position(), assignment.assemblySlot)) return false;
         if (!canAdmitUpperLayerWorker(level, formation, assignment.assemblySlot)) return false;
+        formation.deferredRecruitmentRouteProbes.remove(mob.getUUID());
         IntakeWindow intakeWindow = assignIntakeWindow(level, formation, mob, assignment.assemblySlot, now);
         if (intakeWindow == null) {
+            if (formation.deferredRecruitmentRouteProbes.remove(mob.getUUID())) return false;
             logRecruitmentEvent(formation, mob, "mob_route_failed:to_feeder", assignment, null);
             releaseRecruiter(level, formation, mob.getUUID(), now);
             return false;
@@ -12296,7 +14455,7 @@ public final class LivingWallCoordinator {
         if (formation.committedFoundationIds.contains(id)) return;
         boolean debug = DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION);
         if (debug && formation.phase == Phase.ASSEMBLE && formation.assemblySlotAssignments.containsKey(id)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] assembly_slot_mutation_before bridge={} worker={} assigned={} owner={} members={} builders={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] assembly_slot_mutation_before bridge={} worker={} assigned={} owner={} members={} builders={}",
                     formation.id, id, formation.assemblySlotAssignments.get(id),
                     formation.assemblySlotOwners.get(formation.assemblySlotAssignments.get(id)), formation.members, formation.structuralBuilderIds);
         }
@@ -12304,7 +14463,7 @@ public final class LivingWallCoordinator {
         BlockPos slot = releaseAssemblySlotOwner(formation.assemblySlotAssignments, formation.assemblySlotOwners, id);
         if (slot != null) {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
-                SoundAttractMod.LOGGER.info("[LivingWallCoordinator] assembly_slot_released bridge={} mob={} slot={}",
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] assembly_slot_released bridge={} mob={} slot={}",
                         formation.id, id, slot);
             }
         }
@@ -12312,7 +14471,7 @@ public final class LivingWallCoordinator {
             formation.activeIntakeWorkerId = null;
         }
         if (debug && formation.phase == Phase.ASSEMBLE) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] assembly_slot_mutation_after bridge={} worker={} removedSlot={} assignedNow={} members={} builders={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] assembly_slot_mutation_after bridge={} worker={} removedSlot={} assignedNow={} members={} builders={}",
                     formation.id, id, slot, formation.assemblySlotAssignments.get(id), formation.members, formation.structuralBuilderIds);
         }
     }
@@ -12373,7 +14532,16 @@ public final class LivingWallCoordinator {
             return cached.reachable() && validateTraversalEntry(level, mob, formation, assemblySlot, intakeWindow, source, intakeApproach);
         }
         if (cached != null && cached.expiresAt() <= now) formation.recruitmentRoutes.remove(routeKey, cached);
-        if (state(level).pathSurveysRemaining <= 0) return false;
+        if (state(level).pathSurveysRemaining <= 0) {
+            formation.deferredRecruitmentRouteProbes.add(mob.getUUID());
+            return false;
+        }
+        if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED)) {
+            formation.deferredRecruitmentRouteProbes.add(mob.getUUID());
+            return false;
+        }
+        formation.deferredRecruitmentRouteProbes.remove(mob.getUUID());
         state(level).pathSurveysRemaining--;
         var path = mob.getNavigation().createPath(intakeApproach, 0);
         boolean feederReachable = path != null && path.canReach() && path.getTarget() != null
@@ -12596,8 +14764,8 @@ public final class LivingWallCoordinator {
             if (promoted >= maximum) break;
             Mob mob = getMob(level, id);
             if (mob == null || !mob.isAlive() || mob.isRemoved() || !isEligible(mob)) {
-                formation.collapsed = true;
-                return;
+                releaseMember(level, formation, id);
+                continue;
             }
             MobTicket assignment = formation.mobTickets.get(id);
             if (assignment == null || !isCompletedCaptureReady(level, mob, formation, assignment)) {
@@ -12639,6 +14807,22 @@ public final class LivingWallCoordinator {
 
     private static void repinAssemblyWorkers(ServerLevel level, Formation formation) {
         int placed = Math.min(formation.assembledSlots, formation.members.size());
+        if (placed <= 0) return;
+        int rootSlot = rootSlot(level, formation);
+        Mob root = getMob(level, formation.members.get(rootSlot));
+        Vec3 rootPosition = formation.structuralSlotPositions.getOrDefault(rootSlot,
+                formationSlotPosition(formation, rootSlot, 0.0D));
+        boolean rootSupported = root != null && root.isAlive() && !root.isRemoved()
+                && hasFoundationTerrainSupport(level, root, rootPosition);
+        boolean plannedContact = plannedBridgeChainConnects(level, formation, 0.0D, placed);
+        if (!rootSupported || !plannedContact) {
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
+                com.example.soundattract.config.DebugLogLimiter.livingWallWarn("[LivingWallCoordinator] assembly_repin_preflight_rejected bridge={} placed={} root={} rootPosition={} rootSupported={} plannedContact={}",
+                        formation.id, placed, root == null ? null : root.getUUID(), rootPosition, rootSupported, plannedContact);
+            }
+            formation.assemblyFatal = true;
+            return;
+        }
         for (int slot = 0; slot < placed; slot++) {
             Mob mob = getMob(level, formation.members.get(slot));
             if (mob == null || !mob.isAlive() || mob.isRemoved()) continue;
@@ -12646,17 +14830,24 @@ public final class LivingWallCoordinator {
                     formationSlotPosition(formation, slot, 0.0D));
             formation.assemblyHoldPositions.put(mob.getUUID(), position);
             traceStructuralMove(formation, mob, slot, "assembly_repin", mob.position(), position);
-            if (formation.committedFoundationIds.contains(mob.getUUID())) {
-                pinAssemblyWorker(mob, position);
-                continue;
-            }
             ClearanceResolution resolved = resolveClearance(level, mob, position, mob.maxUpStep());
             Vec3 repin = resolved.position() == null ? position : resolved.position();
-            if (isEntityClearAt(level, mob, mob.position(), repin)) {
+            if (resolved.clear()) {
                 pinAssemblyWorker(mob, repin);
             } else {
-                pinAssemblyWorker(mob, formation.assemblyHoldPositions.getOrDefault(mob.getUUID(), mob.position()));
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
+                    com.example.soundattract.config.DebugLogLimiter.livingWallWarn("[LivingWallCoordinator] assembly_repin_rejected bridge={} slot={} mob={} from={} target={} resolved={}",
+                            formation.id, slot, mob.getUUID(), mob.position(), position, resolved);
+                }
+                formation.assemblyFatal = true;
+                return;
             }
+        }
+        if (placed > formation.columnCount && !structureHasContact(level, formation, placed)) {
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
+                logStructureContactFailure(level, formation, placed);
+            }
+            formation.assemblyFatal = true;
         }
     }
 
@@ -12696,6 +14887,17 @@ public final class LivingWallCoordinator {
         return now - previous >= interval;
     }
 
+    /**
+     * A bridge is only made twice as wide when at least as many mobs remain to cross it as it takes to build, and when
+     * it is short enough not to take forever.
+     */
+    private static int columnsFor(ConstructionScenario scenario, double width, int stations, int usableBodies, int availableBodies) {
+        boolean wide = scenario != ConstructionScenario.WALL_LEDGE && scenario != ConstructionScenario.DROP_TO_LEDGE
+                && width + CONTACT_EPSILON >= MIN_COLUMN_WIDTH
+                && availableBodies >= stations * FORMATION_COLUMNS * 2 && stations <= MAX_WIDE_ROWS;
+        return chooseColumnCount(wide ? stations * FORMATION_COLUMNS : Integer.MAX_VALUE, stations, usableBodies);
+    }
+
     static int chooseColumnCount(int twoColumnBodies, int oneColumnBodies, int availableBodies) {
         return availableBodies >= twoColumnBodies ? 2 : availableBodies >= oneColumnBodies ? 1 : 0;
     }
@@ -12718,19 +14920,8 @@ public final class LivingWallCoordinator {
     static int requiredLayerCountForTilt(SitePlan plan, double horizontalTouchStep, double verticalTouchStep) {
         if (plan == null) return Integer.MAX_VALUE;
         BlockPos structuralEnd = tiltStructuralEnd(plan);
-        double adjustedVerticalTouchStep = wallLedgeArcAdjustedVerticalTouchStep(
-                plan.pivot(), structuralEnd, verticalTouchStep);
         return requiredLayerCountForTilt(horizontalDistance(plan.pivot(), structuralEnd),
-                Math.abs(structuralEnd.getY() - plan.pivot().getY()), horizontalTouchStep, adjustedVerticalTouchStep);
-    }
-
-    private static double wallLedgeArcAdjustedVerticalTouchStep(BlockPos pivot, BlockPos end, double verticalTouchStep) {
-        if (pivot == null || end == null || end.getY() <= pivot.getY()) return verticalTouchStep;
-
-
-
-        double bodyHeight = Math.max(0.05D, verticalTouchStep - CONTACT_EPSILON);
-        return bodyHeight / (1.0D + 0.3D * Math.PI);
+                Math.abs(structuralEnd.getY() - plan.pivot().getY()), horizontalTouchStep, verticalTouchStep);
     }
 
     private static BlockPos tiltStructuralEnd(SitePlan plan) {
@@ -12747,8 +14938,7 @@ public final class LivingWallCoordinator {
                                                  double horizontalTouchStep, double verticalTouchStep) {
         if (pivot == null || spanEnd == null) return Integer.MAX_VALUE;
         return requiredLayerCountForTilt(horizontalDistance(pivot, spanEnd),
-                Math.abs(spanEnd.getY() - pivot.getY()), horizontalTouchStep,
-                wallLedgeArcAdjustedVerticalTouchStep(pivot, spanEnd, verticalTouchStep));
+                Math.abs(spanEnd.getY() - pivot.getY()), horizontalTouchStep, verticalTouchStep);
     }
 
     static double tiltRouteLength(SitePlan plan) {
@@ -12916,14 +15106,20 @@ public final class LivingWallCoordinator {
             transition(formation, Phase.ASSEMBLE, now, "full_chain_incomplete");
             return;
         }
-        if (!structureHasContact(level, formation, formation.requiredBodies)) {
+        if (!structureHasContact(level, formation, formation.requiredBodies)
+                && !(repinAnchoredMembers(level, formation)
+                && structureHasContact(level, formation, formation.requiredBodies))) {
+            logStructureContactFailure(level, formation, formation.requiredBodies);
             collapse(level, formation, "movement_chain_contact_lost");
             return;
         }
         if (formation.phase == Phase.TRAVERSE) {
             if (formation.lastAnchoredRepinTick < 0L
                     || now - formation.lastAnchoredRepinTick >= ANCHORED_REPIN_INTERVAL_TICKS) {
-                repinAnchoredMembers(level, formation);
+                if (!repinAnchoredMembers(level, formation)) {
+                    collapse(level, formation, "anchored_repin_obstructed");
+                    return;
+                }
                 formation.lastAnchoredRepinTick = now;
             }
             if (now - formation.lastValidationTick >= ANCHORED_VALIDATION_INTERVAL) {
@@ -12947,7 +15143,10 @@ public final class LivingWallCoordinator {
             advanceTilt(level, formation, now);
             return;
         }
-        repinAnchoredMembers(level, formation);
+        if (!repinAnchoredMembers(level, formation)) {
+            collapse(level, formation, "anchor_repin_obstructed");
+            return;
+        }
         if (!structureHasContact(level, formation, formation.requiredBodies)) {
             collapse(level, formation, "anchor_contact_lost");
             return;
@@ -12968,11 +15167,22 @@ public final class LivingWallCoordinator {
         if (level == null || formation == null) return;
         for (UUID id : new ArrayList<>(formation.members)) {
             Mob mob = getMob(level, id);
-            if (mob == null || !mob.isAlive() || mob.isRemoved()) releaseMember(level, formation, id);
+            if (mob != null && mob.isAlive() && !mob.isRemoved()) continue;
+            if (!isLayerStanding(level, formation, structuralLayerForSlot(formation.members.indexOf(id), formation.columnCount))) {
+                releaseMember(level, formation, id);
+            }
         }
     }
 
-    private static void repinAnchoredMembers(ServerLevel level, Formation formation) {
+    private static boolean repinAnchoredMembers(ServerLevel level, Formation formation) {
+        if (!plannedBridgeChainConnects(level, formation, 1.0D, formation.members.size())) {
+            collapse(level, formation, "anchored_projected_contact_lost");
+            return false;
+        }
+        List<Mob> pinnedMembers = new ArrayList<>(formation.members.size());
+        List<Vec3> pinnedPositions = new ArrayList<>(formation.members.size());
+        List<Vec3> wrapped = requiresTilt(formation.plan.scenario()) && !hasElbowBends(formation)
+                ? tiltPositions(level, formation, formation.members.size(), 1.0D) : null;
         int slot = 0;
         for (UUID id : new ArrayList<>(formation.members)) {
             Mob mob = getMob(level, id);
@@ -12980,9 +15190,23 @@ public final class LivingWallCoordinator {
                 slot++;
                 continue;
             }
-            Vec3 expected = formationSlotPosition(formation, slot, 1.0D);
+            Vec3 expected = wrapped == null ? formationSlotPosition(formation, slot, 1.0D) : wrapped.get(slot);
             ClearanceResolution resolved = resolveClearance(level, mob, expected, mob.maxUpStep(), formation, slot + 1.0D);
-            Vec3 target = resolved.position() == null ? expected : resolved.position();
+            Vec3 target = resolved.position();
+            if (!resolved.clear() || target == null) {
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] anchored_repin_rejected bridge={} slot={} mob={} from={} expected={} resolved={} clearance={}",
+                            formation.id, slot, mob.getUUID(), mob.position(), expected, target, resolved);
+                }
+                return false;
+            }
+            pinnedMembers.add(mob);
+            pinnedPositions.add(target);
+            slot++;
+        }
+        for (int index = 0; index < pinnedMembers.size(); index++) {
+            Mob mob = pinnedMembers.get(index);
+            Vec3 target = pinnedPositions.get(index);
             if (mob.position().distanceToSqr(target) > 0.0025D) {
                 mob.setPos(target.x, target.y, target.z);
             }
@@ -12991,8 +15215,8 @@ public final class LivingWallCoordinator {
             mob.noPhysics = true;
             mob.fallDistance = 0.0F;
             mob.setDeltaMovement(Vec3.ZERO);
-            slot++;
         }
+        return true;
     }
 
     private static void advanceTilt(ServerLevel level, Formation formation, long now) {
@@ -13001,7 +15225,7 @@ public final class LivingWallCoordinator {
             return;
         }
         if (formation.plan == null || !isStagingSupportCell(level, formation.pivot)
-                || !isSafeLanding(level, tiltStructuralEnd(formation.plan))) {
+                || !isSafeLanding(level, formation.spanEnd)) {
             collapse(level, formation, "tilt_station_support_lost");
             return;
         }
@@ -13021,32 +15245,176 @@ public final class LivingWallCoordinator {
             formation.shiftDuration = Math.max(20, calculatedTicks);
             formation.pendingTiltAngle = formation.targetAngle;
             formation.tiltLayerCursor = 1;
+            chooseTiltFoot(level, formation);
         }
-        double progress = Math.min(1.0D, (++formation.shiftTick) / (double) formation.shiftDuration);
+        double time = Math.min(1.0D, (++formation.shiftTick) / (double) formation.shiftDuration);
+        double progress = time * time;
+        formation.leanProgress = progress;
+        if (!plannedBridgeChainConnects(level, formation, progress, formation.requiredBodies)) {
+            collapse(level, formation, "tilt_projected_contact_lost");
+            return;
+        }
+        List<Mob> movingMembers = new ArrayList<>(formation.requiredBodies);
+        List<Vec3> nextPositions = new ArrayList<>(formation.requiredBodies);
+        List<Vec3> places = tiltPositions(level, formation, formation.requiredBodies, progress);
         for (int slot = 0; slot < formation.requiredBodies; slot++) {
             Mob mob = getMob(level, formation.members.get(slot));
             if (mob == null || !mob.isAlive() || mob.isRemoved()) {
                 collapse(level, formation, "tilt_member_lost_slot_" + slot);
                 return;
             }
-            Vec3 position = formationSlotPosition(formation, slot, progress);
+            Vec3 position = places.get(slot);
+            if (!canTiltTo(level, formation, mob, mob.position(), position)) {
+                com.example.soundattract.config.DebugLogLimiter.livingWallWarn("[LivingWallCoordinator] Bridge {} tilt_obstructed slot={} from={} to={}",
+                        formation.id, slot, mob.position(), position);
+                collapse(level, formation, "tilt_obstructed_slot_" + slot);
+                return;
+            }
+            movingMembers.add(mob);
+            nextPositions.add(position);
+        }
+
+
+        for (int slot = 0; slot < movingMembers.size(); slot++) {
+            Mob mob = movingMembers.get(slot);
+            Vec3 position = nextPositions.get(slot);
             mob.setPos(position.x, position.y, position.z);
             mob.setNoGravity(true);
             mob.noPhysics = true;
             mob.setDeltaMovement(Vec3.ZERO);
             mob.getNavigation().stop();
             mob.fallDistance = 0.0F;
+            shoveAside(level, formation, mob);
         }
         formation.lastTiltProgressTick = now;
         if (progress < 1.0D) return;
+        formation.shiftTick = 0;
         formation.tiltAngle = formation.pendingTiltAngle;
         formation.tiltLayerCursor = -1;
-        formation.shiftTick = 0;
         transitionToMovement(level, formation, Phase.ANCHOR, now, "tilt_complete");
+    }
+
+    /**
+     * Where the bodies really are while the bridge leans over. The planned curve is straight and may lead through the edge
+     * of the ledge; no body goes into a block, so the bridge bends around it. Null for a body that is missing.
+     */
+    private static List<Vec3> tiltPositions(ServerLevel level, Formation formation, int bodies, double progress) {
+        List<Vec3> positions = new ArrayList<>(bodies);
+        for (int slot = 0; slot < bodies; slot++) {
+            Mob mob = getMob(level, formation.members.get(slot));
+            if (mob == null) {
+                positions.add(null);
+                continue;
+            }
+            Vec3 position = tiltPosition(level, formation, mob, slot, progress);
+            int below = slot - formation.columnCount;
+            Vec3 support = below < 0 ? null : positions.get(below);
+            positions.add(support == null ? position : reachDown(level, mob, position, getMob(level, formation.members.get(below)), support));
+        }
+        return positions;
+    }
+
+    private static Vec3 tiltPosition(ServerLevel level, Formation formation, Mob mob, int slot, double progress) {
+        Vec3 planned = formationSlotPosition(formation, slot, progress);
+        if (hasRoomAt(level, mob, planned)) return planned;
+        double ledge = tiltStructuralEnd(formation.plan).getY();
+        if (planned.y < ledge && planned.y >= ledge - MAX_LEDGE_LIFT) {
+            Vec3 lifted = new Vec3(planned.x, ledge, planned.z);
+            if (hasRoomAt(level, mob, lifted)) return lifted;
+        }
+        Vec3 out = formationSlotPosition(formation, slot, 0.0D).subtract(planned).multiply(1.0D, 0.0D, 1.0D);
+        double most = Math.min(MAX_WRAP, out.length());
+        for (double far = WRAP_STEP; far <= most; far += WRAP_STEP) {
+            Vec3 outside = planned.add(out.normalize().scale(far));
+            if (hasRoomAt(level, mob, outside)) return outside;
+        }
+        return planned;
+    }
+
+    /** Moves a body sideways until it touches the one that hangs below it. */
+    private static Vec3 reachDown(ServerLevel level, Mob mob, Vec3 position, Mob supportMob, Vec3 support) {
+        AABB held = translatedBoundingBox(supportMob, support);
+        Vec3 way = support.subtract(position).multiply(1.0D, 0.0D, 1.0D);
+        double most = Math.min(MAX_WRAP, way.length());
+        for (double far = 0.0D; far <= most; far += WRAP_STEP) {
+            Vec3 at = far == 0.0D ? position : position.add(way.normalize().scale(far));
+            if (far > 0.0D && !hasRoomAt(level, mob, at)) break;
+            if (physicalBodiesConnect(translatedBoundingBox(mob, at), held)) return at;
+        }
+        return position;
+    }
+
+    private static boolean hasRoomAt(ServerLevel level, Mob mob, Vec3 position) {
+        return level.noBlockCollision(mob, brushingAlong(translatedBoundingBox(mob, position)));
+    }
+
+    /** Straight there, or up and then over, or around a corner. */
+    private static boolean canTiltTo(ServerLevel level, Formation formation, Mob mob, Vec3 from, Vec3 to) {
+        if (isTiltStepClear(level, formation, mob, from, to)) return true;
+        double height = Math.max(from.y, to.y);
+        Vec3 above = new Vec3(from.x, height, from.z);
+        if (!isTiltStepClear(level, formation, mob, from, above)) return false;
+        if (isTiltStepClear(level, formation, mob, above, to)) return true;
+        for (Vec3 corner : List.of(new Vec3(from.x, height, to.z), new Vec3(to.x, height, from.z))) {
+            if (isTiltStepClear(level, formation, mob, above, corner) && isTiltStepClear(level, formation, mob, corner, to)) return true;
+        }
+        return false;
+    }
+
+    /** Only blocks can stop a falling pillar. Whoever stands where it comes down is pushed aside. */
+    private static boolean isTiltStepClear(ServerLevel level, Formation formation, Mob mob, Vec3 from, Vec3 to) {
+        int samples = Math.max(1, Mth.ceil(from.distanceTo(to) / 0.2D));
+        for (int sample = 1; sample <= samples; sample++) {
+            if (!isStructuralSweepVolumeClear(level, mob, translatedBoundingBox(mob, from.lerp(to, sample / (double) samples)),
+                    formation, formation.assembledSlots + 1.0D)) return false;
+        }
+        return true;
+    }
+
+    private static void shoveAside(ServerLevel level, Formation formation, Mob mob) {
+        Vec3 along = Vec3.atBottomCenterOf(tiltStructuralEnd(formation.plan)).subtract(Vec3.atBottomCenterOf(formation.pivot))
+                .multiply(1.0D, 0.0D, 1.0D).normalize().scale(SHOVE);
+        for (LivingEntity other : level.getEntitiesOfClass(LivingEntity.class, mob.getBoundingBox(),
+                other -> other != mob && other.isPushable() && !(other instanceof Mob ally && isControlled(ally)))) {
+            other.push(along.x, 0.0D, along.z);
+            other.hurtMarked = true;
+        }
+    }
+
+    /** A body right beside a wall is not blocked by it, even if rounding puts it a hair's breadth inside. */
+    private static AABB brushingAlong(AABB body) {
+        return body.inflate(-WALL_BRUSH, 0.0D, -WALL_BRUSH);
+    }
+
+    /**
+     * The first worker may have settled up to two blocks beside the pivot. A bridge from there is longer than planned and
+     * runs at an angle, so it tears or hits blocks next to the landing. Sliding the foot over restores the planned bridge.
+     */
+    private static void chooseTiltFoot(ServerLevel level, Formation formation) {
+        formation.footSlidesToPivot = true;
+        for (int step = 1; step <= TILT_FOOT_CHECK_STEPS; step++) {
+            double progress = step / (double) TILT_FOOT_CHECK_STEPS;
+            boolean clear = plannedBridgeChainConnects(level, formation, progress, formation.requiredBodies);
+            for (int slot = 0; clear && slot < formation.requiredBodies; slot++) {
+                Mob mob = getMob(level, formation.members.get(slot));
+                clear = mob != null && isStructuralSweepVolumeClear(level, mob,
+                        translatedBoundingBox(mob, tiltPosition(level, formation, mob, slot, progress)),
+                        formation, formation.assembledSlots + 1.0D);
+            }
+            if (!clear) {
+                formation.footSlidesToPivot = false;
+                return;
+            }
+        }
+        refreshTraversalWitness(level, formation);
     }
 
     private static void restoreTiltSource(ServerLevel level, Formation formation) {
         double sourceProgress = formation.targetAngle <= 0.0D ? 0.0D : formation.tiltAngle / formation.targetAngle;
+        if (!plannedBridgeChainConnects(level, formation, sourceProgress, formation.members.size())) {
+            collapse(level, formation, "tilt_restore_contact_lost");
+            return;
+        }
         for (int slot = 0; slot < formation.members.size(); slot++) {
             Mob mob = getMob(level, formation.members.get(slot));
             if (mob == null || !mob.isAlive() || mob.isRemoved()) continue;
@@ -13062,7 +15430,7 @@ public final class LivingWallCoordinator {
 
     private static void logTiltRecovery(ServerLevel level, Formation formation) {
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_RECOVERY)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Bridge {} tilt_contact_recovery angle={} members={} tick={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Bridge {} tilt_contact_recovery angle={} members={} tick={}",
                     formation.id, formation.tiltAngle, formation.members.size(), level.getGameTime());
         }
     }
@@ -13244,7 +15612,7 @@ public final class LivingWallCoordinator {
         if (!blocked && formation.lastTiltDiagnosticTick >= 0L
                 && now - formation.lastTiltDiagnosticTick < FORMATION_DIAGNOSTIC_INTERVAL_TICKS / 2L) return;
         formation.lastTiltDiagnosticTick = now;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Tilt decision bridge={} result={} currentAngle={} desiredAngle={} safeAngle={} movingLayer={} firstSlot={} secondSlot={} gaps=({},{},{}) reason={} duration={} tick={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Tilt decision bridge={} result={} currentAngle={} desiredAngle={} safeAngle={} movingLayer={} firstSlot={} secondSlot={} gaps=({},{},{}) reason={} duration={} tick={}",
                 formation.id, blocked ? "blocked" : check.valid() ? "accepted" : "clamped",
                 formation.tiltAngle, desiredAngle, safeAngle, check.movingLayer(), check.firstSlot(),
                 check.secondSlot(), check.gapX(), check.gapY(), check.gapZ(), check.reason(), duration, now);
@@ -13295,7 +15663,7 @@ public final class LivingWallCoordinator {
     }
 
     private static int shiftDuration(ServerLevel level) {
-        double averageTickMs = level.getServer().getAverageTickTimeNanos() / 1_000_000.0;
+        double averageTickMs = ServerTickTiming.averageTickMillis(level.getServer());
         return Mth.clamp(Mth.ceil((float) (MIN_SHIFT_TICKS * Math.max(1.0D, averageTickMs / 50.0D))),
                 MIN_SHIFT_TICKS, MAX_SHIFT_TICKS);
     }
@@ -13305,46 +15673,75 @@ public final class LivingWallCoordinator {
         return Math.max(ROTATION_TIMEOUT_TICKS, layers * MAX_SHIFT_TICKS + 80);
     }
 
+    private static int rootSlot(ServerLevel level, Formation formation) {
+        for (int slot = 0; slot < Math.min(formation.columnCount, formation.assembledSlots); slot++) {
+            if (isStanding(level, formation, slot)) return slot;
+        }
+        return 0;
+    }
+
     private static boolean structureHasContact(ServerLevel level, Formation formation, int slotCount) {
         int limit = Math.min(slotCount, formation.members.size());
+        if (limit <= 0) return false;
+        Mob root = getMob(level, formation.members.get(rootSlot(level, formation)));
+        if (root == null || !root.isAlive() || root.isRemoved()
+                || !hasFoundationTerrainSupport(level, root, root.position())) return false;
         for (int slot = 0; slot < limit; slot++) {
             int layer = slot / formation.columnCount;
             int column = slot % formation.columnCount;
+            if (!isStanding(level, formation, slot)) {
+                if (!isLayerStanding(level, formation, layer)) return false;
+                continue;
+            }
             if (layer == 0) {
-                if (formation.columnCount == 2 && column == 1) {
+                if (formation.columnCount == 2 && column == 1 && isStanding(level, formation, slot - 1)) {
                     if (!membersTouch(level, formation, slot, slot - 1)) return false;
                 }
                 continue;
             }
             int below = slot - formation.columnCount;
+            if (!isStanding(level, formation, below) && isLayerStanding(level, formation, layer - 1)) continue;
             if (below < 0 || !membersTouch(level, formation, slot, below)) return false;
         }
         return true;
+    }
+
+    private static void logStructureContactFailure(ServerLevel level, Formation formation, int slotCount) {
+        if (level == null || formation == null
+                || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) return;
+        int limit = Math.min(slotCount, formation.members.size());
+        Mob root = limit == 0 ? null : getMob(level, formation.members.get(0));
+        com.example.soundattract.config.DebugLogLimiter.livingWallWarn("[LivingWallCoordinator] Structure contact failed bridge={} assembled={} members={} columns={} root={} rootAlive={} rootSupport={} rootPos={}",
+                formation.id, formation.assembledSlots, formation.members.size(), formation.columnCount,
+                root == null ? null : root.getUUID(), root != null && root.isAlive() && !root.isRemoved(),
+                root != null && hasFoundationTerrainSupport(level, root, root.position()),
+                root == null ? null : root.position());
+        for (int slot = 0; slot < limit; slot++) {
+            int layer = slot / formation.columnCount;
+            int column = slot % formation.columnCount;
+            if (layer == 0 && !(formation.columnCount == 2 && column == 1)) continue;
+            int supportSlot = layer == 0 ? slot - 1 : slot - formation.columnCount;
+            Mob member = getMob(level, formation.members.get(slot));
+            Mob support = supportSlot < 0 ? null : getMob(level, formation.members.get(supportSlot));
+            boolean connected = member != null && support != null
+                    && physicalBodiesConnect(member.getBoundingBox(), support.getBoundingBox());
+            if (!connected) {
+                Vec3 expected = member == null ? null : formationSlotPosition(formation, slot, 1.0D);
+                com.example.soundattract.config.DebugLogLimiter.livingWallWarn("[LivingWallCoordinator] Structure contact edge missing bridge={} slot={} mob={} pos={} expected={} supportSlot={} support={} supportPos={}",
+                        formation.id, slot, member == null ? null : member.getUUID(),
+                        member == null ? null : member.position(), expected, supportSlot,
+                        support == null ? null : support.getUUID(), support == null ? null : support.position());
+            }
+        }
     }
 
     private static boolean membersTouch(ServerLevel level, Formation formation, int firstSlot, int secondSlot) {
         Mob first = getMob(level, formation.members.get(firstSlot));
         Mob second = getMob(level, formation.members.get(secondSlot));
         if (first == null || second == null || !first.isAlive() || !second.isAlive()) return false;
-        if (formation.plan != null && (formation.plan.scenario() == ConstructionScenario.WALL_LEDGE
-                || formation.plan.scenario() == ConstructionScenario.DROP_TO_LEDGE
-                || isDirectSpan(formation.plan.scenario())
-                || hasElbowBends(formation))) {
-            double step = Math.max(formation.pillarStep, formation.horizontalTouchStep);
-            double allowedDist = Math.max(3.0D, step + 1.0D);
-            double maxDistanceSqr = (formation.plan.scenario() == ConstructionScenario.DROP_TO_LEDGE
-                    || hasElbowBends(formation)
-                    || isDirectSpan(formation.plan.scenario()))
-                    && Math.min(firstSlot, secondSlot) == 0 ? 25.0D : allowedDist * allowedDist;
-            return first.distanceToSqr(second) <= maxDistanceSqr;
-        }
         AABB a = first.getBoundingBox();
         AABB b = second.getBoundingBox();
-        boolean controlledTiltPose = formation.plan != null && requiresTilt(formation.plan.scenario())
-                && formation.phase != Phase.SCAN && formation.phase != Phase.ASSEMBLE;
-        return controlledTiltPose
-                ? controlledTiltBodiesConnected(a, b, CONTACT_EPSILON - TILT_CONTACT_MARGIN)
-                : structuralBodiesTouch(a, b);
+        return physicalBodiesConnect(a, b);
     }
 
     private static boolean isStructuralMob(Mob mob) {
@@ -13359,6 +15756,44 @@ public final class LivingWallCoordinator {
 
     static boolean structuralBodiesTouch(AABB first, AABB second) {
         return structuralBodiesTouch(first, second, CONTACT_EPSILON);
+    }
+
+    static boolean physicalBodiesConnect(AABB first, AABB second) {
+        return structuralBodiesTouch(first, second) || boxesPenetrate(first, second);
+    }
+
+    private static boolean plannedBridgeChainConnects(ServerLevel level, Formation formation,
+                                                       double progress, int requestedSlots) {
+        if (level == null || formation == null || formation.plan == null || !Double.isFinite(progress)) return false;
+        int limit = Math.min(Math.min(requestedSlots, formation.members.size()), formation.requiredBodies);
+        if (limit <= 0) return false;
+        List<AABB> projectedBodies = new ArrayList<>(limit);
+        for (int slot = 0; slot < limit; slot++) {
+            Mob mob = getMob(level, formation.members.get(slot));
+            int layer = slot / Math.max(1, formation.columnCount);
+            if (mob == null || !mob.isAlive() || mob.isRemoved()) {
+                if (!isLayerStanding(level, formation, layer)) return false;
+                projectedBodies.add(null);
+                continue;
+            }
+            AABB projected = translatedBoundingBox(mob, formationSlotPosition(formation, slot, progress));
+            projectedBodies.add(projected);
+            int column = slot % Math.max(1, formation.columnCount);
+            int supportSlot = layer == 0 ? (column == 1 ? slot - 1 : -1) : slot - formation.columnCount;
+            if (supportSlot < 0) continue;
+            AABB support = projectedBodies.get(supportSlot);
+            if (support == null) continue;
+            boolean connected = physicalBodiesConnect(projected, support);
+            if (!connected) {
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
+                    com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] planned_chain_contact_rejected bridge={} slot={} supportSlot={} progress={} scenario={} upper={} lower={} upperBox={} lowerBox={}",
+                            formation.id, slot, supportSlot, progress, formation.plan.scenario(),
+                            formation.members.get(slot), formation.members.get(supportSlot), projected, support);
+                }
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean structuralBodiesTouch(AABB first, AABB second, double contactTolerance) {
@@ -13426,6 +15861,50 @@ public final class LivingWallCoordinator {
         return Math.max(0.0D, Math.max(firstMin - secondMax, secondMin - firstMax));
     }
 
+    /**
+     * A bridge breaks where it is cut through, not wherever it loses a body: in a wide one the others in the row keep
+     * holding, and in a heap somebody next to the pillar takes the place. Whoever was still on the way is simply replaced.
+     */
+    private static void loseMember(ServerLevel level, Formation formation, Mob lost, String reason) {
+        int slot = formation.members.indexOf(lost.getUUID());
+        if (formation.collapsed || slot < 0) return;
+        lost.setNoGravity(false);
+        lost.noPhysics = false;
+        if (slot >= formation.assembledSlots) {
+            releaseMember(level, formation, lost.getUUID());
+            return;
+        }
+        Mob standIn = formation.mound.standIn(formationSlotPosition(formation, slot, formation.leanProgress));
+        if (standIn != null) {
+            UUID id = standIn.getUUID();
+            formation.members.set(slot, id);
+            formation.structuralBuilderIds.add(id);
+            formation.builderReservations.add(id);
+            reserveMob(standIn, formation);
+            releaseMember(level, formation, lost.getUUID());
+            return;
+        }
+        int layer = structuralLayerForSlot(slot, formation.columnCount);
+        if (isLayerStanding(level, formation, layer)) return;
+        if (formation.phase == Phase.ASSEMBLE || formation.phase == Phase.SETTLE) rebuildAfterStructuralLoss(level, formation, layer);
+        else collapse(level, formation, reason);
+    }
+
+    private static boolean isStanding(ServerLevel level, Formation formation, int slot) {
+        Mob mob = slot < 0 || slot >= formation.members.size() ? null : getMob(level, formation.members.get(slot));
+        return mob != null && mob.isAlive() && !mob.isRemoved();
+    }
+
+    /** Whether at least one of the bodies side by side in this row of the bridge is still there. */
+    private static boolean isLayerStanding(ServerLevel level, Formation formation, int layer) {
+        int first = structuralLayerFirstSlot(layer, formation.columnCount);
+        int end = Math.min(first + formation.columnCount, Math.min(formation.assembledSlots, formation.members.size()));
+        for (int slot = first; slot < end; slot++) {
+            if (isStanding(level, formation, slot)) return true;
+        }
+        return false;
+    }
+
     private static void rebuildAfterStructuralLoss(ServerLevel level, Formation formation, int lostLayer) {
         if (formation.phase == Phase.ROTATE || formation.phase == Phase.ANCHOR || formation.phase == Phase.TRAVERSE
                 || formation.tiltAngle > 0.0D || lostLayer <= 0) {
@@ -13449,8 +15928,9 @@ public final class LivingWallCoordinator {
 
     private static int firstMissingStructuralLayer(ServerLevel level, Formation formation) {
         for (int slot = 0; slot < formation.members.size(); slot++) {
-            Mob mob = getMob(level, formation.members.get(slot));
-            if (mob == null || !mob.isAlive() || mob.isRemoved()) return structuralLayerForSlot(slot, formation.columnCount);
+            if (isStanding(level, formation, slot)) continue;
+            int layer = structuralLayerForSlot(slot, formation.columnCount);
+            if (slot >= formation.assembledSlots || !isLayerStanding(level, formation, layer)) return layer;
         }
         return -1;
     }
@@ -13481,13 +15961,43 @@ public final class LivingWallCoordinator {
         if (!isServerThread(level)) return null;
         ArticulationCandidate candidate = solveArticulationCandidate(level, formation, nextSlot, mob, blocker, null);
         if (candidate == null) return null;
+        if (!hasVerifiedSupport(level, formation, nextSlot, mob, candidate.bend())) return null;
         formation.elbowPoints.clear();
         formation.elbowPoints.addAll(candidate.bends());
         formation.structuralSlotPositions.clear();
         formation.structuralSlotPositions.putAll(candidate.slots());
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] route_repair_selected bridge={} slot={} bend={} fingerprint={} angle={}",
+        resetStructuralRoute(formation, nextSlot, level.getGameTime());
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] route_repair_selected bridge={} slot={} bend={} fingerprint={} angle={}",
                 formation.id, nextSlot, candidate.bend(), candidate.fingerprint(), candidate.angle());
         return candidate.bend();
+    }
+
+    /** A bridge across a gap starts at the edge, not where its first workers gathered. Returns whether the first still walks. */
+    private static boolean stepFootToEdge(Formation formation) {
+        Vec3 edge = formationSlotBasePosition(formation, 0);
+        Vec3 foot = formation.structuralSlotPositions.getOrDefault(0, edge);
+        for (int slot = 1; slot < formation.columnCount; slot++) formation.structuralSlotPositions.remove(slot);
+        Vec3 left = edge.subtract(foot);
+        double distance = left.length();
+        if (distance < 1.0E-3D) return false;
+        formation.structuralSlotPositions.put(0, distance <= FOOT_STEP ? edge : foot.add(left.scale(FOOT_STEP / distance)));
+        return true;
+    }
+
+    private static boolean isWithinClimbReach(Mob mob, Vec3 foot) {
+        double dx = mob.getX() - foot.x;
+        double dz = mob.getZ() - foot.z;
+        return dx * dx + dz * dz <= CLIMB_REACH * CLIMB_REACH && Math.abs(mob.getY() - foot.y) <= 1.25D;
+    }
+
+    private static void forgetSafeBaseRoute(Formation formation, Mob mob) {
+        UUID id = mob.getUUID();
+        formation.terminalSafeBaseFailures.remove(id);
+        formation.safeBaseNavigation.remove(id);
+        formation.safeBaseRouteIssued.remove(id);
+        formation.pendingSafeBaseReplans.remove(id);
+        com.example.soundattract.component.LivingBridgeEntityData.get(mob).remove("livingBridgeSafeBaseRouteActive");
+        releaseStructuralApproachLane(formation, id);
     }
 
     private static boolean assembleFormation(ServerLevel level, Formation formation, long now) {
@@ -13499,6 +16009,7 @@ public final class LivingWallCoordinator {
         if (!assemblyPlacementSettleElapsed(formation.lastAssemblyTick, now, ASSEMBLY_SLOT_INTERVAL_TICKS)) {
             return false;
         }
+        if (formation.directSpan && formation.assembledSlots == 1 && stepFootToEdge(formation)) return false;
         int nextSlot = formation.assembledSlots;
         UUID nextWorkerId = nextSlot < formation.members.size() ? formation.members.get(nextSlot) : null;
         if (formation.activeStructuralSlot != nextSlot || !Objects.equals(formation.activeStructuralWorkerId, nextWorkerId)) {
@@ -13509,6 +16020,13 @@ public final class LivingWallCoordinator {
         }
         if (nextSlot < required) {
             Mob mob = getMob(level, formation.members.get(nextSlot));
+            Integer climbedTo = formation.climbers.remove(formation.members.get(nextSlot));
+            if (climbedTo != null && mob != null) {
+                StructuralRoute rest = structuralRoute(formation, nextSlot, mob, level);
+                formation.activeMemberSuctionEngaged = true;
+                if (rest != null && rest.waypoints != null) rest.waypointIndex = Math.min(climbedTo, rest.waypoints.size() - 1);
+                formation.activeStructuralBestDistanceSqr = Double.MAX_VALUE;
+            }
             if (mob == null || !mob.isAlive() || mob.isRemoved()) {
                 logAssemblyFailure(level, formation, nextSlot, mob, "member_missing", slotPositionOrNull(formation, nextSlot), null);
                 formation.assemblyFatal = true;
@@ -13516,8 +16034,17 @@ public final class LivingWallCoordinator {
             }
             Vec3 slotPosition = formation.structuralSlotPositions.getOrDefault(nextSlot,
                     formationSlotPosition(formation, nextSlot, 0.0D));
+            Vec3 foot = formation.structuralSlotPositions.getOrDefault(0, formationSlotPosition(formation, 0, 0.0D));
+            if (!formation.activeMemberSuctionEngaged && isWithinClimbReach(mob, foot)) {
+                forgetSafeBaseRoute(formation, mob);
+                mob.getNavigation().stop();
+                formation.activeMemberSuctionEngaged = true;
+                finishMotionDiagnostic(formation, now, "within_reach");
+            }
             if (!formation.activeMemberSuctionEngaged
                     && formation.terminalSafeBaseFailures.contains(mob.getUUID())) {
+                forgetSafeBaseRoute(formation, mob);
+                formation.nextSafeBaseSearchTick = now + SAFE_BASE_SEARCH_PAUSE_TICKS;
                 rerouteOrReleaseStructuralMember(level, formation, mob, nextSlot, "terminal_safe_base_failure");
                 return false;
             }
@@ -13563,6 +16090,13 @@ public final class LivingWallCoordinator {
                     }
                 }
                 if (articulatedPos != null) {
+                    if (!hasVerifiedSupport(level, formation, nextSlot, mob, articulatedPos)) {
+                        logAssemblyFailure(level, formation, nextSlot, mob, "articulated_support_invalid",
+                                articulatedPos, intakeCell);
+                        if (++formation.activeStructuralRouteRetries < 25) return false;
+                        formation.assemblyFatal = true;
+                        return false;
+                    }
                     slotPosition = articulatedPos;
                     formation.structuralSlotPositions.put(nextSlot, slotPosition);
                 } else if (++formation.activeStructuralRouteRetries < 25) {
@@ -13571,7 +16105,7 @@ public final class LivingWallCoordinator {
                     if (formation.lastAssemblyFailureLogTick != now
                             && (SoundAttractConfig.COMMON == null || DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION))) {
                         formation.lastAssemblyFailureLogTick = now;
-                        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Assembly slot blocked: target={}, pivot={}, anchor={}, slot={}, mob={}, mobPos={}, blocker={}, blockerState={}",
+                        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Assembly slot blocked: target={}, pivot={}, anchor={}, slot={}, mob={}, mobPos={}, blocker={}, blockerState={}",
                                 formation.target, formation.pivot, formation.anchor, nextSlot, mob.getUUID(), mob.position(),
                                 blocker, blocker == null ? "unknown" : level.getBlockState(blocker));
                     }
@@ -13593,8 +16127,10 @@ public final class LivingWallCoordinator {
                 Vec3 base = formation.structuralSlotPositions.getOrDefault(0,
                         formationSlotPosition(formation, 0, 0.0D));
                 SafeBaseNavigationReservation reservation = formation.safeBaseNavigation.get(mob.getUUID());
-                if (!formation.activeMemberSuctionEngaged && reservation == null) {
-                    reservation = findSafeBaseNavigationRoute(level, formation, mob, nextSlot);
+                if (!formation.activeMemberSuctionEngaged && reservation == null && now >= formation.nextSafeBaseSearchTick) {
+                    formation.nextSafeBaseSearchTick = now + SAFE_BASE_SEARCH_INTERVAL_TICKS;
+                    SafeBaseRouteSearch search = findSafeBaseNavigationRoute(level, formation, mob, nextSlot);
+                    reservation = search.reservation();
                     if (reservation != null) formation.safeBaseNavigation.put(mob.getUUID(), reservation);
                 }
                 formation.pendingSafeBaseReplans.remove(mob.getUUID());
@@ -13606,7 +16142,11 @@ public final class LivingWallCoordinator {
                 }
                 if (!formation.activeMemberSuctionEngaged) {
                     if (reservation == null) {
-                        mob.getNavigation().moveTo(base.x, base.y, base.z, 1.25D);
+                        if ((mob.getNavigation().isDone() || now % SAFE_BASE_SEARCH_INTERVAL_TICKS == 0)
+                                && com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                                level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED)) {
+                            mob.getNavigation().moveTo(base.x, base.y, base.z, 1.25D);
+                        }
                         boolean progressed = hasStructuralProgress(formation,
                                 mob.position().distanceToSqr(base), now);
                         if (!progressed && structuralNoProgressExceeded(formation, now)) {
@@ -13632,7 +16172,7 @@ public final class LivingWallCoordinator {
                             mob.getBbWidth(), now)) {
                         holdDurableRouteOwner(mob);
                         formation.terminalSafeBaseFailures.add(mob.getUUID());
-                        SoundAttractMod.LOGGER.warn("[LivingBridgeSafeBaseRoute] lane_transfer_rejected formation={} owner={} revision={} staging={} priorClaimRetained=true",
+                        com.example.soundattract.config.DebugLogLimiter.livingWallWarn("[LivingBridgeSafeBaseRoute] lane_transfer_rejected formation={} owner={} revision={} staging={} priorClaimRetained=true",
                                 formation.id, mob.getUUID(), reservation.routeRevision(), reservation.staging());
                         return false;
                     }
@@ -13678,12 +16218,6 @@ public final class LivingWallCoordinator {
             }
             Vec3 offset = assemblyTarget.subtract(mob.position());
             double distance = offset.length();
-            if (!mob.noPhysics || !mob.isNoGravity()) {
-                mob.setNoGravity(true);
-                mob.noPhysics = true;
-                mob.getNavigation().stop();
-                mob.setDeltaMovement(Vec3.ZERO);
-            }
             double waypointThreshold = (route != null && !route.isFinalWaypoint()) ? 0.25D : 0.08D;
             double climbSpeed = LivingWallConfig.CLIMB_SPEED_BLOCKS_PER_TICK.get();
             double cappedStep = Math.min(Math.min(climbSpeed, 1.5D), distance);
@@ -13693,49 +16227,24 @@ public final class LivingWallCoordinator {
                                 : (baseStaging ? "assembly_base_staging" : "assembly_destination"),
                         mob.position(), assemblyTarget);
                 Vec3 step = offset.scale(cappedStep / distance);
-                Vec3 next = mob.position().add(step);
-                if (!isStructuralPoseClear(level, mob, mob.position(), next)) {
-                    Vec3 nextYOnly = mob.position().add(0.0D, step.y, 0.0D);
-                    Vec3 nextXZOnly = mob.position().add(step.x, 0.0D, step.z);
-                    boolean preferXz = step.y <= 0.0D;
-                    boolean xzClear = (Math.abs(step.x) > 1.0E-5D || Math.abs(step.z) > 1.0E-5D)
-                            && isStructuralPoseClear(level, mob, mob.position(), nextXZOnly);
-                    boolean yClear = Math.abs(step.y) > 1.0E-5D
-                            && isStructuralPoseClear(level, mob, mob.position(), nextYOnly);
-                    if (preferXz && xzClear) {
-                        next = nextXZOnly;
-                    } else if (!preferXz && yClear) {
-                        next = nextYOnly;
-                    } else if (preferXz && yClear) {
-                        next = nextYOnly;
-                    } else if (!preferXz && xzClear) {
-                        next = nextXZOnly;
-                    } else {
-                        double upStep = Math.min(1.0D, Math.max(0.6D, mob != null ? (double) mob.maxUpStep() : 0.6D));
-                        Vec3 nextUp = mob.position().add(0.0D, Math.min(cappedStep, upStep), 0.0D);
-                        Vec3 nextXZUp = nextXZOnly.add(0.0D, upStep, 0.0D);
-                        if ((Math.abs(step.x) > 1.0E-5D || Math.abs(step.z) > 1.0E-5D)
-                                && isStructuralPoseClear(level, mob, mob.position(), nextXZUp)) {
-                            next = nextXZUp;
-                            if (formation != null) formation.activeStructuralProgressTick = now;
-                        } else if ((Math.abs(step.x) > 1.0E-5D || Math.abs(step.z) > 1.0E-5D)
-                                && isStructuralPoseClear(level, mob, mob.position(), nextUp)
-                                && isStructuralPoseClear(level, mob, nextUp, nextXZUp)) {
-                            next = nextUp;
-                            if (formation != null) formation.activeStructuralProgressTick = now;
-                        } else {
-                            rerouteOrReleaseStructuralMember(level, formation, mob, nextSlot, "blocked_step");
-                            return false;
-                        }
+                Vec3 next = chooseSupportedAssemblyStep(level, formation, nextSlot, mob, step, cappedStep);
+                if (next == null) {
+                    if (formation.activeStructuralRouteRetries == 0) {
+                        Vec3 proposed = mob.position().add(step);
+                        logAssemblyFailure(level, formation, nextSlot, mob, "unsupported_step", proposed, intakeCell);
                     }
+                    rerouteOrReleaseStructuralMember(level, formation, mob, nextSlot, "unsupported_step");
+                    return false;
                 }
                 boolean progressed = hasStructuralProgress(formation, next.distanceToSqr(assemblyTarget), now);
                 if (!progressed && structuralNoProgressExceeded(formation, now)) {
                     rerouteOrReleaseStructuralMember(level, formation, mob, nextSlot, "zero_progress");
                     return false;
                 }
-                if (progressed) {
-                    formation.activeStructuralRouteRetries = 0;
+                if (!mob.noPhysics || !mob.isNoGravity()) {
+                    mob.setNoGravity(true);
+                    mob.noPhysics = true;
+                    mob.getNavigation().stop();
                 }
                 mob.setDeltaMovement(Vec3.ZERO);
                 mob.setPos(next.x, next.y, next.z);
@@ -13753,6 +16262,16 @@ public final class LivingWallCoordinator {
                     rerouteOrReleaseStructuralMember(level, formation, mob, nextSlot, "blocked_step");
                     return false;
                 }
+            }
+            if (!hasSupportedAssemblyMove(level, formation, nextSlot, mob, mob.position(), assemblyTarget)) {
+                logAssemblyFailure(level, formation, nextSlot, mob, "unsupported_waypoint", assemblyTarget, intakeCell);
+                formation.assemblyFatal = true;
+                return false;
+            }
+            if (!mob.noPhysics || !mob.isNoGravity()) {
+                mob.setNoGravity(true);
+                mob.noPhysics = true;
+                mob.getNavigation().stop();
             }
             mob.setDeltaMovement(Vec3.ZERO);
             mob.setPos(assemblyTarget.x, assemblyTarget.y, assemblyTarget.z);
@@ -13788,7 +16307,7 @@ public final class LivingWallCoordinator {
             if (!structureHasContact(level, formation, formation.assembledSlots)) {
                 logAssemblyFailure(level, formation, nextSlot, mob, "contact_invalid_after_placement", slotPosition, intakeCell);
                 if (isCanonicalLivingBridge(formation) && hasVerifiedSupport(level, formation, nextSlot, mob, slotPosition)) {
-                    SoundAttractMod.LOGGER.warn("[LivingWallCoordinator] Suppressed fatal assembly collapse on slot {} for formation {} due to verified support", nextSlot, formation.id);
+                    com.example.soundattract.config.DebugLogLimiter.livingWallWarn("[LivingWallCoordinator] Suppressed fatal assembly collapse on slot {} for formation {} due to verified support", nextSlot, formation.id);
                     if (durableRouteClaim) {
                         persistSafeBaseDocked(level, formation, mob, dockPos);
                     }
@@ -13832,7 +16351,7 @@ public final class LivingWallCoordinator {
                 || formation.lastAssemblyProgressLogTick >= 0L
                 && now - formation.lastAssemblyProgressLogTick < FORMATION_DIAGNOSTIC_INTERVAL_TICKS) return;
         formation.lastAssemblyProgressLogTick = now;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Assembly moving: bridge={}, slot={}, mob={}, distance={}, assembled={}, members={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Assembly moving: bridge={}, slot={}, mob={}, distance={}, assembled={}, members={}",
                 formation.id, slot, mob.getUUID(), distance, formation.assembledSlots, formation.members.size());
     }
 
@@ -13855,7 +16374,7 @@ public final class LivingWallCoordinator {
         if (formation.motionDiagnosticAttempts >= 32) {
             if (!formation.motionDiagnosticCapLogged) {
                 formation.motionDiagnosticCapLogged = true;
-                SoundAttractMod.LOGGER.info("[LivingBridgeMotion] motion_diag_attempt_cap bridge={} tick={} cap=32",
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingBridgeMotion] motion_diag_attempt_cap bridge={} tick={} cap=32",
                         formation.id, now);
             }
             return null;
@@ -13878,7 +16397,7 @@ public final class LivingWallCoordinator {
                 || formation == null || mob == null || from == null || to == null) return;
         double distanceSqr = from.distanceToSqr(to);
         if (!"collapse_release".equals(action) && distanceSqr < 1.0D) return;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Structural trace: bridge={}, phase={}, action={}, slot={}, mob={}, from={}, to={}, distance={}, noGravity={}, noPhysics={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Structural trace: bridge={}, phase={}, action={}, slot={}, mob={}, from={}, to={}, distance={}, noGravity={}, noPhysics={}",
                 formation.id, formation.phase, action, slot, mob.getUUID(), from, to, Math.sqrt(distanceSqr),
                 mob.isNoGravity(), mob.noPhysics);
     }
@@ -13929,7 +16448,7 @@ public final class LivingWallCoordinator {
     private static double formationLayerSpacing(Formation formation) {
         if (formation != null && formation.plan != null
                 && formation.plan.scenario() == ConstructionScenario.WALL_LEDGE) {
-            return 1.90D;
+            return formation.piledUp ? PILED_UP_SPACING : 1.90D;
         }
         double pillarStep = Math.abs(formation.pillarStep);
         if (!Double.isFinite(pillarStep) || pillarStep <= 0.0D) {
@@ -13961,7 +16480,15 @@ public final class LivingWallCoordinator {
         if (formation.plan != null && (isDirectSpan(formation.plan.scenario()) || formation.plan.scenario() == ConstructionScenario.WALL_LEDGE)) {
             List<Vec3> waypoints = new ArrayList<>();
             for (int s = 0; s <= slot; s++) {
+                if (formation.directSpan && s % formation.columnCount != slot % formation.columnCount) continue;
                 Vec3 p = formation.structuralSlotPositions.getOrDefault(s, formationSlotPosition(formation, s, 0.0D));
+                Vec3 above = formation.structuralSlotPositions.getOrDefault(s + 1, formationSlotPosition(formation, s + 1, 0.0D));
+                if (!waypoints.isEmpty() && s < slot && formation.piledUp) {
+                    double angle = mob.getId() * 2.4D;
+                    Vec3 beside = p.add(Math.cos(angle) * CLIMB_OFFSET, 0.0D, Math.sin(angle) * CLIMB_OFFSET);
+                    if (isStructuralPoseClear(level, mob, waypoints.get(waypoints.size() - 1), beside)
+                            && isStructuralPoseClear(level, mob, beside, above)) p = beside;
+                }
                 if (waypoints.isEmpty() || waypoints.get(waypoints.size() - 1).distanceToSqr(p) > 0.01D) {
                     waypoints.add(p);
                 }
@@ -13984,7 +16511,7 @@ public final class LivingWallCoordinator {
                 .thenComparingDouble(candidate -> candidate.z));
         for (Vec3 candidate : candidates) {
             Vec3 elevated = new Vec3(candidate.x, dock.y, candidate.z);
-            if (!hasFoundationTerrainSupport(level, candidate)) continue;
+            if (!hasFoundationTerrainSupport(level, mob, candidate)) continue;
             boolean alreadyElevated = current.y > candidate.y + 0.8D;
             if (!alreadyElevated && !isStructuralPoseClear(level, mob, current, candidate)) continue;
             if (alreadyElevated && !isStructuralPoseClear(level, mob, current, elevated)) continue;
@@ -14084,15 +16611,26 @@ public final class LivingWallCoordinator {
     private static boolean rerouteOrReleaseStructuralMember(ServerLevel level, Formation formation, Mob mob, int slot, String reason) {
         if (level == null || formation == null || mob == null || slot < 0 || slot >= formation.members.size()) return false;
         finishMotionDiagnostic(formation, level.getGameTime(), reason);
+        if ("structural_lane_conflict".equals(reason)) {
+            SafeBaseNavigationReservation rejectedRoute = formation.safeBaseNavigation.remove(mob.getUUID());
+            if (rejectedRoute != null) {
+                Set<BlockPos> rejected = formation.rejectedSafeBaseStaging.computeIfAbsent(
+                        mob.getUUID(), ignored -> new HashSet<>());
+                if (rejected.size() < 32) rejected.add(rejectedRoute.staging());
+            }
+            formation.safeBaseRouteIssued.remove(mob.getUUID());
+        }
         formation.activeStructuralRoute = null;
         formation.activeStructuralBestDistanceSqr = Double.MAX_VALUE;
         formation.activeStructuralProgressTick = level.getGameTime();
-        formation.activeStructuralRouteRetries++;
+        formation.activeStructuralRouteRetries += "zero_progress".equals(reason) || "safe_source_staging_path_rejected".equals(reason) ? 4 : 1;
         int maxRetries = "structural_lane_conflict".equals(reason)
                 ? STRUCTURAL_LANE_CONFLICT_RETRY_WINDOWS
                 : STRUCTURAL_ROUTE_RETRY_WINDOWS;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Structural member step retry: bridge={}, slot={}, mob={}, reason={}, retries={}/{}",
-                formation.id, slot, mob.getUUID(), reason, formation.activeStructuralRouteRetries, maxRetries);
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Structural member step retry: bridge={}, slot={}, mob={}, reason={}, retries={}/{}",
+                    formation.id, slot, mob.getUUID(), reason, formation.activeStructuralRouteRetries, maxRetries);
+        }
         if (formation.activeStructuralRouteRetries > maxRetries) {
             UUID workerId = formation.members.get(slot);
             formation.activeStructuralRouteRetries = 0;
@@ -14102,8 +16640,10 @@ public final class LivingWallCoordinator {
             releaseMember(level, formation, workerId);
             formation.recruitmentBlacklist.put(workerId, level.getGameTime() + RECRUITER_PATH_FAILURE_BLACKLIST_TICKS);
             formation.lastAssemblyProgressTick = level.getGameTime();
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Structural member released: bridge={}, slot={}, mob={}, reason={}",
-                    formation.id, slot, workerId, reason);
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) {
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Structural member released: bridge={}, slot={}, mob={}, reason={}",
+                        formation.id, slot, workerId, reason);
+            }
             return false;
         }
         return true;
@@ -14120,7 +16660,7 @@ public final class LivingWallCoordinator {
         boolean supportSolid = support != null && level.isLoaded(support)
                 && !level.getBlockState(support).getCollisionShape(level, support).isEmpty();
         boolean plannedTouch = mob != null && sibling != null && target != null && plannedBodiesTouch(mob, target, sibling);
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Assembly guard failed: reason={}, bridge={}, slot={}, mob={}, mobPos={}, target={}, intakeWindow={}, intakeSafe={}, inLava={}, support={}, supportSolid={}, sibling={}, siblingFrozen={}, plannedTouch={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Assembly guard failed: reason={}, bridge={}, slot={}, mob={}, mobPos={}, target={}, intakeWindow={}, intakeSafe={}, inLava={}, support={}, supportSolid={}, sibling={}, siblingFrozen={}, plannedTouch={}",
                 reason, formation == null ? "unknown" : formation.id, slot, mob == null ? "missing" : mob.getUUID(),
                 mob == null ? "n/a" : mob.position(), target, intakeCell, intakeSafe,
                 mob != null && mob.isInLava(), support, supportSolid,
@@ -14129,44 +16669,117 @@ public final class LivingWallCoordinator {
     }
 
     private static boolean hasVerifiedSupport(ServerLevel level, Formation formation, int slot, Mob mob, Vec3 target) {
+        if (level == null || formation == null || formation.plan == null || mob == null || target == null) return false;
+        if (hasFoundationTerrainSupport(level, mob, target)) return true;
         if (slot < formation.columnCount) {
-            BlockPos feet = BlockPos.containing(target);
-            BlockPos support = feet.below();
-            if (!level.isLoaded(feet) || !level.isLoaded(support)
-                    || level.getBlockState(support).getCollisionShape(level, support).isEmpty()) return false;
-            if (slot == 0) return true;
+            if (slot == 0) return false;
             Mob sibling = getMob(level, formation.members.get(slot - 1));
             return sibling != null && sibling.noPhysics && sibling.isNoGravity()
-                    && plannedBodiesTouch(mob, target, sibling);
+                    && physicalBodiesConnect(translatedBoundingBox(mob, target), sibling.getBoundingBox());
         }
         int lowerSlot = slot - formation.columnCount;
         if (lowerSlot < 0 || lowerSlot >= formation.assembledSlots) return false;
         Mob lower = getMob(level, formation.members.get(lowerSlot));
-        if (lower == null || !lower.isAlive() || lower.isRemoved() || !lower.noPhysics || !lower.isNoGravity()) return false;
-        if (formation.plan != null && (formation.plan.scenario() == ConstructionScenario.WALL_LEDGE
-                || formation.plan.scenario() == ConstructionScenario.DROP_TO_LEDGE
-                || isDirectSpan(formation.plan.scenario())
-                || hasElbowBends(formation))) {
-            double step = Math.max(formation.pillarStep, formation.horizontalTouchStep);
-            double allowedDist = Math.max(3.0D, step + 1.0D);
-            double maxDistanceSqr = (formation.plan.scenario() == ConstructionScenario.DROP_TO_LEDGE
-                    || hasElbowBends(formation)
-                    || isDirectSpan(formation.plan.scenario())) && lowerSlot == 0
-                    ? 25.0D : allowedDist * allowedDist;
-            return target.distanceToSqr(lower.position()) <= maxDistanceSqr;
+        if (!isStanding(level, formation, lowerSlot)) {
+            return isLayerStanding(level, formation, structuralLayerForSlot(lowerSlot, formation.columnCount))
+                    && structureHasContact(level, formation, formation.assembledSlots);
         }
+        if (lower == null || !lower.isAlive() || lower.isRemoved() || !lower.noPhysics || !lower.isNoGravity()) return false;
         if (!structureHasContact(level, formation, formation.assembledSlots)) return false;
-        Vec3 expected = formationSlotPosition(formation, lowerSlot, 0.0D);
-        return lower.position().distanceToSqr(expected) <= 0.01D && plannedBodiesTouch(mob, target, lower);
+        return physicalBodiesConnect(translatedBoundingBox(mob, target), lower.getBoundingBox());
+    }
+
+    private static boolean hasStructuralSupportAt(ServerLevel level, Formation formation, int slot,
+                                                   Mob moving, Vec3 position) {
+        if (level == null || formation == null || moving == null || position == null) return false;
+        if (hasFoundationTerrainSupport(level, moving, position)) return true;
+        int placedLimit = Math.min(Math.min(slot, formation.assembledSlots), formation.members.size());
+        for (int supportSlot = 0; supportSlot < placedLimit; supportSlot++) {
+            Mob support = getMob(level, formation.members.get(supportSlot));
+            if (support != null && support.isAlive() && !support.isRemoved()
+                    && support.noPhysics && support.isNoGravity()
+                    && physicalBodiesConnect(translatedBoundingBox(moving, position), support.getBoundingBox())) return true;
+        }
+        return false;
+    }
+
+    private static Vec3 chooseSupportedAssemblyStep(ServerLevel level, Formation formation, int slot,
+                                                       Mob mob, Vec3 step, double cappedStep) {
+        if (level == null || formation == null || mob == null || step == null) return null;
+        Vec3 current = mob.position();
+        Vec3 direct = current.add(step);
+        Vec3 nextYOnly = current.add(0.0D, step.y, 0.0D);
+        Vec3 nextXZOnly = current.add(step.x, 0.0D, step.z);
+        boolean preferXz = step.y <= 0.0D;
+        List<Vec3> candidates = new ArrayList<>();
+        candidates.add(direct);
+        if (preferXz) {
+            candidates.add(nextXZOnly);
+            candidates.add(nextYOnly);
+        } else {
+            candidates.add(nextYOnly);
+            candidates.add(nextXZOnly);
+        }
+        double upStep = Math.min(1.0D, Math.max(0.6D, mob.maxUpStep()));
+        candidates.add(current.add(0.0D, Math.min(cappedStep, upStep), 0.0D));
+        candidates.add(nextXZOnly.add(0.0D, upStep, 0.0D));
+        for (Vec3 candidate : candidates) {
+            if (candidate.distanceToSqr(current) > 1.0E-8D && isSteppingToFoot(level, formation, mob, candidate)
+                    && isSlotClear(level, mob, candidate)) return candidate;
+            if (candidate.distanceToSqr(current) <= 1.0E-8D
+                    || !isStructuralPoseClear(level, mob, current, candidate)
+                    || !hasSupportedAssemblyMove(level, formation, slot, mob, current, candidate)) continue;
+            return candidate;
+        }
+        return null;
+    }
+    private static boolean hasSupportedAssemblyMove(ServerLevel level, Formation formation, int slot,
+                                                     Mob moving, Vec3 current, Vec3 next) {
+        if (current == null || next == null) return false;
+        if (next.y > current.y + OVERLAP_EPSILON) {
+            return hasLoadBearingSupportAt(level, formation, slot, moving, next);
+        }
+        return hasStructuralSupportAt(level, formation, slot, moving, next);
+    }
+
+    /** On uneven ground the way to the foot of the pillar goes up or down a step, with nothing right under the feet for a moment. */
+    private static boolean isSteppingToFoot(ServerLevel level, Formation formation, Mob moving, Vec3 next) {
+        Vec3 foot = formation.structuralSlotPositions.getOrDefault(0, formationSlotPosition(formation, 0, 0.0D));
+        if (next.y > Math.max(foot.y, moving.getY()) + CONTACT_EPSILON
+                || !isWithinClimbReach(moving, foot)) return false;
+        AABB body = translatedBoundingBox(moving, next);
+        return !level.noCollision(moving, new AABB(body.minX, body.minY - 1.25D, body.minZ, body.maxX, body.minY, body.maxZ));
+    }
+
+    private static boolean hasLoadBearingSupportAt(ServerLevel level, Formation formation, int slot,
+                                                    Mob moving, Vec3 position) {
+        if (level == null || formation == null || moving == null || position == null) return false;
+        if (hasFoundationTerrainSupport(level, moving, position)) return true;
+        int placedLimit = Math.min(Math.min(slot, formation.assembledSlots), formation.members.size());
+        AABB proposed = translatedBoundingBox(moving, position);
+        for (int supportSlot = 0; supportSlot < placedLimit; supportSlot++) {
+            Mob support = getMob(level, formation.members.get(supportSlot));
+            boolean connected = support != null && physicalBodiesConnect(proposed, support.getBoundingBox());
+            if (support != null && support.isAlive() && !support.isRemoved()
+                    && support.noPhysics && support.isNoGravity() && connected) return true;
+        }
+        return false;
     }
 
     private static boolean plannedBodiesTouch(Mob moving, Vec3 target, Mob support) {
-        if (target != null && support != null && target.distanceToSqr(support.position()) <= 25.0D) {
-            return true;
-        }
+        if (moving == null || target == null || support == null) return false;
         AABB proposed = translatedBoundingBox(moving, target);
         AABB actual = support.getBoundingBox();
-        return structuralBodiesTouch(proposed, actual);
+        return physicalBodiesConnect(proposed, actual);
+    }
+
+    static boolean loadBearingBodiesTouch(AABB upper, AABB lower) {
+        if (upper == null || lower == null) return false;
+        double overlapX = Math.min(upper.maxX, lower.maxX) - Math.max(upper.minX, lower.minX);
+        double overlapZ = Math.min(upper.maxZ, lower.maxZ) - Math.max(upper.minZ, lower.minZ);
+        double verticalGap = upper.minY - lower.maxY;
+        return overlapX > OVERLAP_EPSILON && overlapZ > OVERLAP_EPSILON
+                && Math.abs(verticalGap) <= CONTACT_EPSILON;
     }
 
     private static Vec3 formationSlotPosition(Formation formation, int slot, double progress) {
@@ -14177,7 +16790,8 @@ public final class LivingWallCoordinator {
         int layer = Math.max(0, slot) / columns;
 
         Vec3 sourcePosition = formationSourcePosition(formation, slot, layer, columns, pivot);
-        Vec3 baseOrigin = formationSourcePosition(formation, slot, 0, columns, pivot);
+        Vec3 baseOrigin = formation.footSlidesToPivot ? formationSlotBasePosition(formation, slot)
+                : formationSourcePosition(formation, slot, 0, columns, pivot);
 
         Vec3 spanVector = anchor.subtract(pivot);
         double horizontal = Math.sqrt(spanVector.x * spanVector.x + spanVector.z * spanVector.z);
@@ -14190,10 +16804,20 @@ public final class LivingWallCoordinator {
         if (requiresTilt(formation.plan.scenario()) && !hasElbowBends(formation)) {
             Vec3 delta = targetAnchor.subtract(baseOrigin);
             double arc = (formation.plan.scenario() == ConstructionScenario.WALL_LEDGE && delta.y > 0.0D)
-                    ? Math.sin(layerProgress * Math.PI) * (0.3D * delta.y)
+                    ? Math.sin(layerProgress * Math.PI)
+                    * boundedWallTiltArcAmplitude(delta.y, layerCount, formation.minimumHeight)
                     : 0.0D;
             Vec3 finalPosition = baseOrigin.add(delta.scale(layerProgress)).add(0.0D, arc, 0.0D);
-            return sourcePosition.lerp(finalPosition, Mth.clamp(progress, 0.0D, 1.0D));
+            double bounded = Mth.clamp(progress, 0.0D, 1.0D);
+            if (!formation.piledUp) return sourcePosition.lerp(finalPosition, bounded);
+            boolean rises = delta.y > (layerCount - 1) * formationLayerSpacing(formation);
+            double first = Math.sin(bounded * Math.PI * 0.5D);
+            double last = 1.0D - Math.cos(bounded * Math.PI * 0.5D);
+            double out = rises ? last : first;
+            double down = rises ? first : last;
+            return new Vec3(Mth.lerp(out, sourcePosition.x, finalPosition.x),
+                    Mth.lerp(down, sourcePosition.y, finalPosition.y),
+                    Mth.lerp(out, sourcePosition.z, finalPosition.z));
         }
 
         Vec3 delta = anchor.subtract(pivot);
@@ -14201,6 +16825,17 @@ public final class LivingWallCoordinator {
         Vec3 base = formationSlotBasePosition(formation, slot);
         finalPosition = finalPosition.add(base.x - pivot.x, 0.0D, base.z - pivot.z);
         return finalPosition;
+    }
+
+    static double boundedWallTiltArcAmplitude(double verticalDelta, int layerCount, double minimumBodyHeight) {
+        if (!Double.isFinite(verticalDelta) || !Double.isFinite(minimumBodyHeight)
+                || verticalDelta <= 0.0D || layerCount <= 2) return 0.0D;
+        double curveStep = Math.sin(Math.PI / (layerCount - 1.0D));
+        if (curveStep <= 1.0E-9D) return 0.0D;
+        double linearStep = verticalDelta / (layerCount - 1.0D);
+        double maximumRise = minimumBodyHeight + CONTACT_EPSILON;
+        double maximumAmplitude = Math.max(0.0D, (maximumRise - linearStep) / curveStep);
+        return Math.min(0.3D * verticalDelta, maximumAmplitude);
     }
 
     static Vec3 sphericalDirection(Vec3 source, Vec3 target, double progress) {
@@ -14228,15 +16863,24 @@ public final class LivingWallCoordinator {
         if (foundation == null) {
             foundation = formationSlotBasePosition(formation, foundationSlot);
         }
-        Vec3 sourceOffset = formation.sourceStagingOffset == null ? Vec3.ZERO : formation.sourceStagingOffset;
-        foundation = foundation.add(sourceOffset);
+        Vec3 sourceOffset = formation.sourceStagingOffset;
+        if (sourceOffset != null && sourceOffset.lengthSqr() > 1.0E-8D) {
+            boolean committedFoundation = formation.members != null
+                    && foundationSlot < formation.members.size()
+                    && formation.committedFoundationIds != null
+                    && formation.committedFoundationIds.contains(formation.members.get(foundationSlot));
+            if (!committedFoundation) foundation = foundation.add(sourceOffset);
+        }
         return foundation.add(0.0D, layer * formationLayerSpacing(formation), 0.0D);
     }
 
     private static boolean selectSourceStagingOffset(ServerLevel level, Formation formation, Mob leader,
                                                      SourceStagingBudget budget) {
         if (!isServerThread(level) || formation == null || leader == null) {
-            if (formation != null) SoundAttractMod.LOGGER.info("[LivingWallCoordinator] admission_articulation_rejected reason=wrong_server_thread");
+            if (formation != null
+                    && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ADMISSION)) {
+                com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] admission_articulation_rejected reason=wrong_server_thread");
+            }
             return false;
         }
         Vec3 originalOffset = formation.sourceStagingOffset;
@@ -14271,7 +16915,7 @@ public final class LivingWallCoordinator {
                             + sourceClearance.blockerState();
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)
                             && budget.shouldDiagnose(key)) {
-                        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] source_staging_pose_failed offset={} slot={} pose={} clear={} blocker={} blockerState={} safeApproach={}",
+                        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] source_staging_pose_failed offset={} slot={} pose={} clear={} blocker={} blockerState={} safeApproach={}",
                                 offset, slot, sourcePose, sourceClearance.clear(), sourceClearance.blocker(),
                                 sourceClearance.blockerState(), stagingSupport);
                     }
@@ -14308,7 +16952,7 @@ public final class LivingWallCoordinator {
                         formation.structuralSlotPositions.putAll(candidate.slots());
                         formation.sourceStagingOffset = offset;
                         if (provisionalWitness != null) formation.traversalWitness = provisionalWitness;
-                        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Source staging deflected blocker {} at {} around slot {} with bend {} evaluations={} validations={}",
+                        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Source staging deflected blocker {} at {} around slot {} with bend {} evaluations={} validations={}",
                                 firstBlocker.blocker(), firstBlocker.blockerState(), blockedSlot, candidate.bend(),
                                 budget.deflectionCandidateEvaluations, budget.fullFormationValidations);
                         return true;
@@ -14326,6 +16970,7 @@ public final class LivingWallCoordinator {
         if (!isServerThread(level) || formation == null || geometry == null || leader == null
                 || blockage == null || blockage.blocker() == null || budget == null
                 || !budget.takeValidation()) return false;
+        if (requiresTilt(formation.plan.scenario())) return false;
         List<Vec3> savedElbows = new ArrayList<>(formation.elbowPoints);
         Map<Integer, Vec3> savedSlots = new HashMap<>(formation.structuralSlotPositions);
         Vec3 savedOffset = formation.sourceStagingOffset;
@@ -14389,16 +17034,6 @@ public final class LivingWallCoordinator {
         }
         BlockPos structuralEnd = tiltStructuralEnd(formation.plan);
         List<Vec3> route = formationRoutePoints(formation, structuralEnd);
-        if (formation.structuralSlotPositions != null && formation.structuralSlotPositions.containsKey(0)
-                && isDirectSpan(formation.plan.scenario()) && !hasElbowBends(formation)) {
-            Vec3 foundation = formation.structuralSlotPositions.get(0);
-            if (foundation != null && !route.isEmpty() && foundation.distanceToSqr(route.get(0)) > 1.0E-6D) {
-                List<Vec3> adjusted = new ArrayList<>();
-                adjusted.add(foundation);
-                adjusted.addAll(route);
-                route = adjusted;
-            }
-        }
         return route.size() < 2 ? pivot.add(fallbackDelta.scale(progress)) : positionAlongRoute(route, progress);
     }
 
@@ -14425,6 +17060,10 @@ public final class LivingWallCoordinator {
     }
 
     private static boolean isEntityClearAt(ServerLevel level, Mob mob, Vec3 from, Vec3 to) {
+        return isEntityClearAt(level, mob, from, to, null);
+    }
+
+    private static boolean isEntityClearAt(ServerLevel level, Mob mob, Vec3 from, Vec3 to, Entity ignoredEntity) {
         if (level == null || mob == null || from == null || to == null) return false;
         Formation formation = getFormation(mob);
         AABB nextBox = translatedBoundingBox(mob, to);
@@ -14442,10 +17081,11 @@ public final class LivingWallCoordinator {
                 || (formation.plan != null && (isDirectSpan(formation.plan.scenario())
                 || formation.plan.scenario() == ConstructionScenario.WALL_LEDGE)));
         List<Entity> blockers = level.getEntities(mob, swept, candidate -> {
-            if (!(candidate instanceof LivingEntity) || !candidate.isAlive()
-                    || candidate.isRemoved() || candidate == mob) {
+            if (candidate == null || !candidate.isAlive() || candidate.isRemoved() || candidate == mob
+                    || candidate == ignoredEntity) {
                 return false;
             }
+            if (!(candidate instanceof LivingEntity) && !candidate.canBeCollidedWith()) return false;
             if (formation == null) {
                 return true;
             }
@@ -14469,7 +17109,7 @@ public final class LivingWallCoordinator {
                 Vec3 position = from.lerp(to, sample / (double) samples);
                 if (structuralBodiesPenetrate(translatedBoundingBox(mob, position), candidateBox)) {
                     if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)) {
-                        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Entity clearance blocked: mob={}, candidate={}, from={}, to={}",
+                        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Entity clearance blocked: mob={}, candidate={}, from={}, to={}",
                                 mob.getUUID(), candidate.getUUID(), from, to);
                     }
                     return false;
@@ -14494,6 +17134,7 @@ public final class LivingWallCoordinator {
                 || !level.getServer().isSameThread()) {
             return new LivingBridgeSafeBaseRoute.Result(LivingBridgeSafeBaseRoute.Rejection.INVALID_FRAME, null);
         }
+        if (formation != null) body = brushingAlong(body);
         int minX = Mth.floor(body.minX - 1.0E-7D);
         int minY = Mth.floor(body.minY - 1.0E-7D);
         int minZ = Mth.floor(body.minZ - 1.0E-7D);
@@ -14520,8 +17161,10 @@ public final class LivingWallCoordinator {
                     }
                     VoxelShape collision = state.getCollisionShape(level, cell, CollisionContext.of(mob));
                     for (AABB shape : collision.toAabbs()) {
-                        if (!shape.move(x, y, z).intersects(body)) continue;
-                        if (formation != null && isPlannedTiltContact(formation, cell, state, progress)) continue;
+                        AABB block = shape.move(x, y, z);
+                        if (!block.intersects(body)) continue;
+                        if (formation != null && (isPlannedTiltContact(formation, cell, state, progress)
+                                || isLandingEdgeContact(formation, cell, block, body))) continue;
                         return new LivingBridgeSafeBaseRoute.Result(
                                 LivingBridgeSafeBaseRoute.Rejection.COLLISION, cell);
                     }
@@ -14539,8 +17182,13 @@ public final class LivingWallCoordinator {
     }
 
     private static boolean isTrapdoorDropHazard(ServerLevel level, BlockPos trapdoor) {
+        return remembered(level, trapdoor, TerrainMemo.DROP_HAZARD, 0, 0, LivingWallCoordinator::computeTrapdoorDropHazard);
+    }
+
+    private static boolean computeTrapdoorDropHazard(ServerLevel level, BlockPos trapdoor, int dx, int dz) {
+        BlockPos.MutableBlockPos cell = trapdoor.mutable();
         for (int depth = 1; depth <= 16; depth++) {
-            BlockPos cell = trapdoor.below(depth);
+            cell.move(Direction.DOWN);
             if (cell.getY() < level.getMinBuildHeight() || !level.isLoaded(cell)) return true;
             BlockState state = level.getBlockState(cell);
             if (state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)) return true;
@@ -14616,7 +17264,8 @@ public final class LivingWallCoordinator {
                         ClearanceBlockage blockage = findFormationPoseBlockage(level, formation, geometry, halfWidth,
                                 slot, movingLayer * TILT_PREFLIGHT_PROGRESS.length + sample,
                                 movementProgress, position, false);
-                        if (blockage != null) return blockage;
+                        if (blockage != null && !canBendAround(level, formation, geometry, halfWidth, slot,
+                                movementProgress, position, blockage)) return blockage;
                     }
                 }
             }
@@ -14632,6 +17281,19 @@ public final class LivingWallCoordinator {
             }
         }
         return null;
+    }
+
+    /** Whether the body has room a little further out, where {@link #tiltPosition} would put it. */
+    private static boolean canBendAround(ServerLevel level, Formation formation, BodyGeometry geometry, double halfWidth,
+                                         int slot, double progress, Vec3 position, ClearanceBlockage blockage) {
+        if (blockage.unloaded() || blockage.lava()) return false;
+        Vec3 out = formationSlotPosition(formation, slot, 0.0D).subtract(position).multiply(1.0D, 0.0D, 1.0D);
+        double most = Math.min(MAX_WRAP, out.length());
+        for (double far = 2.0D * WRAP_STEP; far <= most; far += 2.0D * WRAP_STEP) {
+            if (findFormationPoseBlockage(level, formation, geometry, halfWidth, slot, blockage.sample(), progress,
+                    position.add(out.normalize().scale(far)), false) == null) return true;
+        }
+        return false;
     }
 
     private static ClearanceBlockage findFormationPoseBlockage(ServerLevel level, Formation formation,
@@ -14693,7 +17355,7 @@ public final class LivingWallCoordinator {
     private static void logSpanClearanceBlockage(ServerLevel level, Formation formation, ClearanceBlockage blockage) {
         if (SoundAttractConfig.COMMON == null || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_ROUTING)
                 || formation == null || blockage == null) return;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Span clearance blocked: bridge={}, phase={}, scenario={}, kind={}, pivot={}, spanEnd={}, slot={}, sample={}, progress={}, slotPosition={}, box={}, blocker={}, blockerState={}, plannedContact={}, unloaded={}, lava={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Span clearance blocked: bridge={}, phase={}, scenario={}, kind={}, pivot={}, spanEnd={}, slot={}, sample={}, progress={}, slotPosition={}, box={}, blocker={}, blockerState={}, plannedContact={}, unloaded={}, lava={}",
                 formation.id, formation.phase, formation.plan.scenario(), bridgeKind(formation.plan.scenario()),
                 formation.pivot, formation.spanEnd, blockage.slot, blockage.sample, blockage.progress,
                 blockage.slotPosition, blockage.box, blockage.blocker, blockage.blockerState,
@@ -14830,20 +17492,22 @@ public final class LivingWallCoordinator {
         if (level == null || mob == null) return false;
         CompoundTag entityData = com.example.soundattract.component.LivingBridgeEntityData.get(mob);
         if (!entityData.contains("livingBridgeControl")) return false;
-        if (!entityData.contains("livingBridgeControl", net.minecraft.nbt.Tag.TAG_COMPOUND)) return false;
+        boolean legacyOwnerMarker = entityData.contains("soundattract_living_bridge");
+        boolean physicsOwned = mob.isNoGravity() && mob.noPhysics;
+        if (!entityData.contains("livingBridgeControl", net.minecraft.nbt.Tag.TAG_COMPOUND)) return legacyOwnerMarker || physicsOwned;
         CompoundTag capsule = entityData.getCompound("livingBridgeControl");
         if (!capsule.contains("schema", net.minecraft.nbt.Tag.TAG_INT)
-                || capsule.getInt("schema") != LivingBridgeRouteData.CURRENT_SCHEMA) return false;
+                || capsule.getInt("schema") != LivingBridgeRouteData.CURRENT_SCHEMA) return legacyOwnerMarker || physicsOwned;
         try {
             LivingBridgeRouteSnapshot entity = LivingBridgeRouteSnapshot.fromTag(capsule.getCompound("snapshot"));
             LivingBridgeRouteSnapshot saved = LivingBridgeRouteData.get(level).snapshot(entity.reservationId());
             if (saved == null || !entity.digest().equals(capsule.getString("snapshotDigest"))
                     || !saved.exactlyEquals(entity) || !entity.ownerId().equals(mob.getUUID())
-                    || !entity.dimension().equals(level.dimension().location().toString())) return false;
+                    || !entity.dimension().equals(level.dimension().location().toString())) return legacyOwnerMarker || physicsOwned;
             return LivingBridgeSafeBaseRoute.mustPreserveOwner(true,
                     LivingBridgeRouteData.isTerminalLaneState(entity.lifecycleState()));
         } catch (RuntimeException malformed) {
-            return false;
+            return legacyOwnerMarker || physicsOwned;
         }
     }
 
@@ -14860,36 +17524,22 @@ public final class LivingWallCoordinator {
     private static boolean isPlannedTiltContact(Formation formation, BlockPos pos, BlockState state, double progress) {
         if (formation == null || pos == null || state == null || formation.plan == null) return false;
         BlockPos spanEnd = tiltStructuralEnd(formation.plan);
-        if (spanEnd == null) return false;
-        if (pos.equals(spanEnd.below())) return true;
-        if (formation.request != null && formation.request.evidence() != null) {
-            WallProfileScanner.TargetEvidence evidence = formation.request.evidence();
-            if (pos.equals(evidence.wallFace()) || pos.equals(evidence.supportCell())
-                    || evidence.structuralCells().contains(pos)) {
-                return true;
-            }
-        }
-        int dx = Math.abs(pos.getX() - spanEnd.getX());
-        int dz = Math.abs(pos.getZ() - spanEnd.getZ());
-        if (Math.max(dx, dz) <= 2 && pos.getY() <= spanEnd.getY() && pos.getY() >= spanEnd.getY() - 4) {
-            return true;
-        }
-        if (state.is(BlockTags.TRAPDOORS) || state.getBlock() instanceof TrapDoorBlock) {
-            BlockPos pivot = formation.pivot;
-            if (pivot == null) {
-                return pos.distManhattan(spanEnd) <= 3;
-            }
-            int minX = Math.min(pivot.getX(), spanEnd.getX()) - 2;
-            int maxX = Math.max(pivot.getX(), spanEnd.getX()) + 2;
-            int minY = Math.min(pivot.getY(), spanEnd.getY()) - 2;
-            int maxY = Math.max(pivot.getY(), spanEnd.getY()) + 2;
-            int minZ = Math.min(pivot.getZ(), spanEnd.getZ()) - 2;
-            int maxZ = Math.max(pivot.getZ(), spanEnd.getZ()) + 2;
-            return pos.getX() >= minX && pos.getX() <= maxX
-                    && pos.getY() >= minY && pos.getY() <= maxY
-                    && pos.getZ() >= minZ && pos.getZ() <= maxZ;
-        }
-        return false;
+
+
+
+        return allowsTiltLandingSupportContact(spanEnd, pos);
+    }
+
+    /** The last bodies rest on the edge of the landing, which is wider than the one block below its centre. */
+    private static boolean isLandingEdgeContact(Formation formation, BlockPos cell, AABB block, AABB body) {
+        if (formation.plan == null || !requiresTilt(formation.plan.scenario())) return false;
+        BlockPos support = tiltStructuralEnd(formation.plan).below();
+        return cell.getY() == support.getY() && Math.abs(cell.getX() - support.getX()) <= 1
+                && Math.abs(cell.getZ() - support.getZ()) <= 1 && block.maxY - body.minY <= CONTACT_EPSILON;
+    }
+
+    public static boolean allowsTiltLandingSupportContact(BlockPos spanEnd, BlockPos pos) {
+        return spanEnd != null && pos != null && pos.equals(spanEnd.below());
     }
 
     private static boolean isVolumeClear(ServerLevel level, AABB box) {
@@ -15045,6 +17695,7 @@ public final class LivingWallCoordinator {
     private static ClearanceBlockage findPositiveVolumeBlockage(ServerLevel level, AABB box,
                                                                 Formation formation, double progress,
                                                                 boolean sourceStaging) {
+        if (formation != null) box = brushingAlong(box);
         int minX = Mth.floor(box.minX);
         int maxX = Mth.floor(box.maxX - 1.0E-7D);
         int minY = Mth.floor(box.minY);
@@ -15089,9 +17740,6 @@ public final class LivingWallCoordinator {
                         continue;
                     }
                     if (isPlannedTiltContact(formation, cursor, state, progress)) {
-                        continue;
-                    }
-                    if (isOpenTrapdoor(state)) {
                         continue;
                     }
                     AABB worldShapeBounds = shapeBounds;
@@ -15329,6 +17977,7 @@ public final class LivingWallCoordinator {
                         mob -> mob.distanceToSqr(Vec3.atBottomCenterOf(formation.pivot))));
                 for (Mob candidate : candidates) {
                     if (formation.crosserTransit.size() >= MAX_CROSSERS) break;
+                    if (!mayWalkOver(formation, candidate, now)) continue;
                     IntakeWindow window = selectCrosserIntakeWindow(level, formation, candidate);
                     if (window == null) continue;
                     if (reserveCrosser(level, candidate, formation)) {
@@ -15405,11 +18054,7 @@ public final class LivingWallCoordinator {
                     }
                 }
                 case FALLING -> {
-                    if (updateFallingCrosser(level, formation, mob, transit)) {
-                        formation.completedCrossers.add(uuid);
-                        formation.crosserCompletionTicks.put(uuid, level.getGameTime());
-                        removeCrosserTransit(formation, uuid);
-                    }
+                    updateFallingCrosser(level, formation, mob, transit);
                 }
                 case LANDING_VALIDATION -> {
                     if (updateLandingValidation(level, formation, mob, transit, now)) {
@@ -15437,6 +18082,7 @@ public final class LivingWallCoordinator {
         UUID uuid = mob.getUUID();
         if (formation.structuralBuilderIds.contains(uuid)
                 || formation.members.contains(uuid)
+                || PillarMound.holds(mob)
                 || formation.crosserTransit.containsKey(uuid)) {
             return false;
         }
@@ -15447,7 +18093,7 @@ public final class LivingWallCoordinator {
         if (formation.phase != Phase.TRAVERSE && formation.reserved.contains(uuid)) {
             return false;
         }
-        if (formation.plan != null && requiresTilt(formation.plan.scenario())) {
+        if (formation.plan != null) {
             Vec3 baseStation = slotPosition(formation, 0);
             double distSq = mob.distanceToSqr(baseStation);
             if (distSq > BRIDGE_ENTRY_RADIUS * BRIDGE_ENTRY_RADIUS) {
@@ -15459,7 +18105,7 @@ public final class LivingWallCoordinator {
             Vec3 anchorPos = formation.anchor != null ? Vec3.atBottomCenterOf(formation.anchor) : baseStation;
             Vec3 delta = anchorPos.subtract(baseStation);
             double bridgeLen = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
-            if (bridgeLen > 0.001D) {
+            if (bridgeLen > 0.001D && !leadsUp(formation)) {
                 double forwardProj = ((mob.getX() - baseStation.x) * delta.x + (mob.getZ() - baseStation.z) * delta.z) / bridgeLen;
                 if (forwardProj > bridgeLen * 0.5D) {
                     return false;
@@ -15490,6 +18136,8 @@ public final class LivingWallCoordinator {
                         if (mob.distanceToSqr(target) <= 9.0D) {
                             return false;
                         }
+                        if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                                level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMBAT)) return false;
                         var path = mob.getNavigation().createPath(target, 0);
                         if (path != null && path.canReach()) {
                             return false;
@@ -15531,6 +18179,7 @@ public final class LivingWallCoordinator {
         int added = 0;
         for (Mob candidate : candidates) {
             if (formation.crosserTransit.size() >= MAX_CROSSERS || added >= BRIDGE_ACCESS_SCAN_BUDGET) break;
+            if (!mayWalkOver(formation, candidate, now)) continue;
             IntakeWindow window = selectCrosserIntakeWindow(level, formation, candidate);
             if (window == null) continue;
             if (reserveCrosser(level, candidate, formation)) {
@@ -15560,65 +18209,41 @@ public final class LivingWallCoordinator {
         if (!level.isLoaded(cell) || !level.isLoaded(mob.blockPosition()) || mob.isInLava()) {
             return false;
         }
-        if (formation.plan != null && requiresTilt(formation.plan.scenario())) {
-            Vec3 baseStation = slotPosition(formation, 0);
-            double distSq = mob.position().distanceToSqr(baseStation);
-            double yDiff = Math.abs(mob.getY() - baseStation.y);
-            return distSq <= 36.0D && yDiff <= 3.0D && !mob.isInLava();
+        Vec3 baseStation = slotPosition(formation, 0);
+        double reach = leadsUp(formation) ? BRIDGE_WALK_UP_RADIUS : BRIDGE_CLOSE_RADIUS;
+        return mob.position().distanceToSqr(baseStation) <= reach * reach && Math.abs(mob.getY() - baseStation.y) <= 3.0D;
+    }
+
+    /** Whoever stands at the foot of a bridge leading up is still below, whichever side they are on. */
+    private static boolean leadsUp(Formation formation) {
+        return formation.plan != null && formation.plan.scenario() == ConstructionScenario.WALL_LEDGE
+                && formation.anchor != null && formation.anchor.getY() - formation.pivot.getY() >= 3;
+    }
+
+    /** Only a few walk over from farther away at a time, and one that did not get there lets others try first. */
+    private static boolean mayWalkOver(Formation formation, Mob mob, long now) {
+        Vec3 base = slotPosition(formation, 0);
+        if (mob.position().distanceToSqr(base) <= BRIDGE_CLOSE_RADIUS * BRIDGE_CLOSE_RADIUS) return true;
+        if (formation.walkOverPause.getOrDefault(mob.getUUID(), 0L) > now) return false;
+        int walking = 0;
+        for (CrosserTransit transit : formation.crosserTransit.values()) {
+            if (transit.state == CrosserTransitState.APPROACH_ENTRY) walking++;
         }
-        BlockState support = level.getBlockState(cell.below());
-        if (support.isAir() || !support.getFluidState().isEmpty() || support.is(BlockTags.TRAPDOORS)) {
-            return false;
-        }
-        BlockState feet = level.getBlockState(cell);
-        if (feet.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)) {
-            return false;
-        }
-        BlockPos basePos = formation.pivot != null ? formation.pivot
-                : (formation.plan != null ? formation.plan.pivot() : null);
-        if (basePos != null) {
-            if (Math.abs(cell.getY() - basePos.getY()) > 1) {
-                return false;
-            }
-            int dx = cell.getX() - basePos.getX();
-            int dz = cell.getZ() - basePos.getZ();
-            if (dx * dx + dz * dz > 16) {
-                return false;
-            }
-        }
-        return true;
+        return walking < MAX_WALKING_OVER;
     }
 
     private static IntakeWindow selectCrosserIntakeWindow(ServerLevel level, Formation formation, Mob mob) {
         if (formation == null || formation.plan == null) return null;
-        if (requiresTilt(formation.plan.scenario())) {
-            Vec3 baseStation = slotPosition(formation, 0);
-            BlockPos baseCell = BlockPos.containing(baseStation);
-            Vec3 anchorPos = formation.anchor != null ? Vec3.atBottomCenterOf(formation.anchor) : baseStation;
-            Vec3 delta = anchorPos.subtract(baseStation);
-            Vec3 approachDir = new Vec3(-delta.x, 0.0D, -delta.z);
-            BlockPos approachCell = approachDir.lengthSqr() > 0.001D
-                    ? baseCell.offset(BlockPos.containing(approachDir.normalize().scale(1.5D)))
-                    : baseCell;
-            IntakeWindow window = new IntakeWindow(baseCell, approachCell, true);
-            return canMobUseCrosserIntakeWindow(level, mob, window, formation) ? window : null;
-        }
-        IntakeWindow chosen = selectIntakeWindow(formation.plan.intakeWindows(),
-                window -> window != null && canMobUseCrosserIntakeWindow(level, mob, window, formation));
-        if (chosen != null) {
-            return chosen;
-        }
-        BlockPos baseCell = formation.pivot;
-        if (baseCell == null && formation.plan != null) {
-            baseCell = formation.plan.pivot();
-        }
-        if (baseCell != null && level != null && level.isLoaded(baseCell)) {
-            IntakeWindow fallback = new IntakeWindow(baseCell, baseCell, true);
-            if (canMobUseCrosserIntakeWindow(level, mob, fallback, formation)) {
-                return fallback;
-            }
-        }
-        return null;
+        Vec3 baseStation = slotPosition(formation, 0);
+        BlockPos baseCell = BlockPos.containing(baseStation);
+        Vec3 anchorPos = formation.anchor != null ? Vec3.atBottomCenterOf(formation.anchor) : baseStation;
+        Vec3 delta = anchorPos.subtract(baseStation);
+        Vec3 approachDir = new Vec3(-delta.x, 0.0D, -delta.z);
+        BlockPos approachCell = approachDir.lengthSqr() > 0.001D
+                ? baseCell.offset(BlockPos.containing(approachDir.normalize().scale(1.5D)))
+                : baseCell;
+        IntakeWindow window = new IntakeWindow(baseCell, approachCell, true);
+        return canMobUseCrosserIntakeWindow(level, mob, window, formation) ? window : null;
     }
 
     private static IntakeWindow selectCrosserIntakeWindow(ConstructionObservation observation, Mob mob) {
@@ -15634,44 +18259,19 @@ public final class LivingWallCoordinator {
             return false;
         }
         if (now - transit.stateTick > 300L) {
+            formation.walkOverPause.put(mob.getUUID(), now + 200L);
             return false;
         }
-        if (formation.plan != null && requiresTilt(formation.plan.scenario())) {
-            Vec3 baseStation = slotPosition(formation, 0);
-            double distSq = mob.position().distanceToSqr(baseStation);
-            double yDiff = Math.abs(mob.getY() - baseStation.y);
-            if (distSq <= 3.0D && yDiff <= 2.0D) {
-                transit.state = CrosserTransitState.CAPTURE_ENTRY;
-                transit.stateTick = now;
-                mob.getNavigation().stop();
-                ensureBridgeWorkGoal(mob);
-                return true;
-            }
-            com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(mob, baseStation, 1.2D);
-            return true;
-        }
-        BlockPos routeTarget = window.feederApproach() != null && isIntakeRouteTarget(window, window.feederApproach())
-                ? window.feederApproach() : window.feederCell();
-        if (routeTarget == null) return false;
-        if (routeTarget.equals(window.feederApproach()) && mob.blockPosition().closerThan(window.feederApproach(), 2.0D)) {
-            routeTarget = window.feederCell();
-        }
-        BlockPos feederCell = window.feederCell();
-        Vec3 feederPos = Vec3.atBottomCenterOf(feederCell);
-        double distSq = mob.position().distanceToSqr(feederPos);
-        double yDiff = Math.abs(mob.getY() - feederPos.y);
-        if ((distSq <= 4.0D || mob.blockPosition().closerThan(feederCell, 2.0D)) && yDiff <= 1.25D) {
+        Vec3 baseStation = slotPosition(formation, 0);
+        if (mob.position().distanceToSqr(baseStation) <= 3.0D && Math.abs(mob.getY() - baseStation.y) <= 2.0D) {
             transit.state = CrosserTransitState.CAPTURE_ENTRY;
             transit.stateTick = now;
             mob.getNavigation().stop();
             ensureBridgeWorkGoal(mob);
             return true;
         }
-        mob.setNoGravity(false);
-        mob.noPhysics = false;
-        mob.fallDistance = 0.0F;
-        com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(
-                mob, Vec3.atCenterOf(routeTarget), 1.2D);
+        com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(mob, baseStation, 1.2D,
+                com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED);
         return true;
     }
 
@@ -15687,33 +18287,18 @@ public final class LivingWallCoordinator {
             return CrosserPullResult.FAILED;
         }
         CrosserWaypoint waypoint = walkwayWaypoint(level, formation, mob, 0);
-        Vec3 target = waypoint.valid() && waypoint.position() != null ? waypoint.position() : null;
-        if (target == null) {
-            Vec3 station = slotPosition(formation, 0);
-            target = new Vec3(station.x, station.y + 1.85D, station.z);
-        }
-        if (formation.plan != null && requiresTilt(formation.plan.scenario())) {
-            Vec3 baseStation = slotPosition(formation, 0);
-            double horizDistSq = (mob.getX() - baseStation.x) * (mob.getX() - baseStation.x)
-                    + (mob.getZ() - baseStation.z) * (mob.getZ() - baseStation.z);
-            double yDiff = mob.getY() - baseStation.y;
-            if (horizDistSq > 5.0D || yDiff < -1.5D || yDiff > 3.2D) {
-                return CrosserPullResult.FAILED;
-            }
-        }
+        Vec3 target = waypoint.valid() ? waypoint.position() : null;
+        if (target == null) return CrosserPullResult.FAILED;
+        if (!hasCrosserSupportAt(level, formation, mob, 0, mob.position())) return CrosserPullResult.FAILED;
         if (!isControlledCrosserWindow(level, mob, formation, transit)) {
             return CrosserPullResult.FAILED;
         }
         captureIntakeHold(mob, formation);
-        BlockPos feeder = transit.intakeWindow.feederCell();
-        if (feeder != null && formation.plan != null && !requiresTilt(formation.plan.scenario())
-                && Math.abs(mob.getY() - feeder.getY()) > 1.5D) {
-            return CrosserPullResult.FAILED;
-        }
         Vec3 delta = target.subtract(mob.position());
         double horizontalDistSq = (delta.x * delta.x) + (delta.z * delta.z);
         double distance = delta.length();
         if (distance <= CONTROLLED_INTAKE_SETTLE_DISTANCE || (horizontalDistSq <= 0.25D && Math.abs(delta.y) <= 0.6D)) {
+            if (!hasCrosserSupportAt(level, formation, mob, 0, target)) return CrosserPullResult.FAILED;
             mob.setPos(target.x, target.y, target.z);
             mob.setDeltaMovement(Vec3.ZERO);
             mob.fallDistance = 0.0F;
@@ -15723,8 +18308,14 @@ public final class LivingWallCoordinator {
             return CrosserPullResult.FAILED;
         }
         Vec3 step = delta.scale(Math.min(CROSSER_INTAKE_PULL_STEP, distance) / distance);
+        if (!hasCrosserSupportAt(level, formation, mob, 0, mob.position().add(step)) && horizontalDistSq > 1.0E-4D) {
+            double horizontalDistance = Math.sqrt(horizontalDistSq);
+            step = new Vec3(delta.x, 0.0D, delta.z)
+                    .scale(Math.min(CROSSER_INTAKE_PULL_STEP, horizontalDistance) / horizontalDistance);
+        }
         Vec3 next = mob.position().add(step);
-        if (findBlockingSlotBlock(level, mob, next) != null) {
+        if (findBlockingSlotBlock(level, mob, next) != null
+                || !hasCrosserSupportAt(level, formation, mob, 0, next)) {
             return CrosserPullResult.FAILED;
         }
         mob.setTarget(null);
@@ -15747,23 +18338,11 @@ public final class LivingWallCoordinator {
         if (feeder == null || !level.isLoaded(feeder) || mob.isInLava()) {
             return false;
         }
-        if (formation != null && formation.plan != null && requiresTilt(formation.plan.scenario())) {
-            Vec3 baseStation = slotPosition(formation, 0);
-            double horizDistSq = (mob.getX() - baseStation.x) * (mob.getX() - baseStation.x)
-                    + (mob.getZ() - baseStation.z) * (mob.getZ() - baseStation.z);
-            double yDiff = mob.getY() - baseStation.y;
-            return horizDistSq <= 4.5D && yDiff >= -1.5D && yDiff <= 3.2D;
-        }
-        Vec3 target = slotPosition(formation, 0);
-        Vec3 feederPos = Vec3.atBottomCenterOf(feeder);
-        double distToTarget = mob.position().distanceTo(target);
-        double distToFeeder = mob.position().distanceTo(feederPos);
-        double yDiffTarget = Math.abs(mob.getY() - target.y);
-        double yDiffFeeder = Math.abs(mob.getY() - feederPos.y);
-        if (yDiffFeeder > 1.5D && yDiffTarget > 2.5D) {
-            return false;
-        }
-        return distToFeeder <= 3.0D || distToTarget <= 3.0D;
+        Vec3 baseStation = slotPosition(formation, 0);
+        double horizDistSq = (mob.getX() - baseStation.x) * (mob.getX() - baseStation.x)
+                + (mob.getZ() - baseStation.z) * (mob.getZ() - baseStation.z);
+        double yDiff = mob.getY() - baseStation.y;
+        return horizDistSq <= 4.5D && yDiff >= -1.5D && yDiff <= 3.2D;
     }
 
     private static boolean isValidCrosserSuctionPose(Vec3 position, IntakeWindow window, Formation formation) {
@@ -15773,51 +18352,71 @@ public final class LivingWallCoordinator {
 
     private static boolean advanceCrosser(ServerLevel level, Formation formation, Mob mob,
                                           CrosserTransit transit, long now) {
+        boolean walkingOffBridge = transit.state == CrosserTransitState.DISMOUNT && transit.dismountBridgeReached;
+        if (!walkingOffBridge && !hasCrosserSupportAt(level, formation, mob, transit.slot, mob.position())) return false;
         TiltExitProjection exit = resolveTiltThreatExit(level, formation);
         if (transit.state == CrosserTransitState.TRAVERSE && exit != null && transit.slot >= exit.slot()) {
             transit.state = CrosserTransitState.DISMOUNT;
             transit.stateTick = now;
             transit.handoffGoal = exit.handoffGoal();
+            clearCrosserDismountProgress(transit);
         }
         if (transit.state == CrosserTransitState.DISMOUNT && exit != null) {
             Vec3 bridgeTarget = exit.bridgeWaypoint();
             if (bridgeTarget == null) {
                 CrosserWaypoint waypoint = walkwayWaypoint(level, formation, mob, exit.slot());
                 bridgeTarget = waypoint.valid() && waypoint.position() != null ? waypoint.position() : null;
-                if (bridgeTarget == null) {
-                    Vec3 station = slotPosition(formation, exit.slot());
-                    bridgeTarget = new Vec3(station.x, station.y + 1.85D, station.z);
-                }
+                if (bridgeTarget == null) return false;
             }
-            Vec3 target = (mob.position().distanceToSqr(bridgeTarget) > 0.36D)
-                    ? bridgeTarget : exit.dismountWaypoint();
-            if (!moveCrosserBounded(level, mob, target, 0.22D)) {
+            if (transit.dismountExitSlot != exit.slot()
+                    || !Objects.equals(transit.dismountBridgeWaypoint, bridgeTarget)
+                    || !Objects.equals(transit.dismountWaypoint, exit.dismountWaypoint())) {
+                transit.dismountExitSlot = exit.slot();
+                transit.dismountBridgeWaypoint = bridgeTarget;
+                transit.dismountWaypoint = exit.dismountWaypoint();
+                transit.dismountBridgeReached = false;
+            }
+            if (!transit.dismountBridgeReached
+                    && mob.position().distanceToSqr(bridgeTarget) <= 0.36D) {
+                transit.dismountBridgeReached = true;
+            }
+            Vec3 target = transit.dismountBridgeReached ? exit.dismountWaypoint() : bridgeTarget;
+            if (!moveCrosserBounded(level, formation, mob, target, 0.22D, exit.slot(), !transit.dismountBridgeReached)) {
                 transit.stuckTicks++;
                 if (transit.stuckTicks > 60) return false;
                 applyCoordinatorCrosserControl(mob);
                 return true;
             }
-            transit.stuckTicks = 0;
-            if (mob.position().distanceToSqr(exit.dismountWaypoint()) <= 0.16D) {
-                startCrosserFall(mob, transit, exit);
+            if (mob.position().distanceToSqr(exit.dismountWaypoint()) <= 1.0E-6D) {
+                AABB releaseBox = translatedBoundingBox(mob, exit.dismountWaypoint());
+                if (findBlockingSlotBlock(level, mob, exit.dismountWaypoint()) == null
+                        && level.noCollision(mob, releaseBox)) {
+                    transit.stuckTicks = 0;
+                    startCrosserFall(mob, transit, exit);
+                } else if (++transit.stuckTicks > 60) {
+                    return false;
+                }
+            } else {
+                transit.stuckTicks = 0;
             }
             formation.crosserSlots.put(mob.getUUID(), exit.slot());
             return true;
         }
+        if (transit.state == CrosserTransitState.DISMOUNT) {
+            clearCrosserDismountProgress(transit);
+        }
         CrosserWaypoint waypoint = walkwayWaypoint(level, formation, mob, transit.slot);
         Vec3 target = waypoint.valid() && waypoint.position() != null ? waypoint.position() : null;
-        if (target == null) {
-            Vec3 station = slotPosition(formation, transit.slot);
-            target = new Vec3(station.x, station.y + 1.85D, station.z);
-        }
-        if (!moveCrosserBounded(level, mob, target, 0.22D)) {
+        if (target == null) return false;
+        if (!moveCrosserBounded(level, formation, mob, target, 0.22D, transit.slot, true)) {
             transit.stuckTicks++;
             if (transit.stuckTicks > 60) return false;
             applyCoordinatorCrosserControl(mob);
             return true;
         }
         transit.stuckTicks = 0;
-        if (mob.position().distanceToSqr(target) <= 0.64D) {
+        double reach = formation.directSpan ? 0.25D : 0.8D;
+        if (mob.position().distanceToSqr(target) <= reach * reach) {
             if (transit.slot >= formation.members.size() - 1) {
                 Vec3 exitPos = target;
                 if (formation.plan != null && formation.anchor != null) {
@@ -15858,17 +18457,55 @@ public final class LivingWallCoordinator {
         return true;
     }
 
-    private static boolean moveCrosserBounded(ServerLevel level, Mob mob, Vec3 target, double maxStep) {
-        if (level == null || mob == null || target == null) return false;
+    private static boolean moveCrosserBounded(ServerLevel level, Formation formation, Mob mob, Vec3 target,
+                                              double maxStep, int slot, boolean requireSupport) {
+        if (level == null || formation == null || mob == null || target == null) return false;
         Vec3 current = mob.position();
         Vec3 delta = target.subtract(current);
         double distance = delta.length();
         if (distance < 1.0E-6D) return true;
         Vec3 next = distance <= maxStep ? target : current.add(delta.scale(maxStep / distance));
+        if (findBlockingSlotBlock(level, mob, next) != null) {
+            Vec3 step = next.subtract(current);
+            Vec3 up = current.add(0.0D, step.y, 0.0D);
+            Vec3 over = current.add(step.x, 0.0D, step.z);
+            if (Math.abs(step.y) > 1.0E-4D && findBlockingSlotBlock(level, mob, up) == null) next = up;
+            else if (step.horizontalDistanceSqr() > 1.0E-8D && findBlockingSlotBlock(level, mob, over) == null) next = over;
+            else return false;
+        }
+        if (requireSupport && !hasCrosserSupportAt(level, formation, mob, slot, next)) return false;
         applyCoordinatorCrosserControl(mob);
-        if (findBlockingSlotBlock(level, mob, next) != null) return false;
         placeCrosserOnWaypoint(mob, next);
         return true;
+    }
+
+    private static boolean hasCrosserSupportAt(ServerLevel level, Formation formation, Mob crosser,
+                                               int slot, Vec3 position) {
+        if (hasFoundationTerrainSupport(level, crosser, position)) return true;
+        int bounded = Math.max(0, Math.min(Math.max(0, formation.members.size() - 1), slot));
+        int columns = Math.max(1, formation.columnCount);
+        int layerStart = bounded - Math.floorMod(bounded, columns);
+        int layerEnd = Math.min(formation.members.size(), layerStart + columns);
+        AABB proposed = translatedBoundingBox(crosser, position);
+        for (int memberSlot = layerStart; memberSlot < layerEnd && memberSlot < formation.assembledSlots; memberSlot++) {
+            Mob support = getMob(level, formation.members.get(memberSlot));
+            if (support != null && support.isAlive() && !support.isRemoved()
+                    && support.noPhysics && support.isNoGravity()
+                    && loadBearingBodiesTouch(proposed, support.getBoundingBox())) return true;
+        }
+        return isClimbingOver(level, formation, proposed, layerStart, layerEnd);
+    }
+
+    /** Whoever crosses climbs onto the first body, and up from body to body: between two of them it only holds on. */
+    private static boolean isClimbingOver(ServerLevel level, Formation formation, AABB climber, int layerStart, int layerEnd) {
+        int columns = Math.max(1, formation.columnCount);
+        int end = Math.min(Math.min(formation.members.size(), formation.assembledSlots), layerEnd + columns);
+        for (int slot = Math.max(0, layerStart - columns); slot < end; slot++) {
+            Mob support = getMob(level, formation.members.get(slot));
+            if (support != null && support.isAlive() && !support.isRemoved() && support.noPhysics && support.isNoGravity()
+                    && physicalBodiesConnect(climber, support.getBoundingBox())) return true;
+        }
+        return false;
     }
 
     private static void startCrosserFall(Mob mob, CrosserTransit transit, TiltExitProjection exit) {
@@ -15877,26 +18514,32 @@ public final class LivingWallCoordinator {
         mob.setDeltaMovement(Vec3.ZERO);
         mob.setNoGravity(false);
         mob.noPhysics = false;
+        mob.setOnGround(false);
         mob.getNavigation().stop();
         mob.fallDistance = 0.0F;
         transit.state = CrosserTransitState.FALLING;
         transit.handoffGoal = exit.handoffGoal();
     }
 
-    private static boolean updateFallingCrosser(ServerLevel level, Formation formation, Mob mob, CrosserTransit transit) {
-        if (level == null || formation == null || mob == null || transit == null) return false;
+    private static void updateFallingCrosser(ServerLevel level, Formation formation, Mob mob, CrosserTransit transit) {
+        if (level == null || formation == null || mob == null || transit == null) return;
         if (!mob.onGround()) {
             mob.getNavigation().stop();
             if (++transit.landingWatchdogTicks > 100) {
                 transit.state = CrosserTransitState.ABORTED;
-                releaseCrosser(level, formation, mob.getUUID());
-                return true;
             }
-            return true;
+            return;
         }
         transit.state = CrosserTransitState.LANDING_VALIDATION;
         transit.stateTick = level.getGameTime();
-        return false;
+    }
+
+    private static void clearCrosserDismountProgress(CrosserTransit transit) {
+        if (transit == null) return;
+        transit.dismountExitSlot = -1;
+        transit.dismountBridgeWaypoint = null;
+        transit.dismountWaypoint = null;
+        transit.dismountBridgeReached = false;
     }
 
     private static boolean updateLandingValidation(ServerLevel level, Formation formation, Mob mob,
@@ -15907,10 +18550,12 @@ public final class LivingWallCoordinator {
             releaseCrosser(level, formation, mob.getUUID());
             return true;
         }
+        if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED)) return false;
+        if (!mob.getNavigation().moveTo(transit.handoffGoal.getX() + 0.5D,
+                transit.handoffGoal.getY(), transit.handoffGoal.getZ() + 0.5D, 1.0D)) return false;
         releaseCrosser(level, formation, mob.getUUID());
         transit.state = CrosserTransitState.HANDED_OFF;
-        mob.getNavigation().moveTo(transit.handoffGoal.getX() + 0.5D,
-                transit.handoffGoal.getY(), transit.handoffGoal.getZ() + 0.5D, 1.0D);
         return true;
     }
 
@@ -15927,10 +18572,10 @@ public final class LivingWallCoordinator {
     }
 
     private static CrosserWaypoint walkwayWaypoint(ServerLevel level, Formation formation, Mob crosser, int slot) {
-        if (level == null || formation == null || crosser == null || formation.members.isEmpty()) {
+        if (level == null || formation == null || crosser == null) {
             return new CrosserWaypoint(null, -1, 0.0D, false, "missing_context");
         }
-        Vec3 station = slotPosition(formation, slot);
+        Vec3 station = climbStation(level, formation, slot);
         double halfWidth = crosser.getBbWidth() * 0.5D;
         AABB footprint = new AABB(
                 station.x - halfWidth,
@@ -15946,13 +18591,15 @@ public final class LivingWallCoordinator {
         int layerStart = Math.max(0, bounded - Math.floorMod(bounded, Math.max(1, formation.columnCount)));
         int layerEnd = Math.min(formation.members.size() - 1, layerStart + Math.max(1, formation.columnCount) - 1);
         for (int candidateSlot = layerStart; candidateSlot <= layerEnd; candidateSlot++) {
+            if (candidateSlot >= formation.assembledSlots) continue;
             Mob candidate = getMob(level, formation.members.get(candidateSlot));
-            if (candidate == null || !candidate.isAlive() || candidate.isRemoved()) {
+            if (candidate == null || !candidate.isAlive() || candidate.isRemoved()
+                    || !candidate.noPhysics || !candidate.isNoGravity()) {
                 continue;
             }
             AABB supportBox = candidate.getBoundingBox();
             AABB horizontalBox = new AABB(supportBox.minX, -1.0D, supportBox.minZ, supportBox.maxX, 1.0D, supportBox.maxZ);
-            if (!horizontalBox.inflate(CONTACT_EPSILON).intersects(footprint)) {
+            if (!horizontalBox.intersects(footprint)) {
                 continue;
             }
             if (supportBox.maxY > supportTop) {
@@ -15961,19 +18608,14 @@ public final class LivingWallCoordinator {
                 supportTop = supportBox.maxY;
             }
         }
-        if (support == null && bounded < formation.members.size()) {
-            Mob candidate = getMob(level, formation.members.get(bounded));
-            if (candidate != null && candidate.isAlive() && !candidate.isRemoved()) {
-                support = candidate;
-                supportSlot = bounded;
-                supportTop = candidate.getBoundingBox().maxY;
-            }
-        }
         if (support == null) {
-            supportTop = station.y + 1.85D;
-            Vec3 feet = new Vec3(station.x, supportTop, station.z);
-            if (findBlockingSlotBlock(level, crosser, feet) == null) {
-                return new CrosserWaypoint(feet, bounded, supportTop, true, "fallback_station");
+            if (hasFoundationTerrainSupport(level, crosser, station)) {
+                ClearanceResolution clearance = resolveClearance(level, crosser, station, crosser.maxUpStep());
+                Vec3 feet = clearance.position() != null ? clearance.position() : station;
+                if (findBlockingSlotBlock(level, crosser, feet) == null
+                        && hasFoundationTerrainSupport(level, crosser, feet)) {
+                    return new CrosserWaypoint(feet, bounded, feet.y, true, "terrain_support");
+                }
             }
             return new CrosserWaypoint(null, -1, 0.0D, false, "support_missing");
         }
@@ -15982,10 +18624,36 @@ public final class LivingWallCoordinator {
         ClearanceResolution clearance = resolveClearance(level, crosser, feet, maxStep);
         Vec3 resolvedPos = clearance.position() != null ? clearance.position()
                 : (findBlockingSlotBlock(level, crosser, feet) == null ? feet : null);
+        if (resolvedPos == null) resolvedPos = leanOut(level, formation, crosser, bounded, feet, support);
         if (resolvedPos == null) {
             return new CrosserWaypoint(null, supportSlot, supportTop, false, "blocked");
         }
+        if (!loadBearingBodiesTouch(translatedBoundingBox(crosser, resolvedPos), support.getBoundingBox())) {
+            return new CrosserWaypoint(null, supportSlot, supportTop, false, "support_lost_after_clearance");
+        }
         return new CrosserWaypoint(resolvedPos, supportSlot, supportTop, true, "ok");
+    }
+
+    /** A bridge that leans on a ledge may bend around its edge, and whoever climbs it follows the bodies. */
+    private static Vec3 climbStation(ServerLevel level, Formation formation, int slot) {
+        Vec3 planned = slotPosition(formation, slot);
+        if (formation.plan == null || !requiresTilt(formation.plan.scenario()) || slot < 0 || slot >= formation.members.size()
+                || formation.phase != Phase.TRAVERSE && formation.phase != Phase.ANCHOR) return planned;
+        Mob body = getMob(level, formation.members.get(slot));
+        return body == null || body.position().distanceToSqr(planned) > MAX_WRAP * MAX_WRAP * 2.0D ? planned : body.position();
+    }
+
+    /** Below an overhang there is only room further out, as long as the climber still has the body to hold on to. */
+    private static Vec3 leanOut(ServerLevel level, Formation formation, Mob crosser, int slot, Vec3 feet, Mob support) {
+        if (formation.plan == null || !requiresTilt(formation.plan.scenario())) return null;
+        Vec3 out = formationSlotPosition(formation, slot, 0.0D).subtract(feet).multiply(1.0D, 0.0D, 1.0D);
+        double most = Math.min(MAX_WRAP, out.length());
+        for (double far = WRAP_STEP; far <= most; far += WRAP_STEP) {
+            Vec3 at = feet.add(out.normalize().scale(far));
+            if (!loadBearingBodiesTouch(translatedBoundingBox(crosser, at), support.getBoundingBox())) return null;
+            if (findBlockingSlotBlock(level, crosser, at) == null) return at;
+        }
+        return null;
     }
 
     private static void applyCoordinatorCrosserControl(Mob mob) {
@@ -16041,9 +18709,6 @@ public final class LivingWallCoordinator {
 
     private static TiltExitProjection computeTiltThreatExit(ServerLevel level, Formation formation) {
         if (formation == null || formation.plan == null) return null;
-        if (formation.plan.scenario() == ConstructionScenario.WALL_LEDGE) {
-            return null;
-        }
         BlockPos threat = formation.request.threatDestination();
         Vec3 pivotCenter = Vec3.atBottomCenterOf(formation.pivot);
         BlockPos structuralEnd = tiltStructuralEnd(formation.plan);
@@ -16108,13 +18773,17 @@ public final class LivingWallCoordinator {
         double[] offsets = {0.0D, 0.6D, -0.6D, 1.2D, -1.2D};
         FallColumnResolution best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
+        Mob exitMob = exitSlot >= 0 && exitSlot < formation.members.size()
+                ? getMob(level, formation.members.get(exitSlot)) : null;
+        int safeFallDepth = Math.min(TILT_EXIT_MAX_FALL_DEPTH,
+                Math.max(4, Mth.floor(exitMob == null ? 6.0F : exitMob.getMaxHealth()) - 2));
         for (double offsetScale : offsets) {
             Vec3 candidateRelease = releaseWaypoint.add(lateral.scale(offsetScale));
             BlockPos releaseCell = BlockPos.containing(candidateRelease.x, candidateRelease.y - CONTACT_EPSILON, candidateRelease.z);
-            for (int fall = 1; fall <= TILT_EXIT_MAX_FALL_DEPTH; fall++) {
+            for (int fall = 1; fall <= safeFallDepth; fall++) {
                 BlockPos support = releaseCell.below(fall);
                 fingerprint.add(fingerprintCell(level, support, false, false));
-                if (!level.isLoaded(support) || isBridgeHazard(level, support)) break;
+                if (!level.isLoaded(support) || isTiltExitFallHazard(level, support)) break;
                 BlockState supportState = level.getBlockState(support);
                 if (!hasStableSupport(level, support, supportState)) continue;
                 BlockPos landing = support.above();
@@ -16143,6 +18812,15 @@ public final class LivingWallCoordinator {
             }
         }
         return best;
+    }
+
+    private static boolean isTiltExitFallHazard(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null || !level.isLoaded(pos)) return true;
+        BlockState state = level.getBlockState(pos);
+        return isBridgeHazard(state)
+                || state.getBlock() instanceof net.minecraft.world.level.block.NetherPortalBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.EndGatewayBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.EndPortalBlock;
     }
 
     private static boolean isValidTiltExitApproach(ServerLevel level, Formation formation, Mob mob, Vec3 current,
@@ -16233,7 +18911,8 @@ public final class LivingWallCoordinator {
         BlockPos handoff = exit == null ? threat : exit.handoffGoal();
         if (handoff != null && level.isLoaded(handoff)) {
             com.example.soundattract.pathfinding.PursuitNavigation.maybeMoveTo(
-                    mob, Vec3.atCenterOf(handoff), 1.0D);
+                    mob, Vec3.atCenterOf(handoff), 1.0D,
+                    com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED);
         }
     }
 
@@ -16251,6 +18930,7 @@ public final class LivingWallCoordinator {
         }
         UUID existingOwner = state(level).mobOwners.putIfAbsent(mob.getUUID(), formation.id);
         if (existingOwner != null && !existingOwner.equals(formation.id)) return false;
+        PillarMound.letGo(mob);
         formation.reserved.add(mob.getUUID());
         formation.transitCrosserIds.add(mob.getUUID());
         formation.originalGravity.putIfAbsent(mob.getUUID(), !mob.isNoGravity());
@@ -16343,8 +19023,9 @@ public final class LivingWallCoordinator {
         if (mob != null && mob.isAlive() && !mob.isRemoved()) {
             advanceControlledSafeRecovery(level, mob);
             completeSafeRecoveryAtPersistedEndpoint(level, mob);
-            if (!formation.collapsed && mustPreserveDurableRouteOwner(level, mob)) {
+            if (mustPreserveDurableRouteOwner(level, mob)) {
                 holdDurableRouteOwner(mob);
+                queueDurableRecovery(level, uuid);
             } else {
                 Boolean gravity = formation.originalGravity.get(uuid);
                 mob.setNoGravity(gravity != null && !gravity);
@@ -16366,6 +19047,7 @@ public final class LivingWallCoordinator {
             }
         }
         formation.members.remove(uuid);
+        formation.climbers.remove(uuid);
         if (formation.activeStructuralWorkerId != null && formation.activeStructuralWorkerId.equals(uuid)) {
             formation.activeStructuralWorkerId = null;
             formation.activeStructuralRoute = null;
@@ -16405,7 +19087,7 @@ public final class LivingWallCoordinator {
                 target = reacquirePostBridgeTarget(level, formation, mob);
             }
             mob.setTarget(target);
-            mob.setAggressive(target != null);
+            mob.setAggressive(false);
             logCombatHandoff(formation, mob, uuid, target, target == null ? "passive_no_target" : "passive_original");
             return;
         }
@@ -16423,12 +19105,69 @@ public final class LivingWallCoordinator {
         mob.setTarget(target);
         LivingEntity actualTarget = mob.getTarget();
         mob.setAggressive(actualTarget != null);
-        if (actualTarget != null) {
-            mob.getNavigation().moveTo(actualTarget, 1.0D);
-        } else {
-            mob.getNavigation().moveTo(target.getX(), target.getY(), target.getZ(), 1.0D);
+        if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED)) {
+            queueCombatHandoff(level, mob, target);
+            logCombatHandoff(formation, mob, uuid, target, reason + "_path_deferred");
+            return;
+        }
+        boolean accepted = actualTarget != null
+                ? mob.getNavigation().moveTo(actualTarget, 1.0D)
+                : mob.getNavigation().moveTo(target.getX(), target.getY(), target.getZ(), 1.0D);
+        if (!accepted) {
+            queueCombatHandoff(level, mob, target);
+            logCombatHandoff(formation, mob, uuid, target, reason + "_path_retry");
+            return;
         }
         logCombatHandoff(formation, mob, uuid, target, reason);
+    }
+
+    private static void queueCombatHandoff(ServerLevel level, Mob mob, LivingEntity target) {
+        if (level == null || mob == null || target == null || !target.isAlive() || target.isRemoved()) return;
+        PerLevelState levelState = state(level);
+        UUID mobId = mob.getUUID();
+        if (!levelState.pendingCombatHandoffs.containsKey(mobId)
+                && levelState.pendingCombatHandoffs.size() >= 512) {
+            levelState.pendingCombatHandoffs.remove(levelState.pendingCombatHandoffs.keySet().iterator().next());
+        }
+        levelState.pendingCombatHandoffs.put(mobId, new PendingCombatHandoff(target.getUUID(),
+                target.blockPosition().immutable(), level.getGameTime() + 40L));
+    }
+
+    private static void processPendingCombatHandoffs(ServerLevel level, PerLevelState levelState, long now) {
+        if (level == null || levelState == null || levelState.pendingCombatHandoffs.isEmpty()) return;
+        int processed = 0;
+        int scanned = 0;
+        Iterator<Map.Entry<UUID, PendingCombatHandoff>> iterator = levelState.pendingCombatHandoffs.entrySet().iterator();
+        while (iterator.hasNext() && processed < 8 && scanned++ < 32) {
+            Map.Entry<UUID, PendingCombatHandoff> entry = iterator.next();
+            PendingCombatHandoff handoff = entry.getValue();
+            if (handoff.expiresAt() <= now) {
+                iterator.remove();
+                continue;
+            }
+            if (!(level.getEntity(entry.getKey()) instanceof Mob mob) || !mob.isAlive() || mob.isRemoved()) continue;
+            if (isControlled(mob)) {
+                iterator.remove();
+                continue;
+            }
+            if (!(level.getEntity(handoff.targetId()) instanceof LivingEntity target)
+                    || !target.isAlive() || target.isRemoved() || !mob.canAttack(target)
+                    || mob.getTarget() != null && mob.getTarget() != target) {
+                iterator.remove();
+                continue;
+            }
+            if (!com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                    level, com.example.soundattract.pathfinding.PathTaskScheduler.Priority.COMMITTED)) break;
+            boolean accepted = mob.getTarget() == target
+                    ? mob.getNavigation().moveTo(target, 1.0D)
+                    : mob.getNavigation().moveTo(handoff.targetPosition().getX() + 0.5D,
+                    handoff.targetPosition().getY(), handoff.targetPosition().getZ() + 0.5D, 1.0D);
+            if (accepted) {
+                iterator.remove();
+                processed++;
+            }
+        }
     }
 
     private static LivingEntity restoredOriginalTarget(ServerLevel level, Formation formation, UUID uuid, Mob mob) {
@@ -16454,13 +19193,15 @@ public final class LivingWallCoordinator {
                         && mob.canAttack(candidatePlayer)
                         && (mob.getSensing().hasLineOfSight(candidatePlayer) || isNearBridgeExit(formation, candidatePlayer.position())));
         if (player != null) return player;
-        List<LivingEntity> nearby = level.getEntitiesOfClass(LivingEntity.class,
+        List<LivingEntity> nearby = new ArrayList<>(1);
+        level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(LivingEntity.class),
                 mob.getBoundingBox().inflate(radius),
                 candidate -> candidate.isAlive()
                         && !candidate.isRemoved()
                         && candidate != mob
                         && mob.canAttack(candidate)
-                        && (mob.getSensing().hasLineOfSight(candidate) || isNearBridgeExit(formation, candidate.position())));
+                        && (isNearBridgeExit(formation, candidate.position()) || mob.getSensing().hasLineOfSight(candidate)),
+                nearby, 1);
         return nearby.isEmpty() ? null : nearby.get(0);
     }
 
@@ -16473,7 +19214,7 @@ public final class LivingWallCoordinator {
 
     private static void logCombatHandoff(Formation formation, Mob mob, UUID uuid, LivingEntity target, String reason) {
         if (SoundAttractConfig.COMMON == null || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_FORMATION)) return;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] combat_handoff bridge={} mob={} reason={} target={} targetDistanceSqr={} aggressive={} controlled={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] combat_handoff bridge={} mob={} reason={} target={} targetDistanceSqr={} aggressive={} controlled={}",
                 formation.id,
                 uuid,
                 reason,
@@ -16483,7 +19224,7 @@ public final class LivingWallCoordinator {
                 isControlled(mob));
         LivingEntity actual = mob.getTarget();
         if (target != actual) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] combat_handoff_actual bridge={} mob={} requestedTarget={} actualTarget={} mobPos={} navigationDone={} controlled={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] combat_handoff_actual bridge={} mob={} requestedTarget={} actualTarget={} mobPos={} navigationDone={} controlled={}",
                     formation.id, uuid, target == null ? null : target.getUUID(),
                     actual == null ? null : actual.getUUID(), mob.position(), mob.getNavigation().isDone(),
                     isControlled(mob));
@@ -16514,6 +19255,7 @@ public final class LivingWallCoordinator {
         }
         double progress = 1.0D;
         int valid = 0;
+        int standing = 0;
         int slot = 0;
         for (UUID id : formation.members) {
             Mob mob = getMob(level, id);
@@ -16521,13 +19263,14 @@ public final class LivingWallCoordinator {
                 slot++;
                 continue;
             }
+            standing++;
             Vec3 expected = formationSlotPosition(formation, slot, progress);
             if (mob.position().distanceToSqr(expected) <= 1.25D) {
                 valid++;
             }
             slot++;
         }
-        return valid / (double) Math.max(1, formation.members.size());
+        return valid / (double) Math.max(1, standing);
     }
 
     private static Mob getMob(ServerLevel level, UUID id) {
@@ -16546,7 +19289,18 @@ public final class LivingWallCoordinator {
             return true;
         }
         List<? extends String> ids = LivingWallConfig.ELIGIBLE_MOB_ENTITY_IDS.get();
-        ResourceLocation key = net.minecraft.world.entity.EntityType.getKey(mob.getType());
+        EligibleTypes known = eligibleTypes;
+        if (known.ids() != ids) eligibleTypes = known = new EligibleTypes(ids, new ConcurrentHashMap<>());
+        return known.answers().computeIfAbsent(mob.getType(), type -> isEligible(type, ids));
+    }
+
+    /** The answers for one version of the config list; reloading the config replaces the list. */
+    private record EligibleTypes(List<? extends String> ids, Map<net.minecraft.world.entity.EntityType<?>, Boolean> answers) {}
+
+    private static volatile EligibleTypes eligibleTypes = new EligibleTypes(null, Map.of());
+
+    private static boolean isEligible(net.minecraft.world.entity.EntityType<?> type, List<? extends String> ids) {
+        ResourceLocation key = net.minecraft.world.entity.EntityType.getKey(type);
         if (key == null) {
             return false;
         }
@@ -16566,14 +19320,95 @@ public final class LivingWallCoordinator {
         return false;
     }
 
-    public static boolean cancelStructuralKnockback(LivingEntity entity) {
-        if (!(entity instanceof Mob mob) || !isStructuralMember(mob)) return false;
+    @SubscribeEvent
+    public static void onLivingKnockBack(LivingKnockBackEvent event) {
+        if (!(event.getEntity() instanceof Mob mob) || !isStructuralMember(mob)) {
+            return;
+        }
+        event.setStrength(0.0F);
+        event.setRatioX(0.0D);
+        event.setRatioZ(0.0D);
         mob.setDeltaMovement(Vec3.ZERO);
-        return true;
     }
 
-    public static void onTerrainMutation(ServerLevel level, BlockPos pos) {
-        if (level != null && pos != null) markTerrainMutation(level, around(pos));
+    @SubscribeEvent
+    public static void onBlockBreak(BlockEvent.BreakEvent event) {
+        if (event.getLevel() instanceof ServerLevel level) markTerrainMutation(level, around(event.getPos()));
+    }
+
+    @SubscribeEvent
+    public static void onLivingDestroyBlock(LivingDestroyBlockEvent event) {
+        if (event == null || !(event.getEntity() instanceof Mob mob)
+                || !(mob.level() instanceof ServerLevel level)
+                || !isOccupiedThreatSupport(level, event.getPos())) return;
+        event.setCanceled(true);
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.BLOCK_BREAKING)) {
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] protected living bridge threat support from entity={} entityId={} pos={}",
+                    mob.getType(), mob.getUUID(), event.getPos());
+        }
+    }
+
+    private static boolean isOccupiedThreatSupport(ServerLevel level, BlockPos supportPos) {
+        PerLevelState state = state(level);
+        if (state == null || supportPos == null) return false;
+        for (Formation formation : state.formations.values()) {
+            if (formation == null || formation.collapsed || formation.phase == Phase.COLLAPSE
+                    || !isCanonicalLivingBridge(formation) || formation.request == null
+                    || formation.request.threatDestination() == null) continue;
+            BlockPos endpoint = formation.request.threatDestination();
+            if (supportPos.equals(endpoint.below())
+                    && isOccupiedThreatEndpoint(level, formation.request, endpoint)
+                    && isSafeLanding(level, endpoint)) return true;
+            if (isThreatEndpointEgressSupport(level, formation, supportPos, endpoint)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isThreatEndpointEgressSupport(ServerLevel level, Formation formation,
+                                                          BlockPos supportPos, BlockPos endpoint) {
+        if (formation == null || supportPos == null || endpoint == null
+                || formation.request == null || !isOccupiedThreatEndpoint(level, formation.request, endpoint)
+                || !isSafeLanding(level, endpoint)) return false;
+        int dx = Integer.compare(endpoint.getX(), formation.pivot.getX());
+        int dz = Integer.compare(endpoint.getZ(), formation.pivot.getZ());
+        if (dx == 0 && dz == 0) return false;
+        if (isProtectedEgressSupport(level, supportPos, endpoint.offset(dx, 0, dz))
+                || isProtectedEgressSupport(level, supportPos, endpoint.offset(dx, 1, dz))
+                || isProtectedEgressSupport(level, supportPos, endpoint.offset(dx, -1, dz))) return true;
+        if (dx != 0 && (isProtectedEgressSupport(level, supportPos, endpoint.offset(dx, 0, 0))
+                || isProtectedEgressSupport(level, supportPos, endpoint.offset(dx, 1, 0))
+                || isProtectedEgressSupport(level, supportPos, endpoint.offset(dx, -1, 0)))) return true;
+        if (dz != 0 && (isProtectedEgressSupport(level, supportPos, endpoint.offset(0, 0, dz))
+                || isProtectedEgressSupport(level, supportPos, endpoint.offset(0, 1, dz))
+                || isProtectedEgressSupport(level, supportPos, endpoint.offset(0, -1, dz)))) return true;
+        int latX = -dz;
+        int latZ = dx;
+        return isProtectedEgressSupport(level, supportPos, endpoint.offset(latX, 0, latZ))
+                || isProtectedEgressSupport(level, supportPos, endpoint.offset(-latX, 0, -latZ));
+    }
+
+    private static boolean isProtectedEgressSupport(ServerLevel level, BlockPos supportPos, BlockPos egress) {
+        return supportPos.equals(egress.below()) && isPassableEgress(level, egress);
+    }
+
+    @SubscribeEvent
+    public static void onNeighborNotify(BlockEvent.NeighborNotifyEvent event) {
+        if (event.getLevel() instanceof ServerLevel level) markTerrainMutation(level, around(event.getPos()));
+    }
+
+    @SubscribeEvent
+    public static void onPiston(PistonEvent.Post event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            markTerrainMutation(level, around(event.getPos()));
+            markTerrainMutation(level, around(event.getFaceOffsetPos()));
+        }
+    }
+
+    @SubscribeEvent
+    public static void onExplosion(ExplosionEvent.Detonate event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            for (BlockPos pos : event.getAffectedBlocks()) markTerrainMutation(level, around(pos));
+        }
     }
 
     private static boolean isStructuralMember(Mob mob) {
@@ -16589,14 +19424,16 @@ public final class LivingWallCoordinator {
     }
 
     private static Formation getFormation(Mob mob) {
-        if (mob == null || !(mob.level() instanceof ServerLevel level)) {
+        if (mob == null || LEVELS.isEmpty() || !(mob.level() instanceof ServerLevel level)) {
             return null;
         }
         PerLevelState state = LEVELS.get(level.dimension().location());
-        if (state == null) {
-            return null;
-        }
-        UUID id = state.mobOwners.get(mob.getUUID());
+        return getFormation(state, mob.getUUID());
+    }
+
+    private static Formation getFormation(PerLevelState state, UUID mobId) {
+        if (state == null || mobId == null || state.mobOwners.isEmpty()) return null;
+        UUID id = state.mobOwners.get(mobId);
         return id == null ? null : state.formations.get(id);
     }
 
@@ -16636,7 +19473,7 @@ public final class LivingWallCoordinator {
         releaseFormation(level, formation);
         clearConstructionIntent(state(level), formation.intentToken);
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_RECOVERY)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] Collapsed formation at {} because {}", formation.target, reason);
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] Collapsed formation at {} because {}", formation.target, reason);
         }
     }
 
@@ -16645,6 +19482,8 @@ public final class LivingWallCoordinator {
             return;
         }
         finishMotionDiagnostic(formation, level == null ? -1L : level.getGameTime(), "formation_release");
+        formation.mound.release();
+        if (level != null) formation.mound.posePillar(level, List.of(), Vec3.ZERO);
         Set<UUID> cleanupIds = new HashSet<>(formation.reserved);
         cleanupIds.addAll(formation.members);
         cleanupIds.addAll(formation.pendingBuilderIds);
@@ -16661,8 +19500,9 @@ public final class LivingWallCoordinator {
             if (mob != null && mob.isAlive() && !mob.isRemoved()) {
                 advanceControlledSafeRecovery(level, mob);
                 completeSafeRecoveryAtPersistedEndpoint(level, mob);
-                if (!formation.collapsed && mustPreserveDurableRouteOwner(level, mob)) {
+                if (mustPreserveDurableRouteOwner(level, mob)) {
                     holdDurableRouteOwner(mob);
+                    queueDurableRecovery(level, uuid);
                 } else {
                     Boolean original = formation.originalGravity.get(uuid);
                     mob.setNoGravity(original != null && !original);
@@ -16673,7 +19513,7 @@ public final class LivingWallCoordinator {
                     } else if (!mob.hasCustomName()) {
                         ((MobAccessor) mob).setPersistenceRequiredFlag(false);
                     }
-                    mob.noPhysics = false;
+                    mob.noPhysics = Boolean.TRUE.equals(formation.originalNoPhysics.get(uuid));
                     clearControlledMarker(mob, formation.id);
                     com.example.soundattract.component.LivingBridgeEntityData.get(mob).remove("livingBridgeSafeBaseRouteActive");
                     com.example.soundattract.component.LivingBridgeEntityData.get(mob).remove("livingBridgeControl");
@@ -16820,6 +19660,10 @@ public final class LivingWallCoordinator {
             Mob mob = getMob(level, id);
             if (formation == null) {
                 if (mob != null && mob.isAlive() && !mob.isRemoved()) {
+                    if (mustPreserveDurableRouteOwner(level, mob)) {
+                        holdDurableRouteOwner(mob);
+                        continue;
+                    }
                     mob.setNoGravity(false);
                     mob.noPhysics = false;
                     mob.setTarget(null);
@@ -16849,9 +19693,10 @@ public final class LivingWallCoordinator {
     }
 
     private static void recoverLoadedMarkers(ServerLevel level, long now) {
-        if (level == null || now % 40L != 0L) return;
+        if (level == null) return;
+        PerLevelState state = state(level);
         Set<UUID> visited = new HashSet<>();
-        int budget = 16;
+        int budget = state.durableRecoveryWorkRemaining;
         for (var player : level.players()) {
             if (budget <= 0) break;
             AABB area = player.getBoundingBox().inflate(RECRUITMENT_RADIUS);
@@ -16859,6 +19704,7 @@ public final class LivingWallCoordinator {
                     candidate -> com.example.soundattract.component.LivingBridgeEntityData.get(candidate).contains(CONTROL_TAG))) {
                 if (!visited.add(mob.getUUID())) continue;
                 recoverStaleControlledMob(level, mob, "periodic_scan");
+                state.durableRecoveryWorkRemaining--;
                 if (--budget <= 0) break;
             }
         }
@@ -16874,13 +19720,14 @@ public final class LivingWallCoordinator {
 
     private static void logFreezeCleanup(ServerLevel level, UUID id, String reason, Mob mob) {
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_RECOVERY)) {
-            SoundAttractMod.LOGGER.info("[LivingWallCoordinator] freeze_cleanup reason={} mob={} pos={} noGravity={} noPhysics={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] freeze_cleanup reason={} mob={} pos={} noGravity={} noPhysics={}",
                     reason, id, mob.position(), mob.isNoGravity(), mob.noPhysics);
         }
     }
 
-    public static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("soundattract")
+    @SubscribeEvent
+    public static void onRegisterCommands(RegisterCommandsEvent event) {
+        event.getDispatcher().register(Commands.literal("soundattract")
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.literal("recover_living_bridge")
                         .executes(context -> recoverLegacyFrozenMobs(context.getSource(), 16))
@@ -16914,38 +19761,43 @@ public final class LivingWallCoordinator {
         return restored;
     }
 
-    public static void onEntityJoinLevel(ServerLevel serverLevel, Entity entity) {
-        if (entity instanceof Mob mob) {
+    @SubscribeEvent
+    public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        if (event.getLevel() instanceof ServerLevel serverLevel && event.getEntity() instanceof Mob mob) {
             recoverStaleControlledMob(serverLevel, mob, "entity_join");
             ensureBridgeWorkGoal(mob);
         }
     }
 
-    public static void onLivingDeath(LivingEntity entity) {
-        if (!(entity instanceof Mob mob)
+    @SubscribeEvent
+    public static void onLivingDeath(LivingDeathEvent event) {
+        if (event == null || !(event.getEntity() instanceof Mob mob)
                 || !(mob.level() instanceof ServerLevel level) || level.getServer() == null
                 || !level.getServer().isSameThread()) return;
         clearLocalSafeBaseOwnership(level, mob);
         PerLevelState state = LEVELS.get(level.dimension().location());
         if (state == null) return;
+        clearDurableRecoveryState(state, mob.getUUID());
         List<Formation> formations;
         synchronized (state.formations) {
             formations = new ArrayList<>(state.formations.values());
         }
         for (Formation formation : formations) {
             if (formation.members.contains(mob.getUUID())) {
-                collapse(level, formation, "structural_member_death");
+                loseMember(level, formation, mob, "structural_member_death");
             }
         }
     }
 
-    public static void onEntityLeaveLevel(ServerLevel level, Entity entity) {
-        if (!(entity instanceof Mob mob)
-                || mob.getRemovalReason() != net.minecraft.world.entity.Entity.RemovalReason.DISCARDED
-                || level.getServer() == null
+    @SubscribeEvent
+    public static void onEntityLeaveLevel(EntityLeaveLevelEvent event) {
+        if (event == null || !(event.getEntity() instanceof Mob mob)
+                || !(event.getLevel() instanceof ServerLevel level) || level.getServer() == null
                 || !level.getServer().isSameThread()) return;
-        clearLocalSafeBaseOwnership(level, mob);
         PerLevelState state = LEVELS.get(level.dimension().location());
+        if (state != null) clearDurableRecoveryState(state, mob.getUUID());
+        if (mob.getRemovalReason() != net.minecraft.world.entity.Entity.RemovalReason.DISCARDED) return;
+        clearLocalSafeBaseOwnership(level, mob);
         if (state == null) return;
         List<Formation> formations;
         synchronized (state.formations) {
@@ -16953,7 +19805,7 @@ public final class LivingWallCoordinator {
         }
         for (Formation formation : formations) {
             if (formation.members.contains(mob.getUUID())) {
-                collapse(level, formation, "structural_member_discarded");
+                loseMember(level, formation, mob, "structural_member_discarded");
             }
         }
     }
@@ -16975,9 +19827,12 @@ public final class LivingWallCoordinator {
         com.example.soundattract.component.LivingBridgeEntityData.get(mob).remove("livingBridgeSafeBaseRouteActive");
     }
 
-    public static void onChunkUnload(ServerLevel level, ChunkPos chunk) {
+    @SubscribeEvent
+    public static void onChunkUnload(ChunkEvent.Unload event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) return;
         PerLevelState state = LEVELS.get(level.dimension().location());
         if (state == null) return;
+        ChunkPos chunk = event.getChunk().getPos();
         List<Formation> affected = new ArrayList<>();
         synchronized (state.formations) {
             Iterator<Map.Entry<UUID, Formation>> iterator = state.formations.entrySet().iterator();
@@ -17029,29 +19884,77 @@ public final class LivingWallCoordinator {
         return false;
     }
 
-    public static void onLevelUnload(ServerLevel serverLevel) {
-        clearLevel(serverLevel, "level_unload");
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel serverLevel) {
+            clearLevel(serverLevel, "level_unload");
+        }
     }
 
-    public static void onServerStopping(MinecraftServer server) {
-        if (server != null) {
-            for (ServerLevel level : server.getAllLevels()) {
+    @SubscribeEvent
+    public static void onServerStopping(com.example.soundattract.platform.event.server.ServerStoppingEvent event) {
+        if (event != null && event.getServer() != null) {
+            for (ServerLevel level : event.getServer().getAllLevels()) {
                 clearLevel(level, "server_stopping");
             }
         }
     }
 
-    public static void onServerStopped(MinecraftServer server) {
-        if (server != null) {
-            for (ServerLevel level : server.getAllLevels()) {
+    @SubscribeEvent
+    public static void onServerStopped(com.example.soundattract.platform.event.server.ServerStoppedEvent event) {
+        if (event != null && event.getServer() != null) {
+            for (ServerLevel level : event.getServer().getAllLevels()) {
                 clearLevel(level, "server_stopped");
             }
         }
         LEVELS.clear();
+        PillarMound.forgetAll();
     }
 
     private static void clearLevel(ServerLevel level) {
         clearLevel(level, "manual_clear");
+    }
+
+    private static void processDisabledLevel(ServerLevel level) {
+        if (level == null) return;
+        PerLevelState state = LEVELS.get(level.dimension().location());
+        if (state == null) return;
+        state.durableRecoveryWorkRemaining = DURABLE_RECOVERY_BUDGET_PER_TICK;
+        if (!state.disabledCleanupDone) {
+            List<Formation> formations;
+            synchronized (state.formations) {
+                formations = new ArrayList<>(state.formations.values());
+                state.formations.clear();
+            }
+            for (Formation formation : formations) {
+                formation.collapsed = true;
+                logLifecycleCleanup(level, "config_disabled", formation, null);
+                releaseFormation(level, formation);
+            }
+            state.leaderToFormations.clear();
+            state.serviceRing.clear();
+            state.targetScans.clear();
+            state.safeThreatRoutes.clear();
+            state.wallProfiles.clear();
+            state.terrainRejections.clear();
+            state.contentionCooldowns.clear();
+            state.mobOwners.clear();
+            state.footprintOwners.clear();
+            state.constructionIntents.clear();
+            state.rememberedThreats.clear();
+            state.basinEvacuations.clear();
+            state.basinFailures.clear();
+            state.admissionCompletions.clear();
+            state.admissionInFlight = false;
+            state.admissionGeneration++;
+            state.admissionBackoffUntil = Long.MAX_VALUE;
+            WallProfileScanner.clearCaches(level.dimension().location());
+            state.disabledCleanupDone = true;
+        }
+        processPendingDurableRecoveries(level, state);
+        if (state.pendingDurableRecoveries.isEmpty()) {
+            LEVELS.remove(level.dimension().location(), state);
+        }
     }
 
     private static void clearLevel(ServerLevel level, String reason) {
@@ -17075,6 +19978,7 @@ public final class LivingWallCoordinator {
         state.leaderToFormations.clear();
         state.serviceRing.clear();
         state.targetScans.clear();
+        state.safeThreatRoutes.clear();
         state.wallProfiles.clear();
         state.terrainRejections.clear();
         state.contentionCooldowns.clear();
@@ -17091,7 +19995,7 @@ public final class LivingWallCoordinator {
 
     private static void logLifecycleCleanup(ServerLevel level, String reason, Formation formation, ChunkPos chunk) {
         if (SoundAttractConfig.COMMON == null || !DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.LIVING_WALL_RECOVERY)) return;
-        SoundAttractMod.LOGGER.info("[LivingWallCoordinator] lifecycle_cleanup reason={} formation={} chunk={} members={} reserved={} phase={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingWallCoordinator] lifecycle_cleanup reason={} formation={} chunk={} members={} reserved={} phase={}",
                 reason, formation == null ? "none" : formation.id, chunk,
                 formation == null ? 0 : formation.members.size(),
                 formation == null ? 0 : formation.reserved.size(),

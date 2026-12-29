@@ -1,11 +1,9 @@
 package com.example.soundattract.integration.spoiled;
 
-import com.example.soundattract.ModChecker;
 import com.example.soundattract.event.AwarenessServerEvents;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -14,12 +12,10 @@ import net.minecraft.world.item.Items;
 
 /** Exercises the Spoiled Fabric integration using the exact stack tags written by Spoiled. */
 public final class SpoiledScentGameTests {
-    private static final String SPOIL_TIMER_TAG = "spoiled:SpoilTimer";
-    private static final String SPOIL_MAX_TIME_TAG = "spoiled:SpoilMaxTime";
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:spoiled_scent", timeoutTicks = 100)
     public void spoiledFoodProgressContributesToEffectivePlayerScent(GameTestHelper helper) {
-        if (!ModChecker.isLoaded("spoiled")) {
+        if (!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("spoiled")) {
             helper.fail("Spoiled integration profile is required for this test");
             return;
         }
@@ -72,11 +68,18 @@ public final class SpoiledScentGameTests {
 
     private static ItemStack spoiledStack(net.minecraft.world.item.Item item, int count, int timer, int maximum) {
         ItemStack stack = new ItemStack(item, count);
-        CompoundTag tag = new CompoundTag();
-        tag.putInt(SPOIL_TIMER_TAG, timer);
-        tag.putInt(SPOIL_MAX_TIME_TAG, maximum);
-        stack.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.of(tag));
+        try {
+            var timerType = Class.forName("com.mrbysco.spoiled.component.SpoilTimer");
+            setComponent(stack, timerType.getConstructor(int.class, int.class).newInstance(timer, maximum));
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
         return stack;
     }
-}
 
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void setComponent(ItemStack stack, Object value) {
+        stack.set((net.minecraft.core.component.DataComponentType) net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_TYPE
+                .get(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("spoiled", "spoil_timer")), value);
+    }
+}

@@ -24,7 +24,7 @@ import java.util.UUID;
 public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
     public static final MemoryModuleType<BlockPos> SCENT_TARGET = new MemoryModuleType<>(Optional.of(BlockPos.CODEC));
 
-    private static final SensorType<ScentSensor<?>> TYPE = new SensorType<>(ScentSensor::new);
+    public static final SensorType<ScentSensor<?>> TYPE = new SensorType<>(ScentSensor::new);
 
     private static final List<MemoryModuleType<?>> MEMORIES = ObjectArrayList.of(
         SCENT_TARGET,
@@ -67,11 +67,13 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
             return;
         }
 
-        ScentManager scentManager = ScentManager.getForLevel(level);
+        ScentManager scentManager = ScentManager.get(level).orElse(null);
         if (scentManager == null) return;
 
         ChunkPos chunkPos = entity.chunkPosition();
-        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos);
+        double radius = com.example.soundattract.scents.MobSmell.range(entity);
+        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos, radius).stream()
+                .filter(node -> node.getPosition().distanceToSqr(entity.position()) <= radius * radius).toList();
 
         if (nodes.isEmpty()) {
 
@@ -81,7 +83,7 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
         }
 
         long currentTime = level.getGameTime();
-        long maxDuration = SoundAttractConfig.COMMON.scentNodeDurationTicks.get();
+        long maxDuration = com.example.soundattract.scents.MobSmell.maxAge(entity);
         ScentNode bestNode = null;
 
         if (targetScentOwner == null) {
@@ -104,7 +106,7 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
         } else {
 
             bestNode = nodes.stream()
-                .filter(n -> n.getOwnerUUID().equals(targetScentOwner))
+                .filter(n -> java.util.Objects.equals(n.getOwnerUUID(), targetScentOwner))
                 .filter(n -> (currentTime - n.getTimestamp()) <= maxDuration)
                 .filter(n -> n.getTimestamp() > lastScentTime)
                 .min(Comparator.comparingLong(ScentNode::getTimestamp))
@@ -125,9 +127,7 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
 
 
 
-
             
-
 
         }
     }

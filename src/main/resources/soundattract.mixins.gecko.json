@@ -1,17 +1,14 @@
 {
-    "required": false,
-    "package": "com.example.soundattract.mixin.gecko",
-    "plugin": "com.example.soundattract.mixin.GeckoMixinPlugin",
-    "compatibilityLevel": "JAVA_17",
-    "mixins": [
-        "MixinGeoArmorRenderer",
-        "MixinGeoEntityRenderer"
-    ],
-    "client": [
-        "MixinGeoArmorRenderer",
-        "MixinGeoEntityRenderer"
-    ],
-    "injectors": {
-        "defaultRequire": 1
-    }
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.example.soundattract.mixin.gecko",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.example.soundattract.mixin.GeckoMixinPlugin",
+  "client": [
+    "MixinGeoArmorRenderer",
+    "MixinGeoEntityRenderer"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
 }

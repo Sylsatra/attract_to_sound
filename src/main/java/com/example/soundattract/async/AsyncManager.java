@@ -1,46 +1,57 @@
 package com.example.soundattract.async;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
+import com.example.soundattract.config.DebugLoggingConfig;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.quantified.bridge.QuantifiedOptionalBridge;
-import java.util.Queue;
+import java.util.HashSet;
+import java.util.PriorityQueue;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import net.minecraft.server.MinecraftServer;
-import net.fabricmc.loader.api.FabricLoader;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.ModList;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
+import com.example.soundattract.platform.event.server.ServerAboutToStartEvent;
+import com.example.soundattract.platform.event.server.ServerStoppedEvent;
+import com.example.soundattract.platform.event.tick.ServerTickEvent;
 
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class AsyncManager {
-
     public enum Priority {
         HIGH,
         LOW
     }
 
     private static final int MAIN_THREAD_QUEUE_CAPACITY = 4096;
-    private static final int FALLBACK_QUEUE_CAPACITY = 1024;
-    private static final Queue<Runnable> MAIN_THREAD_QUEUE = new ArrayBlockingQueue<>(MAIN_THREAD_QUEUE_CAPACITY);
-    private static final Object MAIN_THREAD_LIFECYCLE_LOCK = new Object();
-    private static final AtomicBoolean DRAIN_SCHEDULED = new AtomicBoolean(false);
-    private static volatile MinecraftServer serverRef;
+    private static final int DELAYED_QUEUE_CAPACITY = 4096;
+    private static final int MAX_PENDING_COMPUTE_FUTURES = 512;
+    private static final long MAX_DELAY_NANOS = Long.MAX_VALUE / 4;
+    private static final Object WORK_LIFECYCLE_LOCK = new Object();
+    private static final BlockingQueue<Runnable> MAIN_THREAD_QUEUE = new ArrayBlockingQueue<>(MAIN_THREAD_QUEUE_CAPACITY);
+    private static final PriorityQueue<DelayedTask<?>> DELAYED_TASKS = new PriorityQueue<>(
+            (left, right) -> Long.compare(left.dueNanos() - right.dueNanos(), 0L));
+    private static final Set<CompletableFuture<?>> PENDING_MAIN_FUTURES = new HashSet<>();
+    private static final Set<CompletableFuture<?>> PENDING_DELAYED_FUTURES = new HashSet<>();
+    private static final Set<CompletableFuture<?>> PENDING_COMPUTE_FUTURES = ConcurrentHashMap.newKeySet();
 
-    private static final ExecutorService FALLBACK_EXECUTOR = createFallbackExecutor();
-
-    private static final ScheduledExecutorService TIMER = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
-        newNamedDaemonFactory("SoundAttract-Timer"));
+    private static boolean acceptingWork = true;
+    private static MinecraftServer server;
+    private static ThreadPoolExecutor fallbackExecutor;
 
     private AsyncManager() {}
 
     public static boolean isQuantifiedAvailable() {
-        if (!FabricLoader.getInstance().isModLoaded("quantified")) return false;
+        if (!ModList.get().isLoaded("quantified")) return false;
         try {
             return SoundAttractConfig.COMMON.enableQuantifiedIntegration.get();
         } catch (Throwable ignored) {
@@ -48,31 +59,31 @@ public final class AsyncManager {
         }
     }
 
+    public static boolean canAcceptCompute() {
+        synchronized (WORK_LIFECYCLE_LOCK) {
+            return acceptingWork && PENDING_COMPUTE_FUTURES.size() < MAX_PENDING_COMPUTE_FUTURES;
+        }
+    }
+
     public static <T> CompletableFuture<T> submit(String taskName, Supplier<T> supplier, Priority priority, boolean threadSafe) {
-        if (supplier == null) {
-            return CompletableFuture.completedFuture(null);
-        }
-        if (isQuantifiedAvailable()) {
-            CompletableFuture<T> quantifiedFuture = QuantifiedOptionalBridge.trySubmitTask(
-                Soundattract.MOD_ID,
-                taskName,
-                supplier,
-                threadSafe,
-                priority == Priority.HIGH,
-                null,
-                taskName
-            );
-            if (quantifiedFuture != null) {
-                return quantifiedFuture;
+        if (supplier == null) return CompletableFuture.completedFuture(null);
+        synchronized (WORK_LIFECYCLE_LOCK) {
+            if (!acceptingWork) {
+                throw new RejectedExecutionException("SoundAttract server is stopped");
             }
-            Soundattract.LOGGER.debug("[AsyncManager] Quantified submit bridge unavailable or failed for '{}'", taskName);
-        }
-        try {
-            return CompletableFuture.supplyAsync(supplier, FALLBACK_EXECUTOR);
-        } catch (RejectedExecutionException rejected) {
-            CompletableFuture<T> failed = new CompletableFuture<>();
-            failed.completeExceptionally(rejected);
-            return failed;
+            if (PENDING_COMPUTE_FUTURES.size() >= MAX_PENDING_COMPUTE_FUTURES) {
+                throw new RejectedExecutionException("SoundAttract compute queue is full");
+            }
+
+            CompletableFuture<T> future = null;
+            if (isQuantifiedAvailable()) {
+                future = QuantifiedOptionalBridge.trySubmitTask(
+                        SoundAttractMod.MOD_ID, taskName, supplier, threadSafe, priority == Priority.HIGH, null, taskName);
+                if (future == null && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.WORKERS)) {
+                    SoundAttractMod.LOGGER.debug("[AsyncManager] Quantified submit bridge unavailable or failed for '{}'", taskName);
+                }
+            }
+            return trackCompute(future == null ? submitFallback(supplier) : future);
         }
     }
 
@@ -83,150 +94,241 @@ public final class AsyncManager {
         }, priority, threadSafe);
     }
 
-    public static <T> CompletableFuture<T> runLater(String taskName, Supplier<T> supplier, long delayMs, Priority priority, boolean threadSafe) {
-        CompletableFuture<T> future = new CompletableFuture<>();
-        long effectiveDelay = Math.max(0L, delayMs);
-        TIMER.schedule(() -> {
-            try {
-                submit(taskName, supplier, priority, threadSafe)
-                    .whenComplete((value, throwable) -> {
-                        if (throwable != null) {
-                            future.completeExceptionally(throwable);
-                        } else {
-                            future.complete(value);
-                        }
-                    });
-            } catch (Throwable t) {
-                future.completeExceptionally(t);
-            }
-        }, effectiveDelay, TimeUnit.MILLISECONDS);
+    private static <T> CompletableFuture<T> trackCompute(CompletableFuture<T> future) {
+        PENDING_COMPUTE_FUTURES.add(future);
+        future.whenComplete((value, error) -> PENDING_COMPUTE_FUTURES.remove(future));
         return future;
     }
 
-    public static void syncToMain(Runnable action) {
-        if (action == null) return;
-        if (!enqueueMainThreadAction(action)) {
-            Soundattract.LOGGER.warn("[AsyncManager] Main-thread queue is full; dropping a fire-and-forget action");
+    private static <T> CompletableFuture<T> submitFallback(Supplier<T> supplier) {
+        if (fallbackExecutor == null) {
+            int threads = Math.max(2, Integer.getInteger("soundattract.async.fallbackThreads",
+                    Math.max(2, Runtime.getRuntime().availableProcessors() / 2)));
+            AtomicInteger threadId = new AtomicInteger();
+            fallbackExecutor = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<>(MAX_PENDING_COMPUTE_FUTURES), runnable -> {
+                        Thread thread = new Thread(runnable, "SoundAttract-Async-" + threadId.incrementAndGet());
+                        thread.setDaemon(true);
+                        return thread;
+                    });
+        }
+        ThreadPoolExecutor executor = fallbackExecutor;
+        CompletableFuture<T> future = new CompletableFuture<>();
+        Runnable action = () -> {
+            if (future.isDone()) return;
+            try {
+                future.complete(supplier.get());
+            } catch (Throwable failure) {
+                future.completeExceptionally(failure);
+            }
+        };
+        executor.execute(action);
+        future.whenComplete((value, error) -> executor.remove(action));
+        return future;
+    }
+
+    public static <T> CompletableFuture<T> runLater(String taskName, Supplier<T> supplier, long delayMs, Priority priority,
+                                                    boolean threadSafe) {
+        if (supplier == null) return CompletableFuture.completedFuture(null);
+        synchronized (WORK_LIFECYCLE_LOCK) {
+            if (!acceptingWork) {
+                return CompletableFuture.failedFuture(new RejectedExecutionException("SoundAttract server is stopped"));
+            }
+            if (PENDING_DELAYED_FUTURES.size() >= DELAYED_QUEUE_CAPACITY) {
+                return CompletableFuture.failedFuture(new RejectedExecutionException("SoundAttract delayed queue is full"));
+            }
+            DelayedFuture<T> future = new DelayedFuture<>();
+            long delayNanos = Math.min(MAX_DELAY_NANOS, TimeUnit.MILLISECONDS.toNanos(Math.max(0L, delayMs)));
+            DelayedTask<T> task = new DelayedTask<>(System.nanoTime() + delayNanos, taskName, supplier, priority, threadSafe, future);
+            PENDING_DELAYED_FUTURES.add(future);
+            DELAYED_TASKS.offer(task);
+            future.whenComplete((value, error) -> {
+                synchronized (WORK_LIFECYCLE_LOCK) {
+                    PENDING_DELAYED_FUTURES.remove(future);
+                    if (!task.started) {
+                        DELAYED_TASKS.remove(task);
+                    }
+                }
+            });
+            return future;
         }
     }
 
-    private static boolean enqueueMainThreadAction(Runnable action) {
-        MinecraftServer server;
-        synchronized (MAIN_THREAD_LIFECYCLE_LOCK) {
-            server = serverRef;
-            if (server == null || !MAIN_THREAD_QUEUE.offer(action)) return false;
+    public static boolean syncToMain(Runnable action) {
+        if (action == null) return false;
+        synchronized (WORK_LIFECYCLE_LOCK) {
+            if (!acceptingWork) return false;
+            if (MAIN_THREAD_QUEUE.offer(action)) return true;
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.WORKERS)) {
+                SoundAttractMod.LOGGER.debug("[AsyncManager] Main-thread queue is full; dropping deferred action");
+            }
+            return false;
         }
-        if (server != null) {
-            scheduleBudgetedDrain(server);
-        }
-        return true;
     }
 
     public static <T> CompletableFuture<T> callOnMain(Supplier<T> supplier) {
-        MainThreadCall<T> call = new MainThreadCall<>(supplier);
-        if (!enqueueMainThreadAction(call)) {
-            call.reject(new RejectedExecutionException("SoundAttract main-thread queue is full"));
-        }
-        return call.future;
-    }
-
-    public static void onServerTick(MinecraftServer server) {
-        synchronized (MAIN_THREAD_LIFECYCLE_LOCK) {
-            serverRef = server;
-        }
-        if (MAIN_THREAD_QUEUE.isEmpty()) return;
-        drainBudgeted(server);
-    }
-
-    public static void onServerStopped() {
-        synchronized (MAIN_THREAD_LIFECYCLE_LOCK) {
-            serverRef = null;
-            DRAIN_SCHEDULED.set(false);
-            Runnable action;
-            while ((action = MAIN_THREAD_QUEUE.poll()) != null) {
-                if (action instanceof MainThreadCall<?> call) {
-                    call.reject(new RejectedExecutionException("SoundAttract server stopped"));
-                }
+        CompletableFuture<T> future = new CompletableFuture<>();
+        Runnable action = () -> {
+            if (future.isDone()) return;
+            try {
+                future.complete(supplier.get());
+            } catch (Throwable failure) {
+                future.completeExceptionally(failure);
             }
-        }
-    }
-
-    private static void scheduleBudgetedDrain(MinecraftServer server) {
-        if (server == null) return;
-        if (!DRAIN_SCHEDULED.compareAndSet(false, true)) return;
-        try {
-            server.execute(() -> {
-                DRAIN_SCHEDULED.set(false);
-                drainBudgeted(server);
-                if (!MAIN_THREAD_QUEUE.isEmpty()) {
-                    scheduleBudgetedDrain(server);
+        };
+        synchronized (WORK_LIFECYCLE_LOCK) {
+            if (!acceptingWork) {
+                return CompletableFuture.failedFuture(new RejectedExecutionException("SoundAttract server is stopped"));
+            }
+            PENDING_MAIN_FUTURES.add(future);
+            future.whenComplete((value, error) -> {
+                synchronized (WORK_LIFECYCLE_LOCK) {
+                    PENDING_MAIN_FUTURES.remove(future);
+                    if (future.isCancelled()) {
+                        MAIN_THREAD_QUEUE.remove(action);
+                    }
                 }
             });
-        } catch (Throwable ignored) {
-            DRAIN_SCHEDULED.set(false);
+            if (!MAIN_THREAD_QUEUE.offer(action)) {
+                future.completeExceptionally(new RejectedExecutionException("SoundAttract main-thread queue is full"));
+            }
+        }
+        return future;
+    }
+
+    @SubscribeEvent
+    public static void onServerAboutToStart(ServerAboutToStartEvent event) {
+        synchronized (WORK_LIFECYCLE_LOCK) {
+            server = event.getServer();
+            acceptingWork = true;
         }
     }
 
-    private static void drainBudgeted(MinecraftServer server) {
-        if (server == null) return;
-        if (MAIN_THREAD_QUEUE.isEmpty()) return;
-        final long budgetNs = TimeUnit.MICROSECONDS.toNanos(Long.getLong("soundattract.mainqueue.budget_us", 500L));
-        final int maxTasks = Math.max(1, Integer.getInteger("soundattract.mainqueue.max_tasks", 8));
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        Set<CompletableFuture<?>> mainFutures;
+        Set<CompletableFuture<?>> delayedFutures;
+        Set<CompletableFuture<?>> computeFutures;
+        ThreadPoolExecutor executor;
+        synchronized (WORK_LIFECYCLE_LOCK) {
+            if (server != null && server != event.getServer()) return;
+            acceptingWork = false;
+            server = null;
+            MAIN_THREAD_QUEUE.clear();
+            DELAYED_TASKS.clear();
+            mainFutures = Set.copyOf(PENDING_MAIN_FUTURES);
+            delayedFutures = Set.copyOf(PENDING_DELAYED_FUTURES);
+            computeFutures = Set.copyOf(PENDING_COMPUTE_FUTURES);
+            PENDING_MAIN_FUTURES.clear();
+            PENDING_DELAYED_FUTURES.clear();
+            PENDING_COMPUTE_FUTURES.clear();
+            executor = fallbackExecutor;
+            fallbackExecutor = null;
+        }
+        RejectedExecutionException stopped = new RejectedExecutionException("SoundAttract server stopped");
+        mainFutures.forEach(future -> future.completeExceptionally(stopped));
+        delayedFutures.forEach(future -> future.completeExceptionally(stopped));
+        computeFutures.forEach(future -> future.cancel(false));
+        if (executor != null) {
+            executor.shutdownNow();
+        }
+    }
 
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        synchronized (WORK_LIFECYCLE_LOCK) {
+            if (server != event.getServer() || !acceptingWork) return;
+        }
+        processDelayedTasks();
+        drainBudgeted();
+    }
+
+    private static void processDelayedTasks() {
+        long now = System.nanoTime();
+        for (int processed = 0; processed < DELAYED_QUEUE_CAPACITY; processed++) {
+            DelayedTask<?> task;
+            synchronized (WORK_LIFECYCLE_LOCK) {
+                task = DELAYED_TASKS.peek();
+                if (task == null || now - task.dueNanos() < 0) return;
+                DELAYED_TASKS.remove();
+                task.started = true;
+            }
+            task.start();
+        }
+    }
+
+    private static void drainBudgeted() {
+        if (MAIN_THREAD_QUEUE.isEmpty()) return;
+        long budgetNs = TimeUnit.MICROSECONDS.toNanos(Long.getLong("soundattract.mainqueue.budget_us", 500L));
+        int maxTasks = Math.max(1, Integer.getInteger("soundattract.mainqueue.max_tasks", 8));
         long start = System.nanoTime();
-        int ran = 0;
-        Runnable action;
-        while (ran < maxTasks && (action = MAIN_THREAD_QUEUE.poll()) != null) {
+        for (int ran = 0; ran < maxTasks; ran++) {
+            Runnable action = MAIN_THREAD_QUEUE.poll();
+            if (action == null) return;
             try {
                 action.run();
-            } catch (Throwable t) {
-                Soundattract.LOGGER.error("[AsyncManager] Main thread action failed", t);
+            } catch (Throwable failure) {
+                SoundAttractMod.LOGGER.error("[AsyncManager] Main thread action failed", failure);
             }
-            ran++;
-            if ((System.nanoTime() - start) >= budgetNs) {
-                break;
-            }
+            if (System.nanoTime() - start >= budgetNs) return;
         }
     }
 
-    private static ThreadFactory newNamedDaemonFactory(String prefix) {
-        AtomicInteger idx = new AtomicInteger(1);
-        return runnable -> {
-            Thread thread = new Thread(runnable);
-            thread.setName(prefix + "-" + idx.getAndIncrement());
-            thread.setDaemon(true);
-            return thread;
-        };
-    }
+    private static final class DelayedFuture<T> extends CompletableFuture<T> {
+        private final AtomicReference<CompletableFuture<T>> compute = new AtomicReference<>();
 
-    private static ExecutorService createFallbackExecutor() {
-        int requested = Integer.getInteger("soundattract.async.fallbackThreads",
-                Math.max(2, Runtime.getRuntime().availableProcessors() / 2));
-        int threads = Math.max(2, Math.min(32, requested));
-        return new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(FALLBACK_QUEUE_CAPACITY),
-                newNamedDaemonFactory("SoundAttract-Async"), new ThreadPoolExecutor.AbortPolicy());
-    }
-
-    private static final class MainThreadCall<T> implements Runnable {
-        private final Supplier<T> supplier;
-        private final CompletableFuture<T> future = new CompletableFuture<>();
-
-        private MainThreadCall(Supplier<T> supplier) {
-            this.supplier = supplier;
+        private void setCompute(CompletableFuture<T> task) {
+            compute.set(task);
+            if (isDone()) task.cancel(false);
         }
 
         @Override
-        public void run() {
-            try {
-                future.complete(supplier.get());
-            } catch (Throwable throwable) {
-                future.completeExceptionally(throwable);
-            }
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            if (!super.cancel(mayInterruptIfRunning)) return false;
+            CompletableFuture<T> task = compute.get();
+            if (task != null) task.cancel(mayInterruptIfRunning);
+            return true;
+        }
+    }
+
+    private static final class DelayedTask<T> {
+        private final long dueNanos;
+        private final String taskName;
+        private final Supplier<T> supplier;
+        private final Priority priority;
+        private final boolean threadSafe;
+        private final DelayedFuture<T> future;
+        private boolean started;
+
+        private DelayedTask(long dueNanos, String taskName, Supplier<T> supplier, Priority priority,
+                            boolean threadSafe, DelayedFuture<T> future) {
+            this.dueNanos = dueNanos;
+            this.taskName = taskName;
+            this.supplier = supplier;
+            this.priority = priority;
+            this.threadSafe = threadSafe;
+            this.future = future;
         }
 
-        private void reject(Throwable throwable) {
-            future.completeExceptionally(throwable);
+        private long dueNanos() {
+            return dueNanos;
+        }
+
+        private void start() {
+            if (future.isDone()) return;
+            try {
+                CompletableFuture<T> task = submit(taskName, supplier, priority, threadSafe);
+                future.setCompute(task);
+                task.whenComplete((value, error) -> {
+                    if (error != null) {
+                        future.completeExceptionally(error);
+                    } else {
+                        future.complete(value);
+                    }
+                });
+            } catch (Throwable failure) {
+                future.completeExceptionally(failure);
+            }
         }
     }
 }

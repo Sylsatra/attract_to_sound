@@ -1,6 +1,6 @@
 package com.example.soundattract.client;
 
-import com.example.soundattract.SoundAttractClient;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.DebugLoggingConfig;
 import com.example.soundattract.network.AwarenessSnapshotMessage;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -44,7 +44,8 @@ public final class AwarenessClientState {
         applyAt(message, System.currentTimeMillis());
     }
 
-    static synchronized void applyAt(AwarenessSnapshotMessage message, long now) {
+    /** Applies a snapshot at a supplied clock time so alert reconciliation can be tested deterministically. */
+    public static synchronized void applyAt(AwarenessSnapshotMessage message, long now) {
         if (message == null || message.alerts() == null) return;
         visibility = message.visibility();
         noise = message.noise();
@@ -56,44 +57,54 @@ public final class AwarenessClientState {
         for (AwarenessSnapshotMessage.Alert alert : message.alerts()) {
             if (alert == null || alert.mobId() == null) continue;
             received.add(alert.mobId());
-            if (alert.type() == 2) {
-                detectedEntityIds.add(alert.entityId());
-            }
+            if (alert.type() == 2) detectedEntityIds.add(alert.entityId());
             MobAlert previous = ALERTS.getIfPresent(alert.mobId());
-            boolean sameAnimation = previous != null && previous.type() == alert.type()
+            boolean sameEvent = previous != null && previous.type() == alert.type()
                     && previous.triggerId() == alert.triggerId();
-            long startedAt = sameAnimation ? previous.startedAt() : lastUpdate;
-            ALERTS.put(alert.mobId(), new MobAlert(alert.entityId(), alert.type(), alert.color(), alert.progress(), startedAt, lastUpdate, alert.triggerId()));
+            if (!sameEvent && alert.type() == 2
+                    && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
+                        "[MobAlertDebug] Detected alert animation started: entityId={}, previousType={}, previousTriggerId={}, triggerId={}, at={}",
+                        alert.entityId(), previous == null ? -1 : previous.type(),
+                        previous == null ? 0L : previous.triggerId(), alert.triggerId(), now);
+            }
+            if (!sameEvent && alert.type() == 3
+                    && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
+                        "[MobAlertDebug] Near-miss alert started: entityId={}, previousType={}, previousTriggerId={}, triggerId={}, at={}",
+                        alert.entityId(), previous == null ? -1 : previous.type(),
+                        previous == null ? 0L : previous.triggerId(), alert.triggerId(), now);
+            }
+            long startedAt = sameEvent ? previous.startedAt() : lastUpdate;
+            ALERTS.put(alert.mobId(), new MobAlert(alert.entityId(), alert.type(), alert.color(), alert.progress(),
+                    startedAt, lastUpdate, alert.triggerId()));
         }
         ALERTS.asMap().entrySet().removeIf(entry -> !received.contains(entry.getKey())
-                && !shouldRetainMissingAlert(entry.getValue().lastSeenAt(), lastUpdate));
+                && now - entry.getValue().lastSeenAt() > MISSING_ALERT_GRACE_MS);
         refreshAlertSnapshot();
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)
                 && !lastDetectedSnapshotEntityIds.equals(detectedEntityIds)) {
             lastDetectedSnapshotEntityIds = Set.copyOf(detectedEntityIds);
-            String detectedEntities = detectedEntityIds.stream().sorted()
-                    .map(String::valueOf)
+            String entityIds = detectedEntityIds.stream().sorted().map(String::valueOf)
                     .collect(java.util.stream.Collectors.joining(","));
-            SoundAttractClient.LOGGER.info(
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
                     "[MobAlertDebug] Detected snapshot changed: count={}, entityIds={}, retainedClientAlerts={}",
-                    detectedEntityIds.size(), detectedEntities, ALERTS.asMap().size());
+                    detectedEntityIds.size(), entityIds, ALERTS.asMap().size());
         }
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)
-                && now - lastAlertDiagnosticAt >= 2500L) {
-            lastAlertDiagnosticAt = now;
-            long detectedCount = message.alerts().stream().filter(alert -> alert != null && alert.type() == 2).count();
-            String detectedEntities = message.alerts().stream()
-                    .filter(alert -> alert != null && alert.type() == 2)
+                && lastUpdate - lastAlertDiagnosticAt >= 2500L) {
+            lastAlertDiagnosticAt = lastUpdate;
+            long detectedCount = message.alerts().stream()
+                    .filter(alert -> alert != null && alert.type() == 2).count();
+            String entityIds = message.alerts().stream().filter(alert -> alert != null && alert.type() == 2)
                     .map(alert -> Integer.toString(alert.entityId()))
                     .collect(java.util.stream.Collectors.joining(","));
-            SoundAttractClient.LOGGER.info(
-                    "[MobAlertDebug] Snapshot received: total={}, detected={}, detectedEntityIds={}, retainedClientAlerts={}",
-                    message.alerts().size(), detectedCount, detectedEntities, ALERTS.asMap().size());
+            long nearMissCount = message.alerts().stream()
+                    .filter(alert -> alert != null && alert.type() == 3).count();
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.STEALTH_DETECTION, 
+                    "[MobAlertDebug] Snapshot received: total={}, detected={}, nearMiss={}, detectedEntityIds={}, retainedClientAlerts={}",
+                    message.alerts().size(), detectedCount, nearMissCount, entityIds, ALERTS.asMap().size());
         }
-    }
-
-    static boolean shouldRetainMissingAlert(long lastSeenAt, long now) {
-        return now - lastSeenAt <= MISSING_ALERT_GRACE_MS;
     }
 
     public static synchronized float visibility() {
@@ -130,11 +141,8 @@ public final class AwarenessClientState {
 
     public static synchronized Set<Map.Entry<UUID, MobAlert>> alerts() {
         ALERTS.cleanUp();
-
-
-        if (alertSnapshot.size() != ALERTS.asMap().size()) {
-            refreshAlertSnapshot();
-        }
+        // The cache reports removals from another thread, which may not have run yet.
+        if (alertSnapshot.size() != ALERTS.asMap().size()) refreshAlertSnapshot();
         return alertSnapshot;
     }
 

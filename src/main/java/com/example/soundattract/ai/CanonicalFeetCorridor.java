@@ -51,7 +51,8 @@ final class CanonicalFeetCorridor {
     private final List<WallProfileScanner.CollisionKind> hazardKinds;
     private final List<Long> sourceRayIds;
     private final List<BlockPos> centerlineCells;
-    private final String corridorId;
+    /** Hashing the whole corridor is costly and most corridors are thrown away unread, so it waits until asked for. */
+    private String corridorId;
     private final int crossingStartIndex;
     private final int landingIndex;
     private final int egressIndex;
@@ -59,7 +60,7 @@ final class CanonicalFeetCorridor {
     private final Envelope bodyEnvelope;
     private final Envelope supportEnvelope;
     private final Envelope hazardEnvelope;
-    private final ValidatedContinuation continuation;
+    private ValidatedContinuation continuation;
     private final long requestRevision;
 
     static record HazardWitness(BlockPos cell, WallProfileScanner.CollisionKind kind) {
@@ -109,12 +110,6 @@ final class CanonicalFeetCorridor {
         this.supportEnvelope = new Envelope(List.of(this.takeoffFeet, this.bridgeLandingFeet, this.egressFeet));
         this.hazardEnvelope = new Envelope(this.hazardCells);
         this.requestRevision = 0L;
-        String identity = identityPayload();
-        this.corridorId = sha256Hex(identity);
-        this.continuation = new ValidatedContinuation(this.scenario, this.egressFeet,
-                this.bridgeLandingFeet, progress(this.takeoffFeet, this.egressFeet, this.tacticalGoal),
-                sha256Hex(Objects.toString(this.egressFeet) + "|" + Objects.toString(this.bridgeLandingFeet)),
-                this.corridorId, this.requestRevision);
     }
 
     CanonicalFeetCorridor withCenterline(List<BlockPos> executableCenterline) {
@@ -149,6 +144,7 @@ final class CanonicalFeetCorridor {
     }
 
     String corridorId() {
+        if (corridorId == null) corridorId = sha256Hex(identityPayload());
         return corridorId;
     }
 
@@ -210,7 +206,15 @@ final class CanonicalFeetCorridor {
     Envelope bodyEnvelope() { return bodyEnvelope; }
     Envelope supportEnvelope() { return supportEnvelope; }
     Envelope hazardEnvelope() { return hazardEnvelope; }
-    ValidatedContinuation continuation() { return continuation; }
+    ValidatedContinuation continuation() {
+        if (continuation == null) {
+            continuation = new ValidatedContinuation(scenario, egressFeet, bridgeLandingFeet,
+                    progress(takeoffFeet, egressFeet, tacticalGoal),
+                    sha256Hex(Objects.toString(egressFeet) + "|" + Objects.toString(bridgeLandingFeet)),
+                    corridorId(), requestRevision);
+        }
+        return continuation;
+    }
     long requestRevision() { return requestRevision; }
 
     int phaseStartIndex(MovementPhase phase) {
@@ -245,11 +249,20 @@ final class CanonicalFeetCorridor {
     }
 
     private String identityPayload() {
-        return Objects.toString(dimension) + "|" + scenario + "|" + Objects.toString(pivot) + "|"
-                + Objects.toString(tacticalGoal) + "|" + Objects.toString(takeoffFeet) + "|"
-                + Objects.toString(bridgeLandingFeet) + "|"
-                + Objects.toString(egressFeet) + "|" + Objects.toString(obstacleContactCell) + "|"
-                + hazardWitnesses + "|" + sourceRayIds + "|" + centerlineCells;
+        StringBuilder payload = new StringBuilder(256).append(dimension).append('|').append(scenario);
+        for (BlockPos cell : new BlockPos[] {pivot, tacticalGoal, takeoffFeet, bridgeLandingFeet, egressFeet, obstacleContactCell}) {
+            appendCell(payload.append('|'), cell);
+        }
+        payload.append('|');
+        for (HazardWitness witness : hazardWitnesses) appendCell(payload, witness.cell()).append(witness.kind()).append(';');
+        payload.append('|').append(sourceRayIds).append('|');
+        for (BlockPos cell : centerlineCells) appendCell(payload, cell).append(';');
+        return payload.toString();
+    }
+
+    private static StringBuilder appendCell(StringBuilder payload, BlockPos cell) {
+        return cell == null ? payload.append("null")
+                : payload.append(cell.getX()).append(',').append(cell.getY()).append(',').append(cell.getZ());
     }
 
     private static BlockPos immutable(BlockPos pos) {

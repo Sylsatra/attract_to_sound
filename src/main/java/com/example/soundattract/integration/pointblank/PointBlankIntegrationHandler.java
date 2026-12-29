@@ -1,10 +1,8 @@
 package com.example.soundattract.integration.pointblank;
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 public class PointBlankIntegrationHandler {
     public static void register() {
 
-
-
-        Soundattract.LOGGER.info("[SoundAttract] Point Blank integration is handled via Mixins.");
+        SoundAttractMod.LOGGER.info("[SoundAttract] Point Blank integration is handled via Mixins.");
     }
 }

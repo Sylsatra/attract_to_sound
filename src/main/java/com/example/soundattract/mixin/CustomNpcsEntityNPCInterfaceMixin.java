@@ -1,26 +1,22 @@
 package com.example.soundattract.mixin;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.ai.AttractionGoal;
 import com.example.soundattract.ai.FollowerEdgeRelayGoal;
 import com.example.soundattract.ai.LeaderAttractionGoal;
 import com.example.soundattract.ai.FollowLeaderGoal;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.event.SoundAttractionEvents;
-import com.example.soundattract.integration.customnpcs.GoalWrappingHelper;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
-import net.minecraft.world.entity.ai.goal.GoalSelector;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import net.minecraft.world.effect.MobEffects;
 
 import java.util.Set;
 
@@ -29,8 +25,8 @@ import java.util.Set;
 public abstract class CustomNpcsEntityNPCInterfaceMixin {
 
     @Inject(method = "isInvisible()Z", at = @At("RETURN"), cancellable = true, remap = false)
-    private void soundattract$includeVanillaInvisibility(CallbackInfoReturnable<Boolean> cir) {
-        if (((net.minecraft.world.entity.LivingEntity) (Object) this).hasEffect(MobEffects.INVISIBILITY)) {
+    private void soundattract$includeVanillaInvisibility(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (((net.minecraft.world.entity.LivingEntity) (Object) this).hasEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY)) {
             cir.setReturnValue(true);
         }
     }
@@ -52,8 +48,8 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
             return;
         }
 
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[CustomNPCs] updateTasks called for {}, checking goals", mob.getName().getString());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] updateTasks called for {}, checking goals", mob.getName().getString());
         }
 
         Set<EntityType<?>> blacklisted = SoundAttractionEvents.getCachedBlacklistedEntityTypes();
@@ -62,29 +58,28 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
         }
 
         if (!SoundAttractionEvents.isCustomNpcsMob(mob)) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[CustomNPCs] {} is not detected as CustomNPCs mob", mob.getName().getString());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] {} is not detected as CustomNPCs mob", mob.getName().getString());
             }
             return;
         }
 
-        GoalSelector goalSelector = ((MobAccessor) mob).getGoalSelector();
-        if (goalSelector == null) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[CustomNPCs] {} has null goalSelector (MobAccessor failed)", mob.getName().getString());
+        if (mob.goalSelector == null) {
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] {} has null goalSelector", mob.getName().getString());
             }
             return;
         }
 
         double moveSpeed = SoundAttractConfig.COMMON.mobMoveSpeed.get();
 
-        boolean hasAttractionGoal = goalSelector.getAvailableGoals().stream()
+        boolean hasAttractionGoal = mob.goalSelector.getAvailableGoals().stream()
                 .anyMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof AttractionGoal);
-        boolean hasLeaderAttractionGoal = goalSelector.getAvailableGoals().stream()
+        boolean hasLeaderAttractionGoal = mob.goalSelector.getAvailableGoals().stream()
                 .anyMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof LeaderAttractionGoal);
-        boolean hasFollowerEdgeRelayGoal = goalSelector.getAvailableGoals().stream()
+        boolean hasFollowerEdgeRelayGoal = mob.goalSelector.getAvailableGoals().stream()
                 .anyMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof FollowerEdgeRelayGoal);
-        boolean hasFollowLeaderGoal = goalSelector.getAvailableGoals().stream()
+        boolean hasFollowLeaderGoal = mob.goalSelector.getAvailableGoals().stream()
                 .anyMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof FollowLeaderGoal);
 
         boolean smartEdge = SoundAttractConfig.COMMON.edgeMobSmartBehavior.get();
@@ -92,20 +87,20 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
 
         if (smartEdge) {
             if (!hasFollowerEdgeRelayGoal) {
-                goalSelector.addGoal(attractionPriority, new FollowerEdgeRelayGoal(mob, moveSpeed));
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    com.example.soundattract.Soundattract.LOGGER.info("[CustomNPCs] Re-added FollowerEdgeRelayGoal to {}", mob.getName().getString());
+                mob.goalSelector.addGoal(attractionPriority, new FollowerEdgeRelayGoal(mob, moveSpeed));
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added FollowerEdgeRelayGoal to {}", mob.getName().getString());
                 }
             }
             if (!hasLeaderAttractionGoal) {
-                goalSelector.addGoal(attractionPriority + 1, new LeaderAttractionGoal(mob, moveSpeed));
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    com.example.soundattract.Soundattract.LOGGER.info("[CustomNPCs] Re-added LeaderAttractionGoal to {}", mob.getName().getString());
+                mob.goalSelector.addGoal(attractionPriority + 1, new LeaderAttractionGoal(mob, moveSpeed));
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added LeaderAttractionGoal to {}", mob.getName().getString());
                 }
             }
         } else {
             if (!hasAttractionGoal) {
-                goalSelector.addGoal(attractionPriority, new AttractionGoal(mob, moveSpeed) {
+                mob.goalSelector.addGoal(attractionPriority, new AttractionGoal(mob, moveSpeed) {
                     @Override
                     public boolean canUse() {
                         return (mob.getTarget() == null || !mob.getTarget().isAlive()) && super.canUse();
@@ -116,24 +111,24 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
                         return (mob.getTarget() == null || !mob.getTarget().isAlive()) && super.canContinueToUse();
                     }
                 });
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    com.example.soundattract.Soundattract.LOGGER.info("[CustomNPCs] Re-added AttractionGoal to {}", mob.getName().getString());
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Re-added AttractionGoal to {}", mob.getName().getString());
                 }
             }
         }
 
         if (!hasFollowLeaderGoal) {
-            goalSelector.addGoal(attractionPriority + 2, new FollowLeaderGoal(mob, moveSpeed));
+            mob.goalSelector.addGoal(attractionPriority + 2, new FollowLeaderGoal(mob, moveSpeed));
         }
 
-        GoalWrappingHelper.wrapCustomNpcsGoals(mob, goalSelector);
+        com.example.soundattract.integration.customnpcs.GoalWrappingHelper.wrapCustomNpcsGoals(mob, mob.goalSelector);
     }
 
     @Inject(method = "readSpawnData(Lnet/minecraft/nbt/CompoundTag;)V", at = @At("TAIL"))
     private void soundattract$onReadSpawnData(CallbackInfo ci) {
         if (SoundAttractConfig.COMMON == null || !SoundAttractConfig.COMMON.enableCustomNpcsIntegration.get()) {
-            if (SoundAttractConfig.COMMON != null && SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[CustomNPCs] Integration disabled, skipping readSpawnData");
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Integration disabled, skipping readSpawnData");
             }
             return;
         }
@@ -149,21 +144,21 @@ public abstract class CustomNpcsEntityNPCInterfaceMixin {
             return;
         }
 
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[CustomNPCs] readSpawnData called for {}, checking if CustomNPCs", mob.getName().getString());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] readSpawnData called for {}, checking if CustomNPCs", mob.getName().getString());
         }
 
         if (!SoundAttractionEvents.isCustomNpcsMob(mob)) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[CustomNPCs] {} is not detected as CustomNPCs mob", mob.getName().getString());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] {} is not detected as CustomNPCs mob", mob.getName().getString());
             }
             return;
         }
 
         SoundAttractionEvents.invalidateCachedEntityTypes();
 
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[CustomNPCs] Spawn data read for {}, forcing goal registration", mob.getName().getString());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Spawn data read for {}, forcing goal registration", mob.getName().getString());
         }
 
         soundattract$afterUpdateTasks(ci);

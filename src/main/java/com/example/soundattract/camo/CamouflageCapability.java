@@ -4,30 +4,31 @@ import com.example.soundattract.config.separate.StealthConfig;
 import com.example.soundattract.util.CamoUtil;
 import com.example.soundattract.event.StealthDetectionEvents;
 import com.example.soundattract.network.CamoSyncMessage;
-import com.example.soundattract.network.SoundAttractNetwork;
-import org.ladysnake.cca.api.v3.component.Component;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Snowball;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.resources.ResourceLocation;
+import com.example.soundattract.platform.network.PacketDistributor;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-public class CamouflageCapability implements Component {
-
+public class CamouflageCapability implements org.ladysnake.cca.api.v3.component.Component {
     private final List<CamoLayer> layers = new CopyOnWriteArrayList<>();
+
+    public CamouflageCapability() {
+    }
 
     public void addLayer(LivingEntity entity, CamoLayer layer) {
         if (!StealthConfig.ENABLE_LAYERED_CAMOUFLAGE.get()) {
@@ -41,38 +42,16 @@ public class CamouflageCapability implements Component {
         sync(entity);
     }
 
-    public static Optional<CamouflageCapability> getCapability(LivingEntity entity) {
-        if (entity == null) return Optional.empty();
-        return com.example.soundattract.component.ModComponents.CAMOUFLAGE.maybeGet(entity);
-    }
-
-    public static void removeCapability(LivingEntity entity) {
-        getCapability(entity).ifPresent(cap -> cap.setLayers(java.util.Collections.emptyList()));
-    }
-
-    public static void removeCamouflage(net.minecraft.world.entity.Entity entity) {
-        if (entity instanceof LivingEntity living) {
-            removeCapability(living);
-        }
-    }
-
     public void sync(LivingEntity entity) {
         if (entity.level().isClientSide) return;
         CamoSyncMessage msg = new CamoSyncMessage(entity.getId(), new ArrayList<>(layers));
-        SoundAttractNetwork.sendToTrackingAndSelf(entity, msg);
+        PacketDistributor.sendToPlayersTrackingEntityAndSelf(entity, msg);
     }
 
-    /**
-     * Returns an unmodifiable view of the layers.
-     * Use {@link #setLayers(List)} for bulk mutation.
-     */
     public List<CamoLayer> getLayers() {
-        return Collections.unmodifiableList(layers);
+        return java.util.Collections.unmodifiableList(layers);
     }
 
-    /**
-     * Replaces all layers atomically. Used by network sync.
-     */
     public void setLayers(List<CamoLayer> newLayers) {
         layers.clear();
         layers.addAll(newLayers);
@@ -232,6 +211,54 @@ public class CamouflageCapability implements Component {
         sync(entity);
     }
 
+    public void applyCamoWash(LivingEntity entity, float skinRemovalFraction, float armorRemovalFraction, boolean totalSplash) {
+        if (entity == null) return;
+        float skinFactor = 1.0f - Math.max(0.0f, Math.min(1.0f, skinRemovalFraction));
+        float armorFactor = 1.0f - Math.max(0.0f, Math.min(1.0f, armorRemovalFraction));
+        if (skinFactor >= 1.0f && armorFactor >= 1.0f) {
+            return;
+        }
+
+        boolean headEmpty = entity.getItemBySlot(EquipmentSlot.HEAD).isEmpty();
+        boolean chestEmpty = entity.getItemBySlot(EquipmentSlot.CHEST).isEmpty();
+        boolean legsEmpty = entity.getItemBySlot(EquipmentSlot.LEGS).isEmpty();
+        boolean feetEmpty = entity.getItemBySlot(EquipmentSlot.FEET).isEmpty();
+
+        boolean washUpper = totalSplash || ((headEmpty || chestEmpty) && (CamoUtil.isSlotSubmerged(entity, EquipmentSlot.HEAD) || CamoUtil.isSlotSubmerged(entity, EquipmentSlot.CHEST)));
+        boolean washLower = totalSplash || ((legsEmpty || feetEmpty) && (CamoUtil.isSlotSubmerged(entity, EquipmentSlot.LEGS) || CamoUtil.isSlotSubmerged(entity, EquipmentSlot.FEET)));
+        boolean changed = false;
+
+        if (armorFactor < 1.0f) {
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR && (totalSplash || CamoUtil.isSlotSubmerged(entity, slot))) {
+                    changed |= CamoUtil.washStack(entity.getItemBySlot(slot), armorFactor);
+                }
+            }
+        }
+
+        if (skinFactor < 1.0f && (washUpper || washLower)) {
+            List<CamoLayer> next = new ArrayList<>();
+            for (CamoLayer layer : layers) {
+                float upper = washUpper ? layer.upperDurability() * skinFactor : layer.upperDurability();
+                float lower = washLower ? layer.lowerDurability() * skinFactor : layer.lowerDurability();
+                if (upper > 0.01f || lower > 0.01f) {
+                    next.add(new CamoLayer(layer.color(), layer.category(), upper, lower, layer.blocksScent(), layer.appliedTick(), layer.seed(), layer.erosion(), layer.humidity(), layer.temperature()));
+                }
+                if (upper != layer.upperDurability() || lower != layer.lowerDurability()) {
+                    changed = true;
+                }
+            }
+            if (changed) {
+                layers.clear();
+                layers.addAll(next);
+            }
+        }
+
+        if (changed) {
+            sync(entity);
+        }
+    }
+
     public void tickDegradation(LivingEntity entity, Level level, StealthDetectionEvents.StealthPerfTier tier) {
         int interval = getCamoTickInterval(tier);
         
@@ -309,8 +336,8 @@ public class CamouflageCapability implements Component {
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
                 ItemStack armorStack = entity.getItemBySlot(slot);
-                if (!armorStack.isEmpty() && armorStack.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)) {
-                    net.minecraft.nbt.CompoundTag tag = armorStack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY).copyTag();
+                if (!armorStack.isEmpty() && com.example.soundattract.util.CamoUtil.hasCustomTag(armorStack)) {
+                    net.minecraft.nbt.CompoundTag tag = com.example.soundattract.util.CamoUtil.getCustomTag(armorStack);
                     boolean armorChanged = false;
 
                     boolean slotSubmerged = CamoUtil.isSlotSubmerged(entity, slot);
@@ -371,9 +398,8 @@ public class CamouflageCapability implements Component {
                     }
 
                     if (armorChanged) {
-                        armorStack.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
-                                net.minecraft.world.item.component.CustomData.of(tag));
                         dirty = true;
+                        CamoUtil.setCustomTag(armorStack, tag);
                         entity.setItemSlot(slot, armorStack);
                     }
                 }
@@ -403,8 +429,8 @@ public class CamouflageCapability implements Component {
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
                 ItemStack armorStack = entity.getItemBySlot(slot);
-                if (!armorStack.isEmpty() && armorStack.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)) {
-                    net.minecraft.nbt.CompoundTag tag = armorStack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY).copyTag();
+                if (!armorStack.isEmpty() && com.example.soundattract.util.CamoUtil.hasCustomTag(armorStack)) {
+                    net.minecraft.nbt.CompoundTag tag = com.example.soundattract.util.CamoUtil.getCustomTag(armorStack);
                     boolean changed = false;
 
 
@@ -418,10 +444,8 @@ public class CamouflageCapability implements Component {
                                 nextList.add(layer.withDurability(newDur, newDur).save());
                             }
                         }
-                        if (!nextList.equals(list)) {
-                            changed = true;
-                        }
-                        
+                        changed = !nextList.equals(list);
+
                         if (nextList.isEmpty()) {
                             tag.remove("soundattract:CamoLayers");
                         } else {
@@ -443,8 +467,7 @@ public class CamouflageCapability implements Component {
                     }
 
                     if (changed) {
-                        armorStack.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
-                                net.minecraft.world.item.component.CustomData.of(tag));
+                        CamoUtil.setCustomTag(armorStack, tag);
                         entity.setItemSlot(slot, armorStack);
                     }
                 }
@@ -481,16 +504,20 @@ public class CamouflageCapability implements Component {
         }
     }
 
+    /** What this entity wears; saved with it. */
+    public static Optional<CamouflageCapability> of(Entity entity) {
+        return com.example.soundattract.component.ModComponents.CAMOUFLAGE.maybeGet(entity);
+    }
+
     @Override
-    public void readFromNbt(CompoundTag tag, HolderLookup.Provider registryLookup) {
+    public void readFromNbt(CompoundTag tag, net.minecraft.core.HolderLookup.Provider registries) {
         deserializeNBT(tag);
     }
 
     @Override
-    public void writeToNbt(CompoundTag tag, HolderLookup.Provider registryLookup) {
-        tag.put("Layers", serializeNBT().get("Layers"));
+    public void writeToNbt(CompoundTag tag, net.minecraft.core.HolderLookup.Provider registries) {
+        tag.merge(serializeNBT());
     }
-
 
     public long getDisplaySeed() {
         if (layers.isEmpty()) return 0;

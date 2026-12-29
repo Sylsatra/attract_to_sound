@@ -1,6 +1,6 @@
 package com.example.soundattract.config;
 
-import net.minecraftforge.common.ForgeConfigSpec;
+import net.neoforged.neoforge.common.ModConfigSpec;
 
 import java.util.EnumMap;
 import java.util.Map;
@@ -8,6 +8,7 @@ import java.util.Map;
 public final class DebugLoggingConfig {
     public enum Feature {
         SOUND_ATTRACTION("ai", "soundAttraction"),
+        SECOND_BRAIN("ai", "secondBrain"),
         MOB_GROUPS("ai", "mobGroups"),
         BLOCK_BREAKING("ai", "blockBreaking"),
         RAIDS("ai", "raids"),
@@ -29,17 +30,12 @@ public final class DebugLoggingConfig {
         CUSTOM_NPCS("integrations", "customNpcs"),
         TACZ("integrations", "tacz"),
         POINT_BLANK("integrations", "pointBlank"),
-        CS_GRENADES("integrations", "csGrenades"),
-        SPORE("integrations", "spore"),
         SMART_BRAIN_LIB("integrations", "smartBrainLib"),
-        HOT_BATH("integrations", "hotBath"),
         TOUGH_AS_NAILS("integrations", "toughAsNails"),
         VOICE_CHAT("integrations", "voiceChat"),
         IMMERSIVE_MELODIES("integrations", "immersiveMelodies"),
-        WEATHER2_WIND("integrations", "weather2Wind"),
+        WIND("perception", "wind"),
         SPOILED("integrations", "spoiled"),
-        TACZ_HOSTILES("integrations", "taczHostiles"),
-        TACZ_NPCS("integrations", "taczNpcs"),
         VANILLA("integrations", "vanilla"),
         DATAPACK_RELOAD("data", "datapackReload");
 
@@ -52,9 +48,9 @@ public final class DebugLoggingConfig {
         }
     }
 
-    private static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
-    private static final Map<Feature, ForgeConfigSpec.BooleanValue> FEATURES = new EnumMap<>(Feature.class);
-    public static final ForgeConfigSpec SPEC;
+    private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+    private static final Map<Feature, ModConfigSpec.BooleanValue> FEATURES = new EnumMap<>(Feature.class);
+    public static final ModConfigSpec SPEC;
 
     static {
         BUILDER.push("debug_logging");
@@ -78,14 +74,22 @@ public final class DebugLoggingConfig {
         if (feature == null) {
             return false;
         }
-        ForgeConfigSpec.BooleanValue value = FEATURES.get(feature);
+        ModConfigSpec.BooleanValue value = FEATURES.get(feature);
         if (value == null) {
             return false;
         }
         try {
             return value.get();
-        } catch (IllegalStateException | NullPointerException ignored) {
+        } catch (IllegalStateException ignored) {
             return false;
         }
+    }
+
+    public static boolean isLivingWallDebugEnabled() {
+        return isEnabled(Feature.LIVING_WALL_ADMISSION)
+                || isEnabled(Feature.LIVING_WALL_CONSTRUCTION)
+                || isEnabled(Feature.LIVING_WALL_ROUTING)
+                || isEnabled(Feature.LIVING_WALL_FORMATION)
+                || isEnabled(Feature.LIVING_WALL_RECOVERY);
     }
 }

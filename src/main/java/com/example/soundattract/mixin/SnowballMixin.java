@@ -1,5 +1,6 @@
 package com.example.soundattract.mixin;
 
+import com.example.soundattract.component.ModComponents;
 import com.example.soundattract.camo.CamouflageCapability;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Snowball;
@@ -15,9 +16,8 @@ public abstract class SnowballMixin {
     @Inject(method = "onHitEntity", at = @At("HEAD"))
     private void soundattract$onSnowballHit(EntityHitResult result, CallbackInfo ci) {
         if (result.getEntity() instanceof net.minecraft.world.entity.LivingEntity entity) {
-            CamouflageCapability.getCapability(entity).ifPresent(camo -> {
-                camo.onSnowballed(entity);
-            });
+            CamouflageCapability camo = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(entity);
+            camo.onSnowballed(entity);
         }
     }
 }

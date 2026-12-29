@@ -1,91 +1,87 @@
 package com.example.soundattract.config.separate;
 
-import net.minecraftforge.common.ForgeConfigSpec;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import java.util.Arrays;
 import java.util.List;
 
 public class GeneralConfig {
-    public static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
-    public static final ForgeConfigSpec SPEC;
+    public static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+    public static final ModConfigSpec SPEC;
 
-    public static final ForgeConfigSpec.BooleanValue DEBUG_LOGGING;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_DATA_DRIVEN;
-    public static final ForgeConfigSpec.ConfigValue<String> DATAPACK_PRIORITY;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_FLEE_FROM_UNSEEN_ATTACKER_GOAL;
-    public static final ForgeConfigSpec.DoubleValue SOUND_SWITCH_RATIO;
-    public static final ForgeConfigSpec.DoubleValue SOUND_NOVELTY_BONUS_WEIGHT;
-    public static final ForgeConfigSpec.IntValue SOUND_NOVELTY_TIME_TICKS;
-    public static final ForgeConfigSpec.IntValue CONFIG_SCHEMA_VERSION;
+    public static final ModConfigSpec.BooleanValue ENABLE_DATA_DRIVEN;
+    public static final ModConfigSpec.ConfigValue<String> DATAPACK_PRIORITY;
+    public static final ModConfigSpec.BooleanValue ENABLE_FLEE_FROM_UNSEEN_ATTACKER_GOAL;
+    public static final ModConfigSpec.BooleanValue ENABLE_SECOND_BRAIN;
+    public static final ModConfigSpec.DoubleValue SOUND_SWITCH_RATIO;
+    public static final ModConfigSpec.DoubleValue SOUND_NOVELTY_BONUS_WEIGHT;
+    public static final ModConfigSpec.IntValue SOUND_NOVELTY_TIME_TICKS;
+    public static final ModConfigSpec.IntValue CONFIG_SCHEMA_VERSION;
 
-    public static final ForgeConfigSpec.BooleanValue ENABLE_PLAYER_ACTION_SOUNDS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> PLAYER_ACTION_RANGES;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> PLAYER_ACTION_WEIGHTS;
-    public static final ForgeConfigSpec.DoubleValue PLAYER_ACTION_CHECK_RADIUS;
+    public static final ModConfigSpec.BooleanValue ENABLE_PLAYER_ACTION_SOUNDS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> PLAYER_ACTION_RANGES;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> PLAYER_ACTION_WEIGHTS;
+    public static final ModConfigSpec.DoubleValue PLAYER_ACTION_CHECK_RADIUS;
 
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> ATTRACTED_ENTITIES;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> MOB_BLACKLIST;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> STEALTH_BYPASS_MOB_IDS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> STEALTH_BYPASS_MOD_NAMESPACES;
-    public static final ForgeConfigSpec.IntValue SOUND_LIFETIME_TICKS;
-    public static final ForgeConfigSpec.DoubleValue ARRIVAL_DISTANCE;
-    public static final ForgeConfigSpec.DoubleValue MOB_MOVE_SPEED;
-    public static final ForgeConfigSpec.DoubleValue FOLLOW_LEADER_MIN_SOUND_WEIGHT_TO_SPREAD_OUT;
-    public static final ForgeConfigSpec.DoubleValue HIGH_SOUND_WEIGHT_TARGET_OVERRIDE;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> ATTRACTED_ENTITIES;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> MOB_BLACKLIST;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> STEALTH_BYPASS_MOB_IDS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> STEALTH_BYPASS_MOD_NAMESPACES;
+    public static final ModConfigSpec.IntValue SOUND_LIFETIME_TICKS;
+    public static final ModConfigSpec.DoubleValue ARRIVAL_DISTANCE;
+    public static final ModConfigSpec.DoubleValue MOB_MOVE_SPEED;
+    public static final ModConfigSpec.DoubleValue FOLLOW_LEADER_MIN_SOUND_WEIGHT_TO_SPREAD_OUT;
+    public static final ModConfigSpec.DoubleValue HIGH_SOUND_WEIGHT_TARGET_OVERRIDE;
 
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SOUND_ID_WHITELIST;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SOUND_ID_BLACKLIST;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SOUND_DEFAULTS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SOUND_ID_WHITELIST;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SOUND_ID_BLACKLIST;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SOUND_DEFAULTS;
 
-    public static final ForgeConfigSpec.IntValue MAX_GROUP_SIZE;
-    public static final ForgeConfigSpec.DoubleValue LEADER_GROUP_RADIUS;
-    public static final ForgeConfigSpec.DoubleValue GROUP_DISTANCE;
-    public static final ForgeConfigSpec.DoubleValue LEADER_SPACING_MULTIPLIER;
-    public static final ForgeConfigSpec.IntValue NUM_EDGE_SECTORS;
-    public static final ForgeConfigSpec.IntValue GROUP_UPDATE_INTERVAL;
-    public static final ForgeConfigSpec.IntValue MAX_LEADERS;
-    public static final ForgeConfigSpec.BooleanValue SKIP_SOUND_SCAN_WHEN_HAS_TARGET;
-    public static final ForgeConfigSpec.IntValue MAX_MUFFLING_RAYCASTS_PER_TICK;
+    public static final ModConfigSpec.IntValue MAX_GROUP_SIZE;
+    public static final ModConfigSpec.DoubleValue LEADER_GROUP_RADIUS;
+    public static final ModConfigSpec.DoubleValue GROUP_DISTANCE;
+    public static final ModConfigSpec.DoubleValue LEADER_SPACING_MULTIPLIER;
+    public static final ModConfigSpec.IntValue NUM_EDGE_SECTORS;
+    public static final ModConfigSpec.IntValue GROUP_UPDATE_INTERVAL;
+    public static final ModConfigSpec.IntValue MAX_LEADERS;
+    public static final ModConfigSpec.BooleanValue SKIP_SOUND_SCAN_WHEN_HAS_TARGET;
+    public static final ModConfigSpec.IntValue MAX_MUFFLING_RAYCASTS_PER_TICK;
 
+    public static final ModConfigSpec.BooleanValue ENABLE_BLOCK_MUFFLING;
+    public static final ModConfigSpec.DoubleValue MUFFLING_FACTOR_WOOL;
+    public static final ModConfigSpec.DoubleValue MUFFLING_FACTOR_SOLID;
+    public static final ModConfigSpec.DoubleValue MUFFLING_FACTOR_NON_SOLID;
+    public static final ModConfigSpec.DoubleValue MUFFLING_FACTOR_THIN;
+    public static final ModConfigSpec.DoubleValue MUFFLING_FACTOR_LIQUID;
+    public static final ModConfigSpec.DoubleValue MUFFLING_FACTOR_AIR;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CUSTOM_WOOL_BLOCKS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CUSTOM_SOLID_BLOCKS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CUSTOM_NON_SOLID_BLOCKS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CUSTOM_THIN_BLOCKS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CUSTOM_LIQUID_BLOCKS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CUSTOM_AIR_BLOCKS;
 
-    public static final ForgeConfigSpec.BooleanValue ENABLE_BLOCK_MUFFLING;
-    public static final ForgeConfigSpec.DoubleValue MUFFLING_FACTOR_WOOL;
-    public static final ForgeConfigSpec.DoubleValue MUFFLING_FACTOR_SOLID;
-    public static final ForgeConfigSpec.DoubleValue MUFFLING_FACTOR_NON_SOLID;
-    public static final ForgeConfigSpec.DoubleValue MUFFLING_FACTOR_THIN;
-    public static final ForgeConfigSpec.DoubleValue MUFFLING_FACTOR_LIQUID;
-    public static final ForgeConfigSpec.DoubleValue MUFFLING_FACTOR_AIR;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CUSTOM_WOOL_BLOCKS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CUSTOM_SOLID_BLOCKS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CUSTOM_NON_SOLID_BLOCKS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CUSTOM_THIN_BLOCKS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CUSTOM_LIQUID_BLOCKS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CUSTOM_AIR_BLOCKS;
-    
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SPECIAL_MOB_PROFILES;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> SPECIAL_PLAYER_PROFILES;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SPECIAL_MOB_PROFILES;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SPECIAL_PLAYER_PROFILES;
 
-    public static final ForgeConfigSpec.BooleanValue ENABLE_FLOOR_CREEK;
-    public static final ForgeConfigSpec.DoubleValue FLOOR_CREEK_PROB_SWIMMING_CRAWLING;
-    public static final ForgeConfigSpec.DoubleValue FLOOR_CREEK_PROB_SNEAKING;
-    public static final ForgeConfigSpec.DoubleValue FLOOR_CREEK_PROB_WALKING;
-    public static final ForgeConfigSpec.DoubleValue FLOOR_CREEK_PROB_SPRINTING;
-    public static final ForgeConfigSpec.DoubleValue FLOOR_CREEK_PROB_JUMP;
-    public static final ForgeConfigSpec.DoubleValue FLOOR_CREEK_DISTANCE_STEP;
+    public static final ModConfigSpec.BooleanValue ENABLE_FLOOR_CREEK;
+    public static final ModConfigSpec.DoubleValue FLOOR_CREEK_PROB_SWIMMING_CRAWLING;
+    public static final ModConfigSpec.DoubleValue FLOOR_CREEK_PROB_SNEAKING;
+    public static final ModConfigSpec.DoubleValue FLOOR_CREEK_PROB_WALKING;
+    public static final ModConfigSpec.DoubleValue FLOOR_CREEK_PROB_SPRINTING;
+    public static final ModConfigSpec.DoubleValue FLOOR_CREEK_PROB_JUMP;
+    public static final ModConfigSpec.DoubleValue FLOOR_CREEK_DISTANCE_STEP;
 
-    public static final ForgeConfigSpec.BooleanValue ENABLE_ARROW_INVESTIGATION;
-    public static final ForgeConfigSpec.DoubleValue ARROW_NEAR_MISS_RADIUS;
-    public static final ForgeConfigSpec.DoubleValue ARROW_IMPACT_RADIUS;
-    public static final ForgeConfigSpec.IntValue ARROW_INVESTIGATION_OFFSET;
-    public static final ForgeConfigSpec.IntValue ARROW_INVESTIGATION_COOLDOWN_TICKS;
-    public static final ForgeConfigSpec.DoubleValue ARROW_REVERSE_EXTRAPOLATE_MAX_DISTANCE;
-    public static final ForgeConfigSpec.BooleanValue ARROW_INVESTIGATION_RESPECT_CURRENT_TARGET;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> INVESTIGATE_PROJECTILE_IDS;
+    public static final ModConfigSpec.BooleanValue ENABLE_ARROW_INVESTIGATION;
+    public static final ModConfigSpec.DoubleValue ARROW_NEAR_MISS_RADIUS;
+    public static final ModConfigSpec.DoubleValue ARROW_IMPACT_RADIUS;
+    public static final ModConfigSpec.IntValue ARROW_INVESTIGATION_OFFSET;
+    public static final ModConfigSpec.IntValue ARROW_INVESTIGATION_COOLDOWN_TICKS;
+    public static final ModConfigSpec.DoubleValue ARROW_REVERSE_EXTRAPOLATE_MAX_DISTANCE;
+    public static final ModConfigSpec.BooleanValue ARROW_INVESTIGATION_RESPECT_CURRENT_TARGET;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> INVESTIGATE_PROJECTILE_IDS;
 
     static {
         BUILDER.comment("Sound Attract Mod - General Configuration").push("general");
-
-        DEBUG_LOGGING = BUILDER.comment("Enable debug logging for troubleshooting.")
-                .define("debugLogging", false);
 
         ENABLE_DATA_DRIVEN = BUILDER.comment("Enable datapack-based configuration.")
                 .define("enableDataDriven", true);
@@ -95,6 +91,9 @@ public class GeneralConfig {
 
         ENABLE_FLEE_FROM_UNSEEN_ATTACKER_GOAL = BUILDER.comment("Enable mobs fleeing after being hurt by unseen attacker.")
                 .define("enableFleeFromUnseenAttackerGoal", true);
+
+        ENABLE_SECOND_BRAIN = BUILDER.comment("Enable the shared, server-wide clue director for sound, scent, and confirmed sightings.")
+                .define("enableSecondBrain", true);
 
         SOUND_SWITCH_RATIO = BUILDER.comment("Switching threshold factor.")
                 .defineInRange("soundSwitchRatio", 0.5, 0.0, 1.0);
@@ -106,7 +105,7 @@ public class GeneralConfig {
                 .defineInRange("soundNoveltyTimeTicks", 100, 1, 200);
 
         CONFIG_SCHEMA_VERSION = BUILDER.comment("Internal schema version for config migrations. Do not change.")
-                .defineInRange("configSchemaVersion", 17, 0, Integer.MAX_VALUE);
+                .defineInRange("configSchemaVersion", 21, 0, Integer.MAX_VALUE);
 
         BUILDER.pop();
 
@@ -134,7 +133,7 @@ public class GeneralConfig {
         BUILDER.pop();
 
         BUILDER.push("mobs");
-        ATTRACTED_ENTITIES = BUILDER.comment("Mobs attracted to sounds.")
+        ATTRACTED_ENTITIES = BUILDER.comment("Mobs attracted to sounds. Use 'modid:*' to include every registered entity type from a mod namespace; mobBlacklist still overrides matches.")
                 .defineList("attractedEntities", Arrays.asList(
                         "minecraft:cave_spider", "minecraft:creeper", "minecraft:drowned",
                         "minecraft:endermite", "minecraft:evoker", "minecraft:guardian", "minecraft:hoglin", "minecraft:husk",
@@ -333,72 +332,72 @@ public class GeneralConfig {
                                     "scguns:item.sculk.fire;160;16.0",
                                     "scguns:item.raygun.fire;170;17.0",
                                     "scguns:item.rocket_rifle.fire;195;19.5",
-                                    "scguns:item.makeshift_rifle.cock;10;1.0", 
-                                    "scguns:item.pistol.cock;5;0.5", 
-                                    "scguns:item.flamethrower.reload;10;1.0", 
-                                    "scguns:item.gauss.reload;25;2.5", 
-                                    "scguns:item.pistol.reload;10;1.0", 
-                                    "scguns:item.airgun.fire;80;8.0", 
-                                    "scguns:item.beam.fire;100;10.0", 
-                                    "scguns:item.blackpowder.fire;115;11.5", 
-                                    "scguns:item.boomstick.fire;120;12.0", 
-                                    "scguns:item.brass_pistol.fire;105;10.5", 
-                                    "scguns:item.brass_revolver.fire;110;11.0", 
-                                    "scguns:item.brass_shotgun.fire;110;11.0", 
-                                    "scguns:item.bruiser.fire;115;11.5", 
-                                    "scguns:item.combat_shotgun.fire;120;12.0", 
-                                    "scguns:item.cowboy.fire;110;11.0", 
-                                    "scguns:item.flamethrower.fire_2;95;9.5", 
-                                    "scguns:item.gauss.fire;130;13.0", 
-                                    "scguns:item.greaser_smg.fire;110;11.0", 
-                                    "scguns:item.gyrojet.fire;115;11.5", 
-                                    "scguns:item.heavy_rifle.fire;120;12.0", 
-                                    "scguns:item.heavier_rifle.fire;125;12.5", 
-                                    "scguns:item.iron_pistol.fire;110;11.0", 
-                                    "scguns:item.iron_rifle.fire;120;12.0", 
-                                    "scguns:item.makeshift_rifle.fire;110;11.0", 
-                                    "scguns:item.plasma.fire;115;11.5", 
-                                    "scguns:item.raygun.fire;110;11.0", 
-                                    "scguns:item.rocket.fire;140;14.0", 
-                                    "scguns:item.rocket_rifle.fire;135;13.5", 
-                                    "scguns:item.rusty_gnat.fire;105;10.5", 
-                                    "scguns:item.scrapper.fire;110;11.0", 
-                                    "scguns:item.sculk.fire;100;10.0", 
-                                    "scguns:item.shock.fire;95;9.5", 
-                                    "scguns:item.shulker.fire;105;10.5", 
-                                    "scguns:item.scorched_sniper.fire;130;13.0", 
-                                    "scguns:item.scorched_rifle.fire;125;12.5", 
-                                    "scguns:item.shock.silenced_fire;45;4.5", 
-                                    "scguns:item.bruiser.silenced_fire;55;5.5", 
-                                    "scguns:item.makeshift_rifle.silenced_fire;50;5.0", 
-                                    "scguns:item.combat_shotgun.silenced_fire;60;6.0", 
-                                    "scguns:item.rusty_gnat.silenced_fire;45;4.5", 
-                                    "scguns:item.shock.fire;155;15.5", 
-                                    "scguns:item.scorched_sniper.fire;190;19.0", 
-                                    "scguns:item.scorched_rifle.fire;185;18.5", 
-                                    "scguns:item.bruiser.fire;175;17.5", 
-                                    "scguns:item.flamethrower.fire_2;155;15.5", 
-                                    "scguns:item.blackpowder.fire;175;17.5", 
-                                    "scguns:item.gyrojet.fire;175;17.5", 
-                                    "scguns:item.boomstick.fire;180;18.0", 
-                                    "scguns:item.brass_shotgun.fire;170;17.0", 
-                                    "scguns:item.brass_revolver.fire;170;17.0", 
-                                    "scguns:item.shulker.fire;165;16.5", 
-                                    "scguns:item.iron_rifle.fire;180;18.0", 
-                                    "scguns:item.combat_shotgun.fire;180;18.0", 
-                                    "scguns:item.beam.fire;160;16.0", 
-                                    "scguns:item.airgun.fire;140;14.0", 
-                                    "scguns:item.heavier_rifle.fire;185;18.5", 
-                                    "scguns:item.iron_pistol.fire;170;17.0", 
-                                    "scguns:item.gauss.fire;190;19.0", 
-                                    "scguns:item.heavy_rifle.fire;180;18.0", 
-                                    "scguns:item.greaser_smg.fire;170;17.0", 
-                                    "scguns:item.plasma.fire;175;17.5", 
-                                    "scguns:item.rusty_gnat.fire;165;16.5", 
-                                    "scguns:item.cowboy.fire;170;17.0", 
-                                    "scguns:item.scrapper.fire;170;17.0", 
-                                    "scguns:item.sculk.fire;160;16.0", 
-                                    "scguns:item.raygun.fire;170;17.0", 
+                                    "scguns:item.makeshift_rifle.cock;10;1.0",
+                                    "scguns:item.pistol.cock;5;0.5",
+                                    "scguns:item.flamethrower.reload;10;1.0",
+                                    "scguns:item.gauss.reload;25;2.5",
+                                    "scguns:item.pistol.reload;10;1.0",
+                                    "scguns:item.airgun.fire;80;8.0",
+                                    "scguns:item.beam.fire;100;10.0",
+                                    "scguns:item.blackpowder.fire;115;11.5",
+                                    "scguns:item.boomstick.fire;120;12.0",
+                                    "scguns:item.brass_pistol.fire;105;10.5",
+                                    "scguns:item.brass_revolver.fire;110;11.0",
+                                    "scguns:item.brass_shotgun.fire;110;11.0",
+                                    "scguns:item.bruiser.fire;115;11.5",
+                                    "scguns:item.combat_shotgun.fire;120;12.0",
+                                    "scguns:item.cowboy.fire;110;11.0",
+                                    "scguns:item.flamethrower.fire_2;95;9.5",
+                                    "scguns:item.gauss.fire;130;13.0",
+                                    "scguns:item.greaser_smg.fire;110;11.0",
+                                    "scguns:item.gyrojet.fire;115;11.5",
+                                    "scguns:item.heavy_rifle.fire;120;12.0",
+                                    "scguns:item.heavier_rifle.fire;125;12.5",
+                                    "scguns:item.iron_pistol.fire;110;11.0",
+                                    "scguns:item.iron_rifle.fire;120;12.0",
+                                    "scguns:item.makeshift_rifle.fire;110;11.0",
+                                    "scguns:item.plasma.fire;115;11.5",
+                                    "scguns:item.raygun.fire;110;11.0",
+                                    "scguns:item.rocket.fire;140;14.0",
+                                    "scguns:item.rocket_rifle.fire;135;13.5",
+                                    "scguns:item.rusty_gnat.fire;105;10.5",
+                                    "scguns:item.scrapper.fire;110;11.0",
+                                    "scguns:item.sculk.fire;100;10.0",
+                                    "scguns:item.shock.fire;95;9.5",
+                                    "scguns:item.shulker.fire;105;10.5",
+                                    "scguns:item.scorched_sniper.fire;130;13.0",
+                                    "scguns:item.scorched_rifle.fire;125;12.5",
+                                    "scguns:item.shock.silenced_fire;45;4.5",
+                                    "scguns:item.bruiser.silenced_fire;55;5.5",
+                                    "scguns:item.makeshift_rifle.silenced_fire;50;5.0",
+                                    "scguns:item.combat_shotgun.silenced_fire;60;6.0",
+                                    "scguns:item.rusty_gnat.silenced_fire;45;4.5",
+                                    "scguns:item.shock.fire;155;15.5",
+                                    "scguns:item.scorched_sniper.fire;190;19.0",
+                                    "scguns:item.scorched_rifle.fire;185;18.5",
+                                    "scguns:item.bruiser.fire;175;17.5",
+                                    "scguns:item.flamethrower.fire_2;155;15.5",
+                                    "scguns:item.blackpowder.fire;175;17.5",
+                                    "scguns:item.gyrojet.fire;175;17.5",
+                                    "scguns:item.boomstick.fire;180;18.0",
+                                    "scguns:item.brass_shotgun.fire;170;17.0",
+                                    "scguns:item.brass_revolver.fire;170;17.0",
+                                    "scguns:item.shulker.fire;165;16.5",
+                                    "scguns:item.iron_rifle.fire;180;18.0",
+                                    "scguns:item.combat_shotgun.fire;180;18.0",
+                                    "scguns:item.beam.fire;160;16.0",
+                                    "scguns:item.airgun.fire;140;14.0",
+                                    "scguns:item.heavier_rifle.fire;185;18.5",
+                                    "scguns:item.iron_pistol.fire;170;17.0",
+                                    "scguns:item.gauss.fire;190;19.0",
+                                    "scguns:item.heavy_rifle.fire;180;18.0",
+                                    "scguns:item.greaser_smg.fire;170;17.0",
+                                    "scguns:item.plasma.fire;175;17.5",
+                                    "scguns:item.rusty_gnat.fire;165;16.5",
+                                    "scguns:item.cowboy.fire;170;17.0",
+                                    "scguns:item.scrapper.fire;170;17.0",
+                                    "scguns:item.sculk.fire;160;16.0",
+                                    "scguns:item.raygun.fire;170;17.0",
                                     "scguns:item.rocket_rifle.fire;195;19.5",
                                     "superbwarfare:taser_fire_1p;150;65",
                                     "superbwarfare:taser_fire_3p;150;65",
@@ -890,7 +889,7 @@ public class GeneralConfig {
                                      "soundattract:wooden_floor_creek;20;20",
                                      "soundattract:arrow_miss;16;10",
                                      "soundattract:arrow_impact;24;15"
-                ), obj -> obj instanceof String && ((String) obj).split(";").length == 3);        
+                ), obj -> obj instanceof String && ((String) obj).split(";").length == 3);
         SOUND_ID_BLACKLIST = BUILDER.comment("List of sound IDs that are explicitly ignored by mobs, even if loud.")
                 .defineList("soundIdBlacklist", Arrays.asList(), obj -> obj instanceof String && net.minecraft.resources.ResourceLocation.tryParse((String) obj) != null);
         SOUND_ID_WHITELIST = BUILDER.comment("List of sound IDs that can attract mobs. Mobs will ignore any sound not in this whitelist.")
@@ -1123,25 +1122,25 @@ public class GeneralConfig {
                             "scguns:item.flamethrower.fire_2",
                             "scguns:item.blackpowder.fire",
                             "scguns:item.gyrojet.fire",
-                            "scguns:item.boomstick.fire", 
-                            "scguns:item.brass_shotgun.fire", 
-                            "scguns:item.brass_revolver.fire", 
-                            "scguns:item.shulker.fire", 
-                            "scguns:item.iron_rifle.fire", 
-                            "scguns:item.combat_shotgun.fire", 
-                            "scguns:item.beam.fire", 
-                            "scguns:item.airgun.fire", 
-                            "scguns:item.heavier_rifle.fire", 
-                            "scguns:item.iron_pistol.fire", 
-                            "scguns:item.gauss.fire", 
-                            "scguns:item.heavy_rifle.fire", 
-                            "scguns:item.greaser_smg.fire", 
-                            "scguns:item.plasma.fire", 
-                            "scguns:item.rusty_gnat.fire", 
-                            "scguns:item.cowboy.fire", 
-                            "scguns:item.scrapper.fire", 
-                            "scguns:item.sculk.fire", 
-                            "scguns:item.raygun.fire", 
+                            "scguns:item.boomstick.fire",
+                            "scguns:item.brass_shotgun.fire",
+                            "scguns:item.brass_revolver.fire",
+                            "scguns:item.shulker.fire",
+                            "scguns:item.iron_rifle.fire",
+                            "scguns:item.combat_shotgun.fire",
+                            "scguns:item.beam.fire",
+                            "scguns:item.airgun.fire",
+                            "scguns:item.heavier_rifle.fire",
+                            "scguns:item.iron_pistol.fire",
+                            "scguns:item.gauss.fire",
+                            "scguns:item.heavy_rifle.fire",
+                            "scguns:item.greaser_smg.fire",
+                            "scguns:item.plasma.fire",
+                            "scguns:item.rusty_gnat.fire",
+                            "scguns:item.cowboy.fire",
+                            "scguns:item.scrapper.fire",
+                            "scguns:item.sculk.fire",
+                            "scguns:item.raygun.fire",
                             "scguns:item.rocket_rifle.fire",
                             "superbwarfare:taser_fire_1p",
                             "superbwarfare:taser_fire_3p",
@@ -1634,7 +1633,6 @@ public class GeneralConfig {
                 ), obj -> obj instanceof String && net.minecraft.resources.ResourceLocation.tryParse((String) obj) != null);
         BUILDER.pop();
 
-
         BUILDER.push("groups");
         MAX_GROUP_SIZE = BUILDER.defineInRange("maxGroupSize", 64, 1, 128);
         LEADER_GROUP_RADIUS = BUILDER.defineInRange("leaderGroupRadius", 64.0, 1.0, 128.0);
@@ -1642,7 +1640,8 @@ public class GeneralConfig {
         LEADER_SPACING_MULTIPLIER = BUILDER.defineInRange("leaderSpacingMultiplier", 1.0, 0.1, 10.0);
         NUM_EDGE_SECTORS = BUILDER.defineInRange("numEdgeSectors", 4, 1, 64);
         GROUP_UPDATE_INTERVAL = BUILDER.defineInRange("groupUpdateInterval", 200, 1, 20000);
-        MAX_LEADERS = BUILDER.defineInRange("maxLeaders", 16, 1, 64);
+        MAX_LEADERS = BUILDER.comment("Initial spaced leaders used to seed groups. More are added when needed to keep nearby mobs assigned.")
+                .defineInRange("maxLeaders", 16, 1, 64);
         SKIP_SOUND_SCAN_WHEN_HAS_TARGET = BUILDER.comment("If true, mobs skip sound scanning when they already have a live attack target. Dramatically reduces lag when mobs chase a player who fires a gun.")
                 .define("skipSoundScanWhenHasTarget", true);
         MAX_MUFFLING_RAYCASTS_PER_TICK = BUILDER.comment("Maximum number of muffling raycasts allowed per server tick. Prevents lag spikes from too many simultaneous muffling calculations. Set to 0 for unlimited.")
@@ -1683,14 +1682,14 @@ public class GeneralConfig {
         ENABLE_FLOOR_CREEK = BUILDER.comment("Enable wooden floor creak sounds when players move on wood flooring.")
                 .define("enableFloorCreek", true);
         FLOOR_CREEK_PROB_SWIMMING_CRAWLING = BUILDER.comment("Probability per step for swimming/crawling pose on wood.")
-                .defineInRange("floorCreekProbSwimmingCrawling", 0.04, 0.0, 1.0);
-        FLOOR_CREEK_PROB_SNEAKING = BUILDER.defineInRange("floorCreekProbSneaking", 0.03, 0.0, 1.0);
-        FLOOR_CREEK_PROB_WALKING = BUILDER.defineInRange("floorCreekProbWalking", 0.02, 0.0, 1.0);
-        FLOOR_CREEK_PROB_SPRINTING = BUILDER.defineInRange("floorCreekProbSprinting", 0.08, 0.0, 1.0);
-        FLOOR_CREEK_PROB_JUMP = BUILDER.comment("Probability applied on both jump takeoff and landing when on wood.")
-                .defineInRange("floorCreekProbJump", 0.08, 0.0, 1.0);
+                .defineInRange("floorCreekProbSwimmingCrawling", 0.10, 0.0, 1.0);
+        FLOOR_CREEK_PROB_SNEAKING = BUILDER.defineInRange("floorCreekProbSneaking", 0.05, 0.0, 1.0);
+        FLOOR_CREEK_PROB_WALKING = BUILDER.defineInRange("floorCreekProbWalking", 0.08, 0.0, 1.0);
+        FLOOR_CREEK_PROB_SPRINTING = BUILDER.defineInRange("floorCreekProbSprinting", 0.25, 0.0, 1.0);
+        FLOOR_CREEK_PROB_JUMP = BUILDER.comment("Probability applied when landing on wood after a jump.")
+                .defineInRange("floorCreekProbJump", 0.10, 0.0, 1.0);
         FLOOR_CREEK_DISTANCE_STEP = BUILDER.comment("Horizontal distance (blocks) between pose-probability rolls while moving on wood.")
-                .defineInRange("floorCreekDistanceStep", 3.0, 0.1, 64.0);
+                .defineInRange("floorCreekDistanceStep", 2.0, 0.1, 64.0);
         BUILDER.pop();
 
         BUILDER.push("arrow_investigation");

@@ -1,24 +1,26 @@
 package com.example.soundattract.util;
 
-import com.example.soundattract.Soundattract;
+
+import com.example.soundattract.config.DebugLoggingConfig;
+import net.minecraft.core.registries.BuiltInRegistries;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.camo.CamoLayer;
+import com.example.soundattract.component.ModComponents;
 import com.example.soundattract.camo.CamouflageCapability;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.config.separate.StealthConfig;
 import com.example.soundattract.data.DataDrivenTags;
-import net.minecraft.core.Registry;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.world.item.component.CustomData;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.*;
-
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.DyedItemColor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -28,28 +30,32 @@ public final class CamoUtil {
     private CamoUtil() {}
 
     public static boolean hasCustomTag(ItemStack stack) {
-        return stack.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+        return stack.has(DataComponents.CUSTOM_DATA);
     }
 
     public static CompoundTag getCustomTag(ItemStack stack) {
-        return stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-    }
-
-    /** Returns the component's backing tag for read-only access. Never mutate this tag. */
-    public static CompoundTag getCustomTagReadOnly(ItemStack stack) {
-        return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).getUnsafe();
+        return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
     }
 
     public static CompoundTag getOrCreateCustomTag(ItemStack stack) {
-        CompoundTag tag = getCustomTag(stack);
-        if (tag == null || tag.isEmpty()) {
-            tag = new CompoundTag();
-        }
-        return tag;
+        return getCustomTag(stack);
     }
 
     public static void setCustomTag(ItemStack stack, CompoundTag tag) {
-        stack.set(net.minecraft.core.component.DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        if (tag.isEmpty()) stack.remove(DataComponents.CUSTOM_DATA);
+        else stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+    }
+
+    public static boolean removeCamo(ItemStack stack) {
+        if (stack.isEmpty() || !hasCustomTag(stack)) return false;
+        CompoundTag tag = getCustomTag(stack);
+        if (!tag.contains("soundattract:CamoLayers") && !tag.contains("soundattract:CamoStrength")) return false;
+        tag.remove("soundattract:CamoLayers");
+        tag.remove("soundattract:CamoStrength");
+        tag.remove("soundattract:CamoColor");
+        tag.remove("soundattract:CamoSeed");
+        setCustomTag(stack, tag);
+        return true;
     }
 
     public static boolean isCamouflageArmorItem(Item item) {
@@ -72,8 +78,8 @@ public final class CamoUtil {
         try {
             inTag = new net.minecraft.world.item.ItemStack(item).is(DataDrivenTags.CAMOUFLAGE_ARMOR);
         } catch (Exception e) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.warn("[CamoUtil] Failed to check CAMOUFLAGE_ARMOR tag for {}: {}", id, e.getMessage());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CAMOUFLAGE)) {
+                SoundAttractMod.LOGGER.warn("[CamoUtil] Failed to check CAMOUFLAGE_ARMOR tag for {}: {}", id, e.getMessage());
             }
         }
 
@@ -95,24 +101,25 @@ public final class CamoUtil {
      */
     public static List<CamoLayer> getTotalCamoLayers(LivingEntity entity) {
         List<CamoLayer> total = new ArrayList<>();
-        
 
-        CamouflageCapability.getCapability(entity).ifPresent(cap -> {
-            total.addAll(cap.getLayers());
-        });
+        CamouflageCapability camo = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(entity);
+        total.addAll(camo.getLayers());
 
 
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
                 ItemStack stack = entity.getItemBySlot(slot);
                 if (!stack.isEmpty() && hasCustomTag(stack)) {
-                    CompoundTag tag = getCustomTagReadOnly(stack);
+                    CompoundTag tag = getCustomTag(stack);
+
                     if (tag.contains("soundattract:CamoLayers", Tag.TAG_LIST)) {
                         ListTag list = tag.getList("soundattract:CamoLayers", Tag.TAG_COMPOUND);
                         for (int i = 0; i < list.size(); i++) {
                             total.add(CamoLayer.load(list.getCompound(i)));
                         }
-                    } else if (tag.contains("soundattract:CamoStrength")) {
+                    } 
+
+                    else if (tag.contains("soundattract:CamoStrength")) {
                         int color = tag.getInt("soundattract:CamoColor");
                         float strength = tag.getFloat("soundattract:CamoStrength");
                         long seed = tag.getLong("soundattract:CamoSeed");
@@ -159,11 +166,10 @@ public final class CamoUtil {
             if (itemStack.isEmpty()) continue;
             Item item = itemStack.getItem();
             boolean colorAdded = false;
-
-            if (item instanceof ArmorItem armorItem && armorItem.getMaterial() == ArmorMaterials.LEATHER) {
-                net.minecraft.world.item.component.DyedItemColor color = itemStack.get(DataComponents.DYED_COLOR);
-                if (color != null) {
-                    colors.add(color.rgb());
+            if (item instanceof ArmorItem armorItem && armorItem.getMaterial().is(ArmorMaterials.LEATHER)) {
+                DyedItemColor dye = itemStack.get(DataComponents.DYED_COLOR);
+                if (dye != null) {
+                    colors.add(dye.rgb());
                     colorAdded = true;
                 }
             }
@@ -238,7 +244,7 @@ public final class CamoUtil {
         
         CamoLayer splitLayer = new CamoLayer(layer.color(), layer.category(), upper, lower, layer.blocksScent(), layer.appliedTick(), layer.seed(), layer.erosion(), layer.humidity(), layer.temperature());
 
-        CompoundTag tag = getOrCreateCustomTag(stack);
+        net.minecraft.nbt.CompoundTag tag = getOrCreateCustomTag(stack);
         net.minecraft.nbt.ListTag list;
         if (tag.contains("soundattract:CamoLayers", 9)) {
             list = tag.getList("soundattract:CamoLayers", 10);
@@ -267,7 +273,7 @@ public final class CamoUtil {
 
     public static boolean washStack(ItemStack stack, float factor) {
         if (stack.isEmpty() || !hasCustomTag(stack)) return false;
-        CompoundTag tag = getCustomTag(stack);
+        net.minecraft.nbt.CompoundTag tag = getCustomTag(stack);
         boolean changed = false;
 
         if (tag.contains("soundattract:CamoLayers", 9)) {

@@ -66,7 +66,7 @@ public final class LivingBridgeMotionDiagnostics {
         Attempt attempt = new Attempt(bridge, member, slot, number, dimension, tick, target);
         ACTIVE.put(member, attempt);
         try {
-            SoundAttractMod.LOGGER.info("[LivingBridgeMotion] motion_diag_start bridge={} member={} slot={} attempt={} dimension={} tick={} target={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingBridgeMotion] motion_diag_start bridge={} member={} slot={} attempt={} dimension={} tick={} target={}",
                     bridge, member, slot, number, dimension, tick, target);
         } catch (Throwable ignored) {
         }
@@ -110,7 +110,7 @@ public final class LivingBridgeMotionDiagnostics {
             double wantedY = moveWanted ? mob.getMoveControl().getWantedY() : Double.NaN;
             double wantedZ = moveWanted ? mob.getMoveControl().getWantedZ() : Double.NaN;
             UUID targetId = mob.getTarget() == null ? null : mob.getTarget().getUUID();
-            SoundAttractMod.LOGGER.info("[LivingBridgeMotion] motion_diag_sample bridge={} member={} slot={} attempt={} tick={} sample={} pos={} tickDisplacement={} sampleDisplacement={} velocity={} deltaVelocity={} navDone={} navTarget={} nextNode={} commandAccepted={} fallbackAccepted={} horizontalCollision={} onGround={} moveWanted={} wanted=({},{},{}) target={} runningGoals={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingBridgeMotion] motion_diag_sample bridge={} member={} slot={} attempt={} tick={} sample={} pos={} tickDisplacement={} sampleDisplacement={} velocity={} deltaVelocity={} navDone={} navTarget={} nextNode={} commandAccepted={} fallbackAccepted={} horizontalCollision={} onGround={} moveWanted={} wanted=({},{},{}) target={} runningGoals={}",
                     attempt.bridge, attempt.member, attempt.slot, attempt.number, tick, attempt.samples,
                     position, displacement, sampleDisplacement, velocity, deltaVelocity, navDone,
                     mob.getNavigation().getTargetPos(), nextNode, commandAccepted, fallbackAccepted,
@@ -137,7 +137,7 @@ public final class LivingBridgeMotionDiagnostics {
 
     private static void recordPairFor(Attempt attempt, Entity receiver, Entity argument, String activeSide, long tick) {
         if (!reserve(attempt, EventKind.PAIR, tick)) return;
-        SoundAttractMod.LOGGER.info("[LivingBridgeMotion] collision_pair_invoked bridge={} member={} slot={} attempt={} dimension={} tick={} event_seq={} activeSide={} receiver={} receiverType={} argument={} argumentType={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingBridgeMotion] collision_pair_invoked bridge={} member={} slot={} attempt={} dimension={} tick={} event_seq={} activeSide={} receiver={} receiverType={} argument={} argumentType={}",
                 attempt.bridge, attempt.member, attempt.slot, attempt.number, attempt.dimension, tick,
                 attempt.directEvents, activeSide, receiver.getUUID(), receiver.getType(), argument.getUUID(), argument.getType());
     }
@@ -154,7 +154,7 @@ public final class LivingBridgeMotionDiagnostics {
         Attempt attempt = active(entity, entity.level().getGameTime());
         if (attempt == null || !reserve(attempt, EventKind.VECTOR, entity.level().getGameTime())) return;
         Vec3 velocity = entity.getDeltaMovement();
-        SoundAttractMod.LOGGER.info("[LivingBridgeMotion] vector_push_request bridge={} member={} slot={} attempt={} dimension={} tick={} event_seq={} vector=({},{},{}) preVelocity={} blocked_by_existing_hazard_guard={} effect_status={}",
+        com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingBridgeMotion] vector_push_request bridge={} member={} slot={} attempt={} dimension={} tick={} event_seq={} vector=({},{},{}) preVelocity={} blocked_by_existing_hazard_guard={} effect_status={}",
                 attempt.bridge, attempt.member, attempt.slot, attempt.number, attempt.dimension,
                 entity.level().getGameTime(), attempt.directEvents, x, y, z, velocity,
                 blockedByGuard, blockedByGuard ? "blocked" : "effect_unconfirmed");
@@ -192,7 +192,7 @@ public final class LivingBridgeMotionDiagnostics {
             String motionState = attempt.moved ? "displacement_observed"
                     : attempt.navigationActive ? "navigation_active_without_displacement"
                     : "no_displacement_navigation_idle";
-            SoundAttractMod.LOGGER.info("[LivingBridgeMotion] motion_diag_terminal bridge={} member={} slot={} attempt={} tick={} reason={} samples={} motionState={} pairEvents={} vectorEvents={} omittedPairs={} omittedVectors={} classification={}",
+            com.example.soundattract.config.DebugLogLimiter.livingWallInfo("[LivingBridgeMotion] motion_diag_terminal bridge={} member={} slot={} attempt={} tick={} reason={} samples={} motionState={} pairEvents={} vectorEvents={} omittedPairs={} omittedVectors={} classification={}",
                     attempt.bridge, attempt.member, attempt.slot, attempt.number, tick, reason, attempt.samples,
                     motionState, count(attempt.observations, EventKind.PAIR),
                     count(attempt.observations, EventKind.VECTOR), attempt.omittedPairs, attempt.omittedVectors,

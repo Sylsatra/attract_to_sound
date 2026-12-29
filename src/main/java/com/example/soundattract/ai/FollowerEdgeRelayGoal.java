@@ -1,10 +1,11 @@
 package com.example.soundattract.ai;
 
+import com.example.soundattract.config.DebugLoggingConfig;
+
 import java.util.EnumSet;
 
-import com.example.soundattract.mixin.MobAccessor;
 import com.example.soundattract.runtime.DynamicScanCooldownManager;
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.event.SoundAttractionEvents;
 import com.example.soundattract.tracking.SoundTracker;
 import com.example.soundattract.config.SoundAttractConfig;
@@ -88,9 +89,16 @@ public class FollowerEdgeRelayGoal extends Goal {
     }
 
     private SoundTracker.SoundRecord getCachedNearestSound() {
+        return getCachedNearestSound(false);
+    }
+
+    private SoundTracker.SoundRecord getCachedNearestSound(boolean budgetGranted) {
         long currentTick = this.mob.level().getGameTime();
         if (this.cacheTick == currentTick) {
             return this.soundResultCache;
+        }
+        if (!budgetGranted && !CueScanBudget.tryAcquire(this.mob)) {
+            return this.soundResultCache != null ? this.soundResultCache : this.cachedSound;
         }
         this.cacheTick = currentTick;
         this.soundResultCache = SoundTracker.findNearestSound(
@@ -102,8 +110,6 @@ public class FollowerEdgeRelayGoal extends Goal {
         );
         return this.soundResultCache;
     }
-
-
 
     private void moveToThrottled(BlockPos dest, double speed, boolean force) {
         if (dest == null) return;
@@ -133,7 +139,10 @@ public class FollowerEdgeRelayGoal extends Goal {
 
     @Override
     public boolean canUse() {
-        if (LivingWallCoordinator.isControlled(this.mob)) return false;
+        if (com.example.soundattract.integration.WatdMovementBridge.managed(this.mob)) return false;
+        if (LivingWallCoordinator.isControlled(this.mob)) {
+            return false;
+        }
         if (this.mob.isVehicle() || this.mob.isSleeping()) {
             return false;
         }
@@ -165,18 +174,22 @@ public class FollowerEdgeRelayGoal extends Goal {
             scanCooldownCounter--;
             return false;
         }
+        if (this.cacheTick != this.mob.level().getGameTime() && !CueScanBudget.tryAcquire(this.mob)) {
+            return false;
+        }
         scanCooldownCounter = scanCooldownTicks();
 
-        SoundTracker.SoundRecord newSound = getCachedNearestSound();
+        SoundTracker.SoundRecord newSound = getCachedNearestSound(true);
         if (newSound == null) {
             return false;
         }
+        relaySoundCue(newSound);
 
         if (this.mob.getTarget() != null && this.mob.getTarget().isAlive()) {
             double threshold = SoundAttractConfig.COMMON.highSoundWeightTargetOverride.get();
             if (threshold > 0 && newSound.weight >= threshold && isEligibleForOverride()) {
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] Mob {} dropping target for high-weight sound ({}).", this.mob.getName().getString(), newSound.weight);
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] Mob {} dropping target for high-weight sound ({}).", this.mob.getName().getString(), newSound.weight);
                 }
                 this.mob.setTarget(null);
                 this.highWeightOverrideActive = true;
@@ -200,8 +213,8 @@ public class FollowerEdgeRelayGoal extends Goal {
         this.cachedReturnLeader = null;
         this.returnLogCooldown = 0;
         this.raidScheduled = false;
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] START GOING_TO_SOUND: mob={} leader={} edgeMob={} deserter={} soundPos={} weight={}",
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] START GOING_TO_SOUND: mob={} leader={} edgeMob={} deserter={} soundPos={} weight={}",
                     mob.getName().getString(),
                     (leader != null ? leader.getName().getString() : "null"),
                     MobGroupManager.isEdgeMob(mob),
@@ -214,14 +227,18 @@ public class FollowerEdgeRelayGoal extends Goal {
 
     @Override
     public boolean canContinueToUse() {
-        if (LivingWallCoordinator.isControlled(this.mob)) return false;
+        if (com.example.soundattract.integration.WatdMovementBridge.managed(this.mob)) return false;
+        if (LivingWallCoordinator.isControlled(this.mob)) {
+            return false;
+        }
         if (this.mob.getTarget() != null && this.mob.getTarget().isAlive()) {
             double threshold = SoundAttractConfig.COMMON.highSoundWeightTargetOverride.get();
             SoundTracker.SoundRecord bestNow = getCachedNearestSound();
             if (threshold > 0 && bestNow != null && bestNow.weight >= threshold && isEligibleForOverride()) {
                 this.mob.setTarget(null);
                 this.highWeightOverrideActive = true;
-            } else if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()) {
+            } else if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()
+                    || CombatTargetGuard.hasRetainedElevatedTarget(this.mob)) {
                 return false;
             }
         }
@@ -230,14 +247,14 @@ public class FollowerEdgeRelayGoal extends Goal {
             return true;
         }
         if (!isMobEligible() || this.mob.isVehicle() || this.mob.isSleeping()) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] canContinueToUse -> FALSE (suppressed or ineligible) for mob {}.", mob.getName().getString());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] canContinueToUse -> FALSE (suppressed or ineligible) for mob {}.", mob.getName().getString());
             }
             return false;
         }
         if (this.targetSoundPos == null) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] canContinueToUse -> FALSE (targetSoundPos null) for mob {}.", mob.getName().getString());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] canContinueToUse -> FALSE (targetSoundPos null) for mob {}.", mob.getName().getString());
             }
             return false;
         }
@@ -247,21 +264,21 @@ public class FollowerEdgeRelayGoal extends Goal {
             boolean isDeserterHere = MobGroupManager.isDeserter(mob);
             if (isDeserterHere) {
 
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] Arrived at sound; deserter will NOT return. Ending goal for mob {}.", mob.getName().getString());
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] Arrived at sound; deserter will NOT return. Ending goal for mob {}.", mob.getName().getString());
                 }
                 return false;
             }
 
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] Arrived at sound; holding to return for mob {}.", mob.getName().getString());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] Arrived at sound; holding to return for mob {}.", mob.getName().getString());
             }
             return true;
         }
         SoundTracker.SoundRecord bestSoundNow = getCachedNearestSound();
         if (bestSoundNow == null) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] canContinueToUse -> FALSE (no best sound now) for mob {}.", mob.getName().getString());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] canContinueToUse -> FALSE (no best sound now) for mob {}.", mob.getName().getString());
             }
             return false;
         }
@@ -272,8 +289,8 @@ public class FollowerEdgeRelayGoal extends Goal {
         }
         double switchRatio = SoundAttractConfig.COMMON.soundSwitchRatio.get();
         if (bestSoundNow.weight > this.currentTargetWeight * switchRatio) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] canContinueToUse -> FALSE (switching to stronger sound {} > {}) for mob {}.",
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] canContinueToUse -> FALSE (switching to stronger sound {} > {}) for mob {}.",
                         String.format("%.2f", bestSoundNow.weight),
                         String.format("%.2f", this.currentTargetWeight),
                         mob.getName().getString());
@@ -287,13 +304,13 @@ public class FollowerEdgeRelayGoal extends Goal {
     public void stop() {
         boolean smartEdge = SoundAttractConfig.COMMON.edgeMobSmartBehavior.get();
         Mob leader = MobGroupManager.getLeader(mob);
-        this.mob.getNavigation().stop();
+        if (!CombatTargetGuard.hasLiveTarget(this.mob)) this.mob.getNavigation().stop();
 
         if (this.mob.isSprinting()) this.mob.setSprinting(false);
         if (leader != mob && smartEdge && edgeMobState == EdgeMobState.GOING_TO_SOUND) {
             edgeMobState = EdgeMobState.RETURNING_TO_LEADER;
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] stop(): follower {} transitioning to RETURNING_TO_LEADER.", mob.getName().getString());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] stop(): follower {} transitioning to RETURNING_TO_LEADER.", mob.getName().getString());
             }
             edgeArrivalTicks = 0;
         } else {
@@ -308,22 +325,24 @@ public class FollowerEdgeRelayGoal extends Goal {
         this.lastIssuedNavTarget = null;
         this.repathCooldown = 0;
         this.highWeightOverrideActive = false;
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] stop(): mob {} cleanup complete (state reset).", mob.getName().getString());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] stop(): mob {} cleanup complete (state reset).", mob.getName().getString());
         }
     }
 
     @Override
     public void tick() {
-        if (LivingWallCoordinator.isControlled(this.mob)) return;
+        if (LivingWallCoordinator.isControlled(this.mob)) {
+            return;
+        }
 
-        if (this.blockBreakerGoal != null && ((MobAccessor) this.mob).getGoalSelector().getAvailableGoals().stream().filter(goal -> goal.isRunning()).anyMatch(g -> g.getGoal() == this.blockBreakerGoal)) {
+        if (this.blockBreakerGoal != null && this.mob.goalSelector.getAvailableGoals().stream().filter(goal -> goal.isRunning()).anyMatch(g -> g.getGoal() == this.blockBreakerGoal)) {
             SoundTracker.SoundRecord bestPossibleSound = getCachedNearestSound();
             if (bestPossibleSound != null && this.cachedSound != null && !areSoundsEffectivelySame(bestPossibleSound, this.cachedSound)) {
                 double switchRatio = SoundAttractConfig.COMMON.soundSwitchRatio.get();
                 if (bestPossibleSound.weight > this.cachedSound.weight * switchRatio) {
-                    if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                        Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] {} found a better sound ({} > {}). Stopping block breaking.", this.mob.getName().getString(), bestPossibleSound.weight, this.cachedSound.weight);
+                    if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] {} found a better sound ({} > {}). Stopping block breaking.", this.mob.getName().getString(), bestPossibleSound.weight, this.cachedSound.weight);
                     }
                     BlockBreakerManager.scheduleRemove(this.mob, this.blockBreakerGoal);
                     this.blockBreakerGoal = null;
@@ -340,11 +359,11 @@ public class FollowerEdgeRelayGoal extends Goal {
             return;
         }
 
-
         if (this.edgeMobState != EdgeMobState.RETURNING_TO_LEADER) {
             SoundTracker.SoundRecord fresh = getCachedNearestSound();
             double switchRatio = SoundAttractConfig.COMMON.soundSwitchRatio.get();
             if (fresh != null) {
+                relaySoundCue(fresh);
                 if (this.targetSoundPos != null && fresh.pos.equals(this.targetSoundPos)) {
                     this.cachedSound = fresh;
                     this.currentTargetWeight = fresh.weight;
@@ -371,6 +390,7 @@ public class FollowerEdgeRelayGoal extends Goal {
         if (targetSoundPos == null && this.edgeMobState != EdgeMobState.RETURNING_TO_LEADER) {
             return;
         }
+        startSoundSourceBreakerIfArrived();
 
         if (scanCooldownCounter > 0) {
             scanCooldownCounter--;
@@ -378,7 +398,6 @@ public class FollowerEdgeRelayGoal extends Goal {
 
         boolean smartEdge = SoundAttractConfig.COMMON.edgeMobSmartBehavior.get();
         Mob leader = MobGroupManager.getLeader(mob);
-
 
         if (lastPos != null && mob.position().distanceToSqr(Vec3.atCenterOf(lastPos)) < 1.0) {
             stuckTicks++;
@@ -393,8 +412,8 @@ public class FollowerEdgeRelayGoal extends Goal {
             lastPos = mob.blockPosition();
         }
         if (stuckTicks >= 40 && SoundAttractConfig.COMMON.enableBlockBreaking.get()) {
-            if (SoundAttractConfig.COMMON.debugLogging.get() && stuckTicks == 40) {
-                Soundattract.LOGGER.info("[FollowerEdgeRelayGoal DEBUG] {} truly stuck. isStuck(): {}", mob.getName().getString(), this.mob.getNavigation().isStuck());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS) && stuckTicks == 40) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal DEBUG] {} truly stuck. isStuck(): {}", mob.getName().getString(), this.mob.getNavigation().isStuck());
             }
             if (this.blockBreakerGoal == null) {
 
@@ -409,17 +428,22 @@ public class FollowerEdgeRelayGoal extends Goal {
                         stuckTicks++;
                         if (stuckTicks >= 20 && SoundAttractConfig.COMMON.enableBlockBreaking.get()) {
                             if (this.blockBreakerGoal == null) {
-                                if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
                                     if (this.edgeMobState == EdgeMobState.RETURNING_TO_LEADER && destLeader != null) {
-                                        Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] {} returning to leader {} but stuck. Deploying BlockBreakerPosGoal toward leader.", mob.getName().getString(), destLeader.getName().getString());
+                                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] {} returning to leader {} but stuck. Deploying BlockBreakerPosGoal toward leader.", mob.getName().getString(), destLeader.getName().getString());
                                     } else {
-                                        Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] {} navigation DONE and far from goal. Deploying BlockBreakerPosGoal.", mob.getName().getString());
+                                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] {} navigation DONE and far from goal. Deploying BlockBreakerPosGoal.", mob.getName().getString());
                                     }
                                 }
                                 double timeMultiplier = SoundAttractConfig.COMMON.blockBreakingTimeMultiplier.get();
                                 boolean toolOnly = SoundAttractConfig.COMMON.blockBreakingToolOnly.get();
                                 boolean properTool = SoundAttractConfig.COMMON.blockBreakingProperToolOnly.get();
-                                BlockBreakerPosGoal newGoal = new BlockBreakerPosGoal(this.mob, destination, timeMultiplier, toolOnly, properTool, properTool);
+                                BlockBreakerPosGoal newGoal = this.edgeMobState != EdgeMobState.RETURNING_TO_LEADER
+                                        && destination != null && destination.equals(this.targetSoundPos)
+                                        ? BlockBreakerPosGoal.forSoundSource(this.mob, destination, this.cachedSound,
+                                                timeMultiplier, toolOnly, properTool, properTool)
+                                        : new BlockBreakerPosGoal(this.mob, destination, timeMultiplier,
+                                                toolOnly, properTool, properTool);
                                 BlockBreakerManager.scheduleAdd(this.mob, newGoal, 1);
                                 this.blockBreakerGoal = newGoal;
                             }
@@ -437,23 +461,20 @@ public class FollowerEdgeRelayGoal extends Goal {
             }
         }
 
-
-
         boolean isDeserter = MobGroupManager.isDeserter(this.mob);
         if (this.edgeMobState != EdgeMobState.RETURNING_TO_LEADER && (!smartEdge || (leader == mob && !isDeserter))) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[FollowerEdgeRelayGoal DEBUG] Fallback direct move to sound for {} (leader==mob: {}, smartEdge: {}, deserter: {}).", mob.getName().getString(), leader == mob, smartEdge, isDeserter);
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal DEBUG] Fallback direct move to sound for {} (leader==mob: {}, smartEdge: {}, deserter: {}).", mob.getName().getString(), leader == mob, smartEdge, isDeserter);
             }
             moveToThrottled(this.targetSoundPos, this.moveSpeed, false);
             return;
         }
 
-
         if (edgeMobState == null) {
             edgeMobState = EdgeMobState.GOING_TO_SOUND;
             moveToThrottled(this.targetSoundPos, this.moveSpeed, true);
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info(
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                         "Follower {} (leader: {}) starting to move to sound at {} (EdgeMobState: GOING_TO_SOUND)",
                         mob.getName().getString(),
                         leader.getName().getString(),
@@ -485,19 +506,19 @@ public class FollowerEdgeRelayGoal extends Goal {
                                 this.mob.level().getGameTime()
                         );
                         raidScheduled = true;
-                        if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
                             if (usedFallback) {
-                                Soundattract.LOGGER.info(
+                                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                         "[FollowerEdgeRelayGoal] {} consumed suppression signal and scheduled RAID for nearest leader {} at {} (fallback, no immediate relay).",
                                         mob.getName().getString(), raidLeader.getName().getString(), this.targetSoundPos);
                             } else {
-                                Soundattract.LOGGER.info(
+                                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                         "[FollowerEdgeRelayGoal] {} consumed suppression signal and scheduled RAID for leader {} at {} (no immediate relay).",
                                         mob.getName().getString(), raidLeader.getName().getString(), this.targetSoundPos);
                             }
                         }
-                    } else if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                        Soundattract.LOGGER.info(
+                    } else if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                 "[FollowerEdgeRelayGoal] {} suppression signal but no suitable leader found to schedule RAID.",
                                 mob.getName().getString());
                     }
@@ -515,14 +536,14 @@ public class FollowerEdgeRelayGoal extends Goal {
                 this.cachedReturnLeader = chosenLeaderSupp;
                 edgeMobState = EdgeMobState.RETURNING_TO_LEADER;
                 this.lastIssuedNavTarget = null;
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
                     if (this.cachedReturnLeader != null) {
-                        Soundattract.LOGGER.info(
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                 "[FollowerEdgeRelayGoal] {} suppression signal -> RETURNING_TO_LEADER (leader: {}).",
                                 mob.getName().getString(), this.cachedReturnLeader.getName().getString()
                         );
                     } else {
-                        Soundattract.LOGGER.info(
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                 "[FollowerEdgeRelayGoal] {} suppression signal but no leader to return to.", mob.getName().getString()
                         );
                     }
@@ -532,8 +553,8 @@ public class FollowerEdgeRelayGoal extends Goal {
                 return;
             }
             if (mob.position().distanceToSqr(Vec3.atCenterOf(targetSoundPos)) < getArrivalDistance() * getArrivalDistance()) {
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.info(
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                             "Follower {} arrived at sound location {}. Waiting for {} ticks.",
                             mob.getName().getString(),
                             targetSoundPos,
@@ -556,30 +577,29 @@ public class FollowerEdgeRelayGoal extends Goal {
                                 && !com.example.soundattract.ai.RaidManager.isRaidAdvancing(raidLeader)) {
                             com.example.soundattract.ai.RaidManager.scheduleRaid(raidLeader, this.targetSoundPos, this.mob.level().getGameTime());
                             raidScheduled = true;
-                            if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
                                 if (usedFallbackArr) {
-                                    Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] {} scheduled RAID for nearest leader {} at {} (arrival-phase, no immediate relay).",
+                                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] {} scheduled RAID for nearest leader {} at {} (arrival-phase, no immediate relay).",
                                             mob.getName().getString(), raidLeader.getName().getString(), this.targetSoundPos);
                                 } else {
-                                    Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] {} scheduled RAID for leader {} at {} (arrival-phase, no immediate relay).",
+                                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] {} scheduled RAID for leader {} at {} (arrival-phase, no immediate relay).",
                                             mob.getName().getString(), raidLeader.getName().getString(), this.targetSoundPos);
                                 }
                             }
-                        } else if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                            Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] {} arrival-phase but no suitable leader found to schedule RAID.", mob.getName().getString());
+                        } else if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] {} arrival-phase but no suitable leader found to schedule RAID.", mob.getName().getString());
                         }
                     }
 
                     if (MobGroupManager.isDeserter(this.mob)) {
-                        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                            Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] {} is a deserter; will NOT return after arrival. Ending goal.", mob.getName().getString());
+                        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] {} is a deserter; will NOT return after arrival. Ending goal.", mob.getName().getString());
                         }
                         targetSoundPos = null;
                         edgeMobState = null;
                         cachedReturnLeader = null;
                         return;
                     }
-
 
                     this.mob.getNavigation().stop();
                     if (this.blockBreakerGoal != null) {
@@ -593,14 +613,14 @@ public class FollowerEdgeRelayGoal extends Goal {
                     this.cachedReturnLeader = chosenLeader;
                     edgeMobState = EdgeMobState.RETURNING_TO_LEADER;
                     this.lastIssuedNavTarget = null;
-                    if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                    if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
                         if (this.cachedReturnLeader != null) {
-                            Soundattract.LOGGER.info(
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                     "Follower {} transitioning to RETURNING_TO_LEADER (leader: {}).",
                                     mob.getName().getString(), this.cachedReturnLeader.getName().getString()
                             );
                         } else {
-                            Soundattract.LOGGER.info(
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                     "Follower {} attempted to return but no leader found (deserter with no leaders in world).", mob.getName().getString()
                             );
                         }
@@ -613,8 +633,8 @@ public class FollowerEdgeRelayGoal extends Goal {
         } else if (edgeMobState == EdgeMobState.RETURNING_TO_LEADER) {
 
             if (MobGroupManager.isDeserter(this.mob)) {
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.info("[FollowerEdgeRelayGoal] {} is a deserter but entered RETURNING_TO_LEADER; aborting return.", mob.getName().getString());
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[FollowerEdgeRelayGoal] {} is a deserter but entered RETURNING_TO_LEADER; aborting return.", mob.getName().getString());
                 }
                 if (this.mob.isSprinting()) this.mob.setSprinting(false);
                 targetSoundPos = null;
@@ -630,12 +650,12 @@ public class FollowerEdgeRelayGoal extends Goal {
                 if (!this.mob.isSprinting()) this.mob.setSprinting(true);
                 double sprintMult = SoundAttractConfig.COMMON.groupSprintMultiplier.get();
                 moveToThrottled(returnLeader.blockPosition(), this.moveSpeed * sprintMult, false);
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
                     if (returnLogCooldown <= 0) {
                         double distSq = mob.distanceToSqr(returnLeader);
                         boolean navDone = mob.getNavigation().isDone();
                         boolean navStuck = mob.getNavigation().isStuck();
-                        Soundattract.LOGGER.info(
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                 "[FollowerEdgeRelayGoal DEBUG] Returning: mob={} pos=({}, {}, {}) leader={} leaderPos=({}, {}, {}) distSq={} navDone={} navStuck={} cachedLeader={}",
                                 mob.getName().getString(),
                                 String.format("%.1f", mob.getX()), String.format("%.1f", mob.getY()), String.format("%.1f", mob.getZ()),
@@ -651,8 +671,8 @@ public class FollowerEdgeRelayGoal extends Goal {
 
                 double returnArrive = SoundAttractConfig.COMMON.leaderReturnArrivalDistance.get();
                 if (mob.distanceToSqr(returnLeader) < (returnArrive * returnArrive)) {
-                    if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                        Soundattract.LOGGER.info(
+                    if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                                 "Follower {} reached leader {}. Stopping edge relay goal (will re-evaluate).",
                                 mob.getName().getString(),
                                 returnLeader.getName().getString()
@@ -667,8 +687,8 @@ public class FollowerEdgeRelayGoal extends Goal {
                     return;
                 }
             } else {
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.info(
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.MOB_GROUPS)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, 
                             "Follower {} lost its leader while returning. Stopping edge relay goal.",
                             mob.getName().getString()
                     );
@@ -687,11 +707,30 @@ public class FollowerEdgeRelayGoal extends Goal {
         }
     }
 
-    /**
-     * Returns true if this mob qualifies for the high-sound-weight target override:
-     * - Must detect a sound at or above the configured weight threshold
-     * - Must NOT be in an active raid phase
-     */
+    private void relaySoundCue(SoundTracker.SoundRecord sound) {
+        if (sound == null || sound.soundId == null || !SoundAttractConfig.COMMON.edgeMobSmartBehavior.get()) return;
+        if (SoundAttractConfig.COMMON.enableSecondBrain.get()
+                && ClueDirector.reportScoutSound(this.mob, sound) != 0L) return;
+        MobGroupManager.relaySoundToLeader(this.mob, sound.soundId,
+                sound.pos.getX() + 0.5, sound.pos.getY() + 0.5, sound.pos.getZ() + 0.5,
+                sound.range, sound.weight, this.mob.level().getGameTime());
+    }
+
+    private void startSoundSourceBreakerIfArrived() {
+        if (this.blockBreakerGoal != null || this.edgeMobState == EdgeMobState.RETURNING_TO_LEADER
+                || !SoundAttractConfig.COMMON.enableBlockBreaking.get() || this.cachedSound == null
+                || this.targetSoundPos == null || !this.mob.getNavigation().isDone()
+                || this.mob.blockPosition().distSqr(this.targetSoundPos) >= 4.0D
+                || !BlockBreakerPosGoal.isSoundSourceBlock(this.mob, this.cachedSound)) return;
+        this.blockBreakerGoal = BlockBreakerPosGoal.forSoundSource(this.mob, this.targetSoundPos,
+                this.cachedSound, SoundAttractConfig.COMMON.blockBreakingTimeMultiplier.get(),
+                SoundAttractConfig.COMMON.blockBreakingToolOnly.get(),
+                SoundAttractConfig.COMMON.blockBreakingProperToolOnly.get(),
+                SoundAttractConfig.COMMON.blockBreakingProperToolOnly.get());
+        BlockBreakerManager.scheduleAdd(this.mob, this.blockBreakerGoal, 1);
+    }
+
+
     private boolean shouldOverrideTarget() {
         double threshold = SoundAttractConfig.COMMON.highSoundWeightTargetOverride.get();
         if (threshold <= 0) return false;
@@ -726,4 +765,3 @@ public class FollowerEdgeRelayGoal extends Goal {
                 && Math.abs(s1.weight - s2.weight) < 0.01;
     }
 }
-

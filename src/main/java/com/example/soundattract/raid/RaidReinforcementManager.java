@@ -1,6 +1,8 @@
 package com.example.soundattract.raid;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.ai.MobGroupManager;
 import com.example.soundattract.config.SoundAttractConfig;
 import net.minecraft.core.BlockPos;
@@ -20,6 +22,7 @@ public final class RaidReinforcementManager {
     private RaidReinforcementManager() {}
 
     private static final int MAX_RUNTIME_REINFORCEMENTS = 65536;
+
     private static final Cache<Mob, RaidSpawnState> STATES = Caffeine.newBuilder()
             .weakKeys()
             .maximumSize(8192)
@@ -32,40 +35,32 @@ public final class RaidReinforcementManager {
     private static final class RaidSpawnState {
         long lastSpawnTick;
         final Map<EntityType<?>, Integer> spawnedCounts = new HashMap<>();
-        final List<UUID> spawnedEntityUuids = new ArrayList<>();
         int totalSpawned;
     }
 
     public static void trySpawnReinforcement(ServerLevel level, Mob leader, BlockPos raidTarget) {
-        trySpawnReinforcement(level, leader, raidTarget, null, false);
-    }
-
-    static void trySpawnReinforcement(ServerLevel level, Mob leader, BlockPos raidTarget,
-                                      EntityType<?> selectedTypeForDeterministicCall) {
-        trySpawnReinforcement(level, leader, raidTarget, selectedTypeForDeterministicCall, true);
-    }
-
-    private static void trySpawnReinforcement(ServerLevel level, Mob leader, BlockPos raidTarget,
-                                              EntityType<?> selectedTypeForDeterministicCall,
-                                              boolean deterministicCall) {
         if (level == null || leader == null || raidTarget == null || leader.isRemoved() || !leader.isAlive()) return;
-        if (!deterministicCall) {
-            try {
-                if (!SoundAttractConfig.COMMON.enableRaidReinforcements.get()) return;
-            } catch (Throwable ignored) { return; }
-        }
+        try {
+            if (!SoundAttractConfig.COMMON.enableRaidReinforcements.get()) return;
+        } catch (Throwable ignored) { return; }
 
         long now = level.getGameTime();
-        RaidSpawnState state = STATES.get(leader, k -> new RaidSpawnState());
+        RaidSpawnState state = STATES.get(leader, ignored -> new RaidSpawnState());
 
         int interval = 40;
-        try { interval = Math.max(20, SoundAttractConfig.COMMON.raidReinforcementInterval.get()); } catch (Throwable ignored) { interval = 20; }
+        try {
+            interval = Math.max(20, SoundAttractConfig.COMMON.raidReinforcementInterval.get());
+        } catch (Throwable ignored) {
+            interval = 20;
+        }
         if (now - state.lastSpawnTick < interval) return;
         state.lastSpawnTick = now;
 
         int maxTotal = 80;
-        try { maxTotal = Math.max(0, Math.min(MAX_RUNTIME_REINFORCEMENTS,
-                SoundAttractConfig.COMMON.raidMaxTotalMobs.get())); } catch (Throwable ignored) {}
+        try {
+            maxTotal = Math.max(0, Math.min(MAX_RUNTIME_REINFORCEMENTS,
+                    SoundAttractConfig.COMMON.raidMaxTotalMobs.get()));
+        } catch (Throwable ignored) {}
         if (state.totalSpawned >= maxTotal) return;
 
         double diffMult = 1.0;
@@ -80,9 +75,8 @@ public final class RaidReinforcementManager {
 
         if (nearbyMobs.isEmpty()) return;
 
-        EntityType<?> type = selectedTypeForDeterministicCall != null
-                ? selectedTypeForDeterministicCall
-                : nearbyMobs.get(level.getRandom().nextInt(nearbyMobs.size())).getType();
+        Mob template = nearbyMobs.get(level.getRandom().nextInt(nearbyMobs.size()));
+        EntityType<?> type = template.getType();
         ResourceLocation typeId = BuiltInRegistries.ENTITY_TYPE.getKey(type);
 
         Integer capForType = caps.get(typeId);
@@ -104,50 +98,44 @@ public final class RaidReinforcementManager {
             spawned.moveTo(spawnPos.getX() + 0.5, spawnPos.getY(), spawnPos.getZ() + 0.5, level.getRandom().nextFloat() * 360.0F, 0.0F);
             spawned.finalizeSpawn(level, level.getCurrentDifficultyAt(spawnPos), MobSpawnType.EVENT, null);
             spawned.setPersistenceRequired();
-            if (!level.addFreshEntity(spawned)) return;
-            
+            level.addFreshEntity(spawned);
+
             com.example.soundattract.ai.RaidManager.registerPersistentRaidMob(leader, spawned);
 
             state.spawnedCounts.merge(type, 1, Integer::sum);
-            state.spawnedEntityUuids.add(spawned.getUUID());
             state.totalSpawned++;
 
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[RaidReinforcementManager] Spawned {} at {} for leader {} (total: {}/{})",
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
+                SoundAttractMod.LOGGER.info("[RaidReinforcementManager] Spawned {} at {} for leader {} (total: {}/{})",
                         typeId, spawnPos, leader.getName().getString(), state.totalSpawned, maxTotal);
             }
         } catch (Throwable e) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.warn("[RaidReinforcementManager] Failed to spawn reinforcement: {}", e.getMessage());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
+                SoundAttractMod.LOGGER.warn("[RaidReinforcementManager] Failed to spawn reinforcement: {}", e.getMessage());
             }
         }
     }
 
     public static void clearState(Mob leader) {
-        STATES.invalidate(leader);
+        if (leader != null) STATES.invalidate(leader);
     }
 
-    public static void clearLevel(ServerLevel level) {
-        if (level == null) return;
-        STATES.asMap().keySet().removeIf(mob -> mob.level() == level);
-        cachedCaps = null;
-        cachedCapsTick = -1;
-    }
 
     public static void clearAll() {
         STATES.invalidateAll();
         cachedCaps = null;
-        cachedCapsTick = -1;
+        cachedCapsTick = -1L;
     }
 
-    static List<Mob> spawnedEntitiesForTesting(ServerLevel level, Mob leader) {
-        RaidSpawnState state = STATES.getIfPresent(leader);
-        if (state == null) return List.of();
-        return state.spawnedEntityUuids.stream()
-                .map(level::getEntity)
-                .filter(Mob.class::isInstance)
-                .map(Mob.class::cast)
-                .toList();
+
+    public static void clearLevel(ServerLevel level) {
+        if (level == null) {
+            return;
+        }
+        STATES.asMap().entrySet().removeIf(entry -> {
+                Mob leader = entry.getKey();
+                return leader == null || leader.level() == level;
+        });
     }
 
     private static BlockPos findSpawnPos(ServerLevel level, BlockPos near) {
@@ -197,4 +185,3 @@ public final class RaidReinforcementManager {
         return result;
     }
 }
-

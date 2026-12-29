@@ -1,20 +1,23 @@
 package com.example.soundattract.registration;
 
-import com.example.soundattract.Soundattract;
-import net.minecraft.core.Registry;
+import com.example.soundattract.SoundAttractMod;
+import net.minecraft.core.particles.ParticleType;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
+import com.example.soundattract.platform.registries.DeferredRegister;
+import com.example.soundattract.platform.registries.DeferredHolder;
 
 public final class ModParticles {
-    public static final SimpleParticleType WIND_SCENT_WISP = Registry.register(
-            BuiltInRegistries.PARTICLE_TYPE,
-            ResourceLocation.fromNamespaceAndPath(Soundattract.MOD_ID, "wind_scent_wisp"),
-            new SimpleParticleType(false) {});
+    public static final DeferredRegister<ParticleType<?>> PARTICLE_TYPES =
+            DeferredRegister.create(BuiltInRegistries.PARTICLE_TYPE, SoundAttractMod.MOD_ID);
 
-    public static void register() {
-    }
+    public static final DeferredHolder<ParticleType<?>, SimpleParticleType> WIND_SCENT_WISP =
+            PARTICLE_TYPES.register("wind_scent_wisp", () -> net.fabricmc.fabric.api.particle.v1.FabricParticleTypes.simple());
 
     private ModParticles() {
+    }
+
+    public static void register() {
+        PARTICLE_TYPES.register();
     }
 }

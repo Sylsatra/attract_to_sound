@@ -1,6 +1,6 @@
 package com.example.soundattract.mixin;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import net.fabricmc.loader.api.FabricLoader;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -25,9 +25,9 @@ public class CustomNpcsMixinPlugin implements IMixinConfigPlugin {
     public void onLoad(String mixinPackage) {
         customNpcsPresent = FabricLoader.getInstance().isModLoaded(CUSTOMNPCS_MOD_ID);
         if (customNpcsPresent) {
-            Soundattract.LOGGER.info("[CustomNPCs] Mod detected, enabling core CustomNPCs mixins");
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Mod detected, enabling core CustomNPCs mixins");
         } else {
-            Soundattract.LOGGER.info("[CustomNPCs] Mod not detected, disabling all CustomNPCs mixins");
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS, "[CustomNPCs] Mod not detected, disabling all CustomNPCs mixins");
         }
     }
 

@@ -3,40 +3,37 @@
   "minVersion": "0.8",
   "package": "com.example.soundattract.mixin",
   "compatibilityLevel": "JAVA_21",
-  "plugin": "com.example.soundattract.mixin.CustomNpcsMixinPlugin",
   "mixins": [
     "HurtByTargetGoalMixin",
+    "TargetGoalMixin",
+    "RandomStrollGoalMixin",
     "LivingEntityLosMixin",
     "SensingMixin",
-    "CustomNpcsUpdateTasksMixin",
     "ItemStackMixin",
     "LivingEntityMixin",
-    "CustomNpcStealthTargetMixin",
     "EntityMixin",
-    "LevelChunkMixin",
-    "WalkNodeEvaluatorMixin",
-    "LivingBridgePathNavigationMixin",
     "SnowballMixin",
     "ThrownPotionMixin",
     "MobAccessor",
-    "EnchantmentConcealMixin",
+    "WalkNodeEvaluatorMixin",
+    "LivingBridgePathNavigationMixin",
+    "SharedMeleeAttackGoalMixin",
+    "MobGoalContextMixin",
+    "WrappedGoalProfilerMixin",
+    "PathNavigationProfilerMixin",
+    "PiledUpMobMixin",
     "LootTableMixin",
-    "ProjectileMixin"
+    "EnchantmentConcealMixin"
   ],
   "client": [
     "HumanoidArmorLayerMixin",
     "ItemInHandLayerMixin",
     "SimpleTextureMixin",
     "HttpTextureMixin",
-    "SimpleTextureTextureImageMixin",
     "NativeImageAccessor",
-    "LivingEntityRendererRenderMixin",
-    "LivingEntityRendererCamoMixin",
-    "CustomNpcsRenderCustomNpcMixin",
-    "CustomNpcsLayerBackItemMixin",
-    "SoundEngineMixin"
+    "ClingerPoseMixin",
+    "SimpleTextureTextureImageMixin"
   ],
-  "server": [],
   "injectors": {
     "defaultRequire": 1
   }

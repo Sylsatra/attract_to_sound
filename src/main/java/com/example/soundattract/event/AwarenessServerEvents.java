@@ -1,14 +1,17 @@
 package com.example.soundattract.event;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.ai.FollowScentGoal;
 import com.example.soundattract.ai.MobGroupManager;
 import com.example.soundattract.ai.RaidManager;
 import com.example.soundattract.config.SoundAttractConfig;
+import com.example.soundattract.config.DebugLoggingConfig;
+import com.example.soundattract.integration.wind.AtmosphericWindCompat;
 import com.example.soundattract.integration.spoiled.SpoiledScentIntegration;
 import com.example.soundattract.event.StealthDetectionEvents;
 import com.example.soundattract.network.AwarenessSnapshotMessage;
 import com.example.soundattract.network.SoundAttractNetwork;
+import com.example.soundattract.scents.ScentManager;
 import com.example.soundattract.camo.CamouflageCapability;
 import com.example.soundattract.tracking.SoundTracker;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -20,10 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -31,16 +31,24 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import com.example.soundattract.platform.event.tick.ServerTickEvent;
+import com.example.soundattract.platform.event.server.ServerStoppedEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.ModList;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
 
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class AwarenessServerEvents {
     private static final int ALERT_PROXIMITY = 1;
     private static final int ALERT_DETECTED = 2;
     private static final int ALERT_NEAR_MISS = 3;
     private static final int ALERT_SCENT = 4;
     private static final int ALERT_RAID = 5;
+    private static final int MAX_ALERTS = 128;
 
 
     private static final Cache<UUID, AlertEntry> EXTRA_ALERTS = Caffeine.newBuilder()
@@ -51,7 +59,15 @@ public final class AwarenessServerEvents {
             .maximumSize(4096)
             .expireAfterAccess(15, TimeUnit.MINUTES)
             .build();
+    private static final Cache<UUID, Long> LAST_SCENT_DEBUG_LOG = Caffeine.newBuilder()
+            .maximumSize(4096)
+            .expireAfterAccess(15, TimeUnit.MINUTES)
+            .build();
     private static final Cache<UUID, WindshieldState> WINDSHIELD_STATES = Caffeine.newBuilder()
+            .maximumSize(4096)
+            .expireAfterAccess(15, TimeUnit.MINUTES)
+            .build();
+    private static final Cache<UUID, Long> LAST_WINDSHIELD_DEBUG_LOG = Caffeine.newBuilder()
             .maximumSize(4096)
             .expireAfterAccess(15, TimeUnit.MINUTES)
             .build();
@@ -62,51 +78,42 @@ public final class AwarenessServerEvents {
     private static volatile List<String> cachedOdorEntries = List.of();
     private static volatile Map<String, Double> cachedOdorValues = Map.of();
 
-    private static boolean registered;
-
     private AwarenessServerEvents() {
-    }
-
-    public static void register() {
-        if (registered) {
-            return;
-        }
-        registered = true;
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> onServerStopped());
-        ServerTickEvents.END_SERVER_TICK.register(AwarenessServerEvents::onServerTick);
     }
 
     public static void recordNearMiss(Mob mob) {
         if (mob != null && mob.level() != null) {
-            EXTRA_ALERTS.put(mob.getUUID(), new AlertEntry(ALERT_NEAR_MISS, 0xFFFFB000, 0.0f, mob.level().getGameTime() + 30L));
+            long expiresAt = mob.level().getGameTime() + 30L;
+            EXTRA_ALERTS.put(mob.getUUID(), new AlertEntry(ALERT_NEAR_MISS, 0xFFFFB000, 0.0f, expiresAt));
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.ARROW_INVESTIGATION)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[MobAlertDebug] Near-miss alert recorded: entityId={}, uuid={}, expiresAt={}",
+                        mob.getId(), mob.getUUID(), expiresAt);
+            }
         }
     }
 
-    private static void onServerStopped() {
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
         EXTRA_ALERTS.invalidateAll();
         ODOR_CACHE.invalidateAll();
+        LAST_SCENT_DEBUG_LOG.invalidateAll();
         WINDSHIELD_STATES.invalidateAll();
+        LAST_WINDSHIELD_DEBUG_LOG.invalidateAll();
         LAST_DETECTED.invalidateAll();
         cachedOdorEntries = List.of();
         cachedOdorValues = Map.of();
     }
 
-    private static void onServerTick(net.minecraft.server.MinecraftServer server) {
-        if (server == null) {
-            return;
-        }
-        for (ServerLevel level : server.getAllLevels()) {
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        for (ServerLevel level : event.getServer().getAllLevels()) {
             long gameTime = level.getGameTime();
             for (ServerPlayer player : level.players()) {
-                if (shouldSendSnapshotAtTick(player.getId(), gameTime)) {
+                if ((player.getId() + gameTime) % 5L == 0L) {
                     sendSnapshot(level, player);
                 }
             }
         }
-    }
-
-    static boolean shouldSendSnapshotAtTick(int playerId, long gameTime) {
-        return (playerId + gameTime) % 5L == 0L;
     }
 
     private static void sendSnapshot(ServerLevel level, ServerPlayer player) {
@@ -115,8 +122,7 @@ public final class AwarenessServerEvents {
         float noise = calculateNoise(level, player);
         int scent = calculateScent(level, player);
         boolean windshielded = isWindshielded(level, player);
-        SoundAttractNetwork.sendAwarenessSnapshot(player,
-                new AwarenessSnapshotMessage(visibility, noise, scent, windshielded, scan.alerts()));
+        com.example.soundattract.platform.network.PacketDistributor.sendToPlayer(player, new AwarenessSnapshotMessage(visibility, noise, scent, windshielded, scan.alerts()));
     }
 
     private static float calculateVisibility(ServerPlayer player, double maximum) {
@@ -185,7 +191,7 @@ public final class AwarenessServerEvents {
             SpoiledOdorScan spoiledOdor = spoiledEnabled && spoiledOdorPerItem > 0.0 ? new SpoiledOdorScan() : null;
             Map<String, Double> values = parseOdorValues();
             for (ItemStack stack : player.getInventory().items) {
-                ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                ResourceLocation id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
                 if (id != null) {
                     foodOdor += stack.getCount() * values.getOrDefault(id.toString(), 0.0);
                 }
@@ -194,7 +200,7 @@ public final class AwarenessServerEvents {
                 }
             }
             for (ItemStack stack : player.getArmorSlots()) {
-                ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                ResourceLocation id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
                 if (id != null) {
                     foodOdor += stack.getCount() * values.getOrDefault(id.toString(), 0.0);
                 }
@@ -202,24 +208,36 @@ public final class AwarenessServerEvents {
                     spoiledOdor.add(stack, spoiledOdorPerItem);
                 }
             }
-            ResourceLocation offhandId = BuiltInRegistries.ITEM.getKey(player.getOffhandItem().getItem());
+            ResourceLocation offhandId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getOffhandItem().getItem());
             if (offhandId != null) {
                 foodOdor += values.getOrDefault(offhandId.toString(), 0.0) * player.getOffhandItem().getCount();
             }
             if (spoiledOdor != null) {
                 spoiledOdor.add(player.getOffhandItem(), spoiledOdorPerItem);
+                if (spoiledOdor.stacks > 0 && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SPOILED)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[Spoiled] Added {} odor for player {} from {} tagged stack(s) ({} item(s)).",
+                            spoiledOdor.odor, player.getName().getString(), spoiledOdor.stacks, spoiledOdor.items);
+                }
             }
             cached = new OdorEntry(foodOdor, spoiledOdor == null ? 0.0 : spoiledOdor.odor,
                     now + SoundAttractConfig.COMMON.playerOdorScanIntervalTicks.get());
             ODOR_CACHE.put(player.getUUID(), cached);
         }
-        double scentBlockFactor = CamouflageCapability.getCapability(player)
-                .map(CamouflageCapability::getScentBlockFactor)
-                .orElse(0.0);
+        double scentBlockFactor = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(player).getScentBlockFactor();
         double scentBlockMultiplier = 1.0 - Math.max(0.0, Math.min(1.0, scentBlockFactor));
         double temperatureMultiplier = com.example.soundattract.integration.toughasnails.ToughAsNailsStateCache.scentMultiplier(player, now);
         double effective = (1.0 + cached.rawFoodOdor() + cached.spoiledOdor())
                 * scentBlockMultiplier * temperatureMultiplier;
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
+            Long previousLog = LAST_SCENT_DEBUG_LOG.getIfPresent(player.getUUID());
+            if (previousLog == null || now - previousLog >= 100L) {
+                int scentLevel = calculateScentLevel(effective);
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[Scent] Player {} odor: baseFoodItems={}, spoiledFood={}, scentBlockMultiplier={}, temperatureMultiplier={}, effective={}, HUD level={}",
+                        player.getName().getString(), cached.rawFoodOdor(), cached.spoiledOdor(), scentBlockMultiplier,
+                        temperatureMultiplier, effective, scentLevel);
+                LAST_SCENT_DEBUG_LOG.put(player.getUUID(), now);
+            }
+        }
         return effective;
     }
 
@@ -260,8 +278,9 @@ public final class AwarenessServerEvents {
     }
 
     public static boolean isWindshielded(ServerLevel level, ServerPlayer player) {
-        double windSpeed = 1.0;
-        WindshieldCoverage coverage = getWindshieldCoverage(level, player, new Vec3(-1.0, 0.0, 0.0));
+        AtmosphericWindCompat.WindSample windSample = AtmosphericWindCompat.sample(level, player.blockPosition());
+        double windSpeed = windSample.speed();
+        WindshieldCoverage coverage = getWindshieldCoverage(level, player, windSample.direction());
         UUID playerId = player.getUUID();
         ResourceLocation dimension = level.dimension().location();
         WindshieldState previousState = WINDSHIELD_STATES.getIfPresent(playerId);
@@ -274,11 +293,27 @@ public final class AwarenessServerEvents {
         boolean speedSufficient = windSpeed >= minimumWindSpeed;
         boolean active = coverage.strength() >= threshold && speedSufficient;
         WINDSHIELD_STATES.put(playerId, new WindshieldState(active, dimension));
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.WIND)) {
+            Long previousLog = LAST_WINDSHIELD_DEBUG_LOG.getIfPresent(playerId);
+            boolean stateChanged = previousState == null || !previousState.dimension().equals(dimension)
+                    || previousState.active() != active;
+            if (stateChanged || previousLog == null || level.getGameTime() - previousLog >= 100L) {
+                String reason = active ? "protected" : !speedSufficient ? "wind_below_minimum" : "coverage_below_threshold";
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[Wind Integration] Windshield for {} in {}: state={}, reason={}, source={}, speed={}, minimumSpeed={}, direction={}, laneCoverage=[{},{},{}], strength={}, threshold={}, canSeeSky={}",
+                        player.getName().getString(), dimension, active, reason,
+                        windSample.source().label(), windSpeed, minimumWindSpeed,
+                        windSample.direction(), coverage.firstLane(), coverage.middleLane(), coverage.lastLane(),
+                        coverage.strength(), threshold, coverage.canSeeSky());
+                LAST_WINDSHIELD_DEBUG_LOG.put(playerId, level.getGameTime());
+            }
+        }
         return active;
     }
 
     private static final class SpoiledOdorScan {
         private double odor;
+        private int stacks;
+        private int items;
 
         private void add(ItemStack stack, double odorPerItem) {
             double progress = SpoiledScentIntegration.spoilageProgress(stack);
@@ -286,6 +321,8 @@ public final class AwarenessServerEvents {
                 return;
             }
             odor += progress * odorPerItem * stack.getCount();
+            stacks++;
+            items += stack.getCount();
         }
     }
 
@@ -331,19 +368,17 @@ public final class AwarenessServerEvents {
         return new WindshieldCoverage(firstLane, middleLane, lastLane, true);
     }
 
-    static double alertScanRadius() {
-        return Math.max(48.0, SoundAttractConfig.COMMON.maxStealthDetectionRange.get());
-    }
-
-    private static AwarenessScan scanAwareness(ServerLevel level, ServerPlayer player) {
+    static AwarenessScan scanAwareness(ServerLevel level, ServerPlayer player) {
         double maximum = 0.0;
-        List<AwarenessSnapshotMessage.Alert> alerts = new ArrayList<>(128);
+        List<AwarenessSnapshotMessage.Alert> alerts = null;
         long now = level.getGameTime();
         double maxConfigRange = SoundAttractConfig.COMMON.maxStealthDetectionRange.get();
-        double alertRadius = alertScanRadius();
+        double alertRadius = Math.max(48.0, maxConfigRange);
+        double alertRadiusSq = alertRadius * alertRadius;
         net.minecraft.world.phys.AABB alertBounds = player.getBoundingBox().inflate(alertRadius);
         double maxConfigRangeSq = maxConfigRange * maxConfigRange;
-        for (Mob mob : level.getEntitiesOfClass(Mob.class, alertBounds, Mob::isAlive)) {
+        List<Mob> candidates = level.getEntitiesOfClass(Mob.class, alertBounds, Mob::isAlive);
+        for (Mob mob : candidates) {
             double distSq = mob.distanceToSqr(player);
             double detectionRange;
             if (distSq <= maxConfigRangeSq) {
@@ -352,67 +387,67 @@ public final class AwarenessServerEvents {
             } else {
                 detectionRange = 0.0;
             }
-            if (distSq > alertRadius * alertRadius) {
+            if (distSq > alertRadiusSq) {
                 continue;
             }
-            AwarenessSnapshotMessage.Alert alert = createAlert(level, player, mob, detectionRange, distSq, now);
+            AwarenessSnapshotMessage.Alert alert = createAlert(player, mob, detectionRange, distSq, now);
             if (alert != null) {
+                if (alerts == null) {
+                    alerts = new ArrayList<>(Math.min(MAX_ALERTS, candidates.size()));
+                }
                 alerts.add(alert);
-                if (alerts.size() >= 128) {
+                if (alerts.size() >= MAX_ALERTS) {
                     break;
                 }
             }
         }
-        return new AwarenessScan(maximum, alerts);
+        return new AwarenessScan(maximum, alerts == null ? List.of() : alerts);
     }
 
-    private static AwarenessSnapshotMessage.Alert createAlert(ServerLevel level, ServerPlayer player, Mob mob,
+    private static AwarenessSnapshotMessage.Alert createAlert(ServerPlayer player, Mob mob,
                                                               double detectionRange, double distSq, long now) {
-        double distance = Math.sqrt(distSq);
-        AlertEntry extra = EXTRA_ALERTS.getIfPresent(mob.getUUID());
-        DetectionKey detectionKey = new DetectionKey(mob.getUUID(), player.getUUID());
-        Long detectedUntil = LAST_DETECTED.getIfPresent(detectionKey);
+        UUID mobId = mob.getUUID();
+        AlertEntry extra = EXTRA_ALERTS.getIfPresent(mobId);
         if (extra != null) {
             if (extra.expiresAt() >= now) {
-
-
-                return new AwarenessSnapshotMessage.Alert(mob.getUUID(), mob.getId(), extra.type(), extra.color(),
-                        extra.progress(), extra.expiresAt() - 29L);
-            } else {
-                EXTRA_ALERTS.invalidate(mob.getUUID());
+                long triggerId = extra.type() == ALERT_NEAR_MISS ? extra.expiresAt() - 29L : 0L;
+                return new AwarenessSnapshotMessage.Alert(mobId, mob.getId(), extra.type(), extra.color(), extra.progress(), triggerId);
             }
+            EXTRA_ALERTS.invalidate(mobId);
         }
-        if (detectionRange > 0.0 && distSq <= detectionRange * detectionRange) {
-            if (StealthDetectionEvents.canMobDetectPlayerWithRange(mob, player, detectionRange)) {
-                LAST_DETECTED.put(detectionKey, now + 40L);
-                return new AwarenessSnapshotMessage.Alert(mob.getUUID(), mob.getId(), ALERT_DETECTED, 0xFFFF3030, 1.0f);
-            }
-        } else if (detectionRange <= 0.0) {
-            if (StealthDetectionEvents.canMobDetectPlayerWithRange(mob, player, 0.0)) {
-                LAST_DETECTED.put(detectionKey, now + 40L);
-                return new AwarenessSnapshotMessage.Alert(mob.getUUID(), mob.getId(), ALERT_DETECTED, 0xFFFF3030, 1.0f);
-            }
+        DetectionKey detectionKey = new DetectionKey(mobId, player.getUUID());
+        double detectionRangeSq = detectionRange * detectionRange;
+        if ((detectionRange <= 0.0 || distSq <= detectionRangeSq)
+                && StealthDetectionEvents.canMobDetectPlayerWithRange(mob, player, Math.max(0.0, detectionRange))) {
+            LAST_DETECTED.put(detectionKey, now + 40L);
+            return new AwarenessSnapshotMessage.Alert(mobId, mob.getId(), ALERT_DETECTED, 0xFFFF3030, 1.0f);
         }
+        Long detectedUntil = LAST_DETECTED.getIfPresent(detectionKey);
         if (detectedUntil != null) {
             if (detectedUntil >= now) {
-                return new AwarenessSnapshotMessage.Alert(mob.getUUID(), mob.getId(), ALERT_DETECTED, 0xFFFF3030, 1.0f);
-            } else {
-                LAST_DETECTED.invalidate(detectionKey);
+                return new AwarenessSnapshotMessage.Alert(mobId, mob.getId(), ALERT_DETECTED, 0xFFFF3030, 1.0f);
             }
+            LAST_DETECTED.invalidate(detectionKey);
         }
-        if (isRaidLeader(mob) && (RaidManager.isRaidTicking(mob) || RaidManager.isRaidAdvancing(mob))) {
-            return new AwarenessSnapshotMessage.Alert(mob.getUUID(), mob.getId(), ALERT_RAID,
-                    RaidManager.isRaidAdvancing(mob) ? 0xFFFF3030 : 0xFFFFC040, 1.0f);
+        if (isRaidLeader(mob)) {
+            boolean advancing = RaidManager.isRaidAdvancing(mob);
+            if (advancing || RaidManager.isRaidTicking(mob)) {
+                return new AwarenessSnapshotMessage.Alert(mobId, mob.getId(), ALERT_RAID,
+                        advancing ? 0xFFFF3030 : 0xFFFFC040, 1.0f);
+            }
         }
         FollowScentGoal scentGoal = getScentGoal(mob);
         if (scentGoal != null && scentGoal.isFollowingScent()) {
-            double targetDistance = scentGoal.getTargetPosition() == null ? 0.0 : mob.position().distanceTo(scentGoal.getTargetPosition());
-            float progress = clamp((float) (1.0 - targetDistance / Math.max(1.0, SoundAttractConfig.COMMON.scentDetectionRadius.get())));
-            return new AwarenessSnapshotMessage.Alert(mob.getUUID(), mob.getId(), ALERT_SCENT,
+            Vec3 targetPosition = scentGoal.getTargetPosition();
+            double targetDistance = targetPosition == null ? 0.0 : mob.position().distanceTo(targetPosition);
+            float progress = clamp((float) (1.0 - targetDistance / Math.max(1.0, com.example.soundattract.scents.MobSmell.range(mob))));
+            return new AwarenessSnapshotMessage.Alert(mobId, mob.getId(), ALERT_SCENT,
                     blendColor(0xFFFFFF30, 0xFFFF3030, progress), progress);
         }
-        if (detectionRange > 0.0 && distance >= detectionRange * 0.8 && distance < detectionRange) {
-            return new AwarenessSnapshotMessage.Alert(mob.getUUID(), mob.getId(), ALERT_PROXIMITY, 0xFFFFFF30, 0.0f);
+        double proximityStart = detectionRange * 0.8D;
+        double proximityStartSq = proximityStart * proximityStart;
+        if (detectionRange > 0.0 && distSq >= proximityStartSq && distSq < detectionRangeSq) {
+            return new AwarenessSnapshotMessage.Alert(mobId, mob.getId(), ALERT_PROXIMITY, 0xFFFFFF30, 0.0f);
         }
         return null;
     }
@@ -428,8 +463,7 @@ public final class AwarenessServerEvents {
         if (mob.getNavigation() == null || mob.getNavigation().isDone()) {
             return null;
         }
-        for (net.minecraft.world.entity.ai.goal.WrappedGoal wrapped : ((com.example.soundattract.mixin.MobAccessor) mob)
-                .getGoalSelector().getAvailableGoals()) {
+        for (net.minecraft.world.entity.ai.goal.WrappedGoal wrapped : mob.goalSelector.getAvailableGoals()) {
             if (wrapped.isRunning() && wrapped.getGoal() instanceof FollowScentGoal scentGoal) {
                 return scentGoal;
             }
@@ -466,6 +500,6 @@ public final class AwarenessServerEvents {
     private record DetectionKey(UUID mobId, UUID playerId) {
     }
 
-    private record AwarenessScan(double maximumDetectionRange, List<AwarenessSnapshotMessage.Alert> alerts) {
+    record AwarenessScan(double maximumDetectionRange, List<AwarenessSnapshotMessage.Alert> alerts) {
     }
 }

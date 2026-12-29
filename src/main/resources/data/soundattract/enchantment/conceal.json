@@ -16,12 +16,7 @@
   },
   "anvil_cost": 8,
   "slots": [
-    "mainhand",
-    "offhand",
-    "head",
-    "chest",
-    "legs",
-    "feet"
+    "any"
   ],
   "effects": {}
 }

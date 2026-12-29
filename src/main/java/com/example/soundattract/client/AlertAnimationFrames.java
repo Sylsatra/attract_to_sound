@@ -1,19 +1,14 @@
 package com.example.soundattract.client;
 
-/** Pure frame selection for the manually rendered mob-alert spritesheets. */
+/** Shared, deterministic frame selection for vertically stacked alert atlases. */
 public final class AlertAnimationFrames {
     private AlertAnimationFrames() {
     }
 
-    public static int frameIndex(long elapsedMs, long durationMs, int sheetFrameCount) {
-        if (durationMs <= 0L) {
-            throw new IllegalArgumentException("Animation duration must be positive");
-        }
-        if (sheetFrameCount <= 0) {
-            throw new IllegalArgumentException("Animation must contain at least one frame");
-        }
+    public static int frameIndex(long elapsedMs, long durationMs, int frameCount) {
+        if (durationMs <= 0L) throw new IllegalArgumentException("durationMs must be positive");
+        if (frameCount <= 0) throw new IllegalArgumentException("frameCount must be positive");
         long phaseMs = Math.floorMod(elapsedMs, durationMs);
-        return (int) (phaseMs * sheetFrameCount / durationMs);
+        return (int) (phaseMs * frameCount / durationMs);
     }
-
 }

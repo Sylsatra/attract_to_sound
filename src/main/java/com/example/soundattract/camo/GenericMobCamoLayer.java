@@ -11,20 +11,19 @@ import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
-import com.example.soundattract.camo.CamoLODUtil;
+import com.example.soundattract.component.ModComponents;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.WanderingTrader;
 import net.minecraft.world.entity.monster.AbstractIllager;
-import net.fabricmc.api.Environment;
 import net.fabricmc.api.EnvType;
+import net.fabricmc.api.Environment;
 
 import java.util.Optional;
 
 /**
  * Generic render layer for Humanoid-style mobs (Zombies, Skeletons, etc.)
  */
-@Environment(EnvType.CLIENT)
 public class GenericMobCamoLayer<T extends LivingEntity, M extends HumanoidModel<T>> extends RenderLayer<T, M> {
 
     public GenericMobCamoLayer(RenderLayerParent<T, M> parent) {
@@ -37,8 +36,8 @@ public class GenericMobCamoLayer<T extends LivingEntity, M extends HumanoidModel
         if (!lod.shouldRender()) return;
         if (entity.isInvisible()) return;
 
-        CamouflageCapability.getCapability(entity).ifPresent(camo -> {
-            if (camo.getLayers().isEmpty()) return;
+        CamouflageCapability camo = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(entity);
+        if (camo.getLayers().isEmpty()) return;
 
             long seed = camo.getDisplaySeed();
             Optional<Integer> colorOpt = camo.getBlendedColor();
@@ -107,13 +106,11 @@ public class GenericMobCamoLayer<T extends LivingEntity, M extends HumanoidModel
                     if (model.rightArm != null) model.rightArm.visible = rArmVis;
                 }
             }
-        });
     }
 
     /**
      * Specialized layer for Illager-style mobs (Pillager, Evoker, etc.)
      */
-    @Environment(EnvType.CLIENT)
     public static class Illager<T extends AbstractIllager> extends RenderLayer<T, IllagerModel<T>> {
         public Illager(RenderLayerParent<T, IllagerModel<T>> parent) { super(parent); }
 
@@ -123,17 +120,16 @@ public class GenericMobCamoLayer<T extends LivingEntity, M extends HumanoidModel
             if (!lod.shouldRender()) return;
             if (entity.isInvisible()) return;
 
-            CamouflageCapability.getCapability(entity).ifPresent(camo -> {
-                if (camo.getLayers().isEmpty()) return;
-                
-                int color = camo.getBlendedColor().orElse(0xFFFFFF);
-                float strength = camo.getVisualCamoStrength();
-                ResourceLocation tex = getOrCreateSmudge(camo, entity, lod.resolution());
-                if (tex != null) {
-                    VertexConsumer consumer = buffer.getBuffer(CamoRenderTypes.camoOverlay(tex));
-                    this.getParentModel().renderToBuffer(poseStack, consumer, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-                }
-            });
+            CamouflageCapability camo = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(entity);
+            if (camo.getLayers().isEmpty()) return;
+
+            int color = camo.getBlendedColor().orElse(0xFFFFFF);
+            float strength = camo.getVisualCamoStrength();
+            ResourceLocation tex = getOrCreateSmudge(camo, entity, lod.resolution());
+            if (tex != null) {
+                VertexConsumer consumer = buffer.getBuffer(CamoRenderTypes.camoOverlay(tex));
+                this.getParentModel().renderToBuffer(poseStack, consumer, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+            }
         }
 
         private ResourceLocation getOrCreateSmudge(CamouflageCapability camo, T entity, int resolution) {
@@ -144,7 +140,6 @@ public class GenericMobCamoLayer<T extends LivingEntity, M extends HumanoidModel
     /**
      * Specialized layer for Villagers and Wandering Traders
      */
-    @Environment(EnvType.CLIENT)
     public static class VillagerLayer<T extends LivingEntity> extends RenderLayer<T, VillagerModel<T>> {
         public VillagerLayer(RenderLayerParent<T, VillagerModel<T>> parent) { super(parent); }
 
@@ -154,16 +149,14 @@ public class GenericMobCamoLayer<T extends LivingEntity, M extends HumanoidModel
             if (!lod.shouldRender()) return;
             if (entity.isInvisible()) return;
 
-            CamouflageCapability.getCapability(entity).ifPresent(camo -> {
-                if (camo.getLayers().isEmpty()) return;
-                
-                ResourceLocation tex = CamoTextureGenerator.getOrCreateMaskedSmudge(camo.getDisplaySeed(), camo.getBlendedColor().orElse(0), camo.getVisualCamoStrength(), this.getTextureLocation(entity), lod.resolution(), camo.getDisplayErosion(), camo.getDisplayHumidity(), camo.getDisplayTemperature());
-                if (tex != null) {
-                    VertexConsumer consumer = buffer.getBuffer(CamoRenderTypes.camoOverlay(tex));
-                    this.getParentModel().renderToBuffer(poseStack, consumer, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-                }
-            });
+            CamouflageCapability camo = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(entity);
+            if (camo.getLayers().isEmpty()) return;
+
+            ResourceLocation tex = CamoTextureGenerator.getOrCreateMaskedSmudge(camo.getDisplaySeed(), camo.getBlendedColor().orElse(0), camo.getVisualCamoStrength(), this.getTextureLocation(entity), lod.resolution(), camo.getDisplayErosion(), camo.getDisplayHumidity(), camo.getDisplayTemperature());
+            if (tex != null) {
+                VertexConsumer consumer = buffer.getBuffer(CamoRenderTypes.camoOverlay(tex));
+                this.getParentModel().renderToBuffer(poseStack, consumer, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+            }
         }
     }
 }
-

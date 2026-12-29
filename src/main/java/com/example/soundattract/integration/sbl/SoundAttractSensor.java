@@ -21,7 +21,7 @@ import java.util.Set;
 public class SoundAttractSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
     public static final MemoryModuleType<BlockPos> SOUND_ATTRACT_TARGET = new MemoryModuleType<>(Optional.of(BlockPos.CODEC));
 
-    private static final SensorType<SoundAttractSensor<?>> TYPE = new SensorType<>(SoundAttractSensor::new);
+    public static final SensorType<SoundAttractSensor<?>> TYPE = new SensorType<>(SoundAttractSensor::new);
 
     private static final List<MemoryModuleType<?>> MEMORIES = ObjectArrayList.of(
         SOUND_ATTRACT_TARGET,

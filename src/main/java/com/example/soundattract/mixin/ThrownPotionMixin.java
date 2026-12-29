@@ -1,5 +1,6 @@
 package com.example.soundattract.mixin;
 
+import com.example.soundattract.component.ModComponents;
 import com.example.soundattract.camo.CamouflageCapability;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -22,9 +23,8 @@ public abstract class ThrownPotionMixin {
         List<LivingEntity> nearbyEntities = potion.level().getEntitiesOfClass(LivingEntity.class, aabb);
         
         for (LivingEntity entity : nearbyEntities) {
-            CamouflageCapability.getCapability(entity).ifPresent(camo -> {
-                camo.onWaterSplashed(entity, true);
-            });
+            CamouflageCapability camo = com.example.soundattract.component.ModComponents.CAMOUFLAGE.get(entity);
+            camo.onWaterSplashed(entity, true);
         }
     }
 }

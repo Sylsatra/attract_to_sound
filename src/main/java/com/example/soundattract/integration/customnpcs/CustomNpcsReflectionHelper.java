@@ -1,6 +1,6 @@
 package com.example.soundattract.integration.customnpcs;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 
@@ -62,7 +62,7 @@ public class CustomNpcsReflectionHelper {
 
     private static void logErrorOnce(String message, Exception e) {
         if (!hasLoggedError) {
-            Soundattract.LOGGER.error("[CustomNPCs] " + message, e);
+            SoundAttractMod.LOGGER.error("[CustomNPCs] " + message, e);
             hasLoggedError = true;
         }
     }

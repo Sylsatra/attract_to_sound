@@ -2,7 +2,7 @@ package com.example.soundattract.loot;
 
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -17,7 +17,7 @@ public final class LootTableMarkerFunction implements LootItemFunction {
             .apply(instance, LootTableMarkerFunction::new));
     private static final LootItemFunctionType<LootTableMarkerFunction> TYPE = Registry.register(
             BuiltInRegistries.LOOT_FUNCTION_TYPE,
-            ResourceLocation.fromNamespaceAndPath(Soundattract.MOD_ID, "loot_table_marker"),
+            ResourceLocation.fromNamespaceAndPath(SoundAttractMod.MOD_ID, "loot_table_marker"),
             new LootItemFunctionType<>(CODEC));
 
     private final ResourceLocation tableId;

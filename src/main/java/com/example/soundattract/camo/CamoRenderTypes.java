@@ -16,8 +16,6 @@ public class CamoRenderTypes extends RenderType {
         super(name, format, mode, bufferSize, affectsCrumbling, sortOnUpload, setupState, clearState);
     }
 
-
-
     private static final RenderStateShard.LayeringStateShard CAMO_POLYGON_OFFSET = new RenderStateShard.LayeringStateShard(
             "camo_polygon_offset", () -> {
         GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);

@@ -1,24 +1,38 @@
 package com.example.soundattract.network;
 
+import com.example.soundattract.SoundAttractMod;
+import com.example.soundattract.client.FromTheFogVisualCompat;
+import io.netty.buffer.ByteBuf;
 import java.util.UUID;
-import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import com.example.soundattract.platform.network.handling.IPayloadContext;
 
-public record FromTheFogEquipmentMarkerMessage(UUID entityId, boolean keepEquipmentVisible) implements CustomPacketPayload {
-    public static final Type<FromTheFogEquipmentMarkerMessage> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("soundattract", "from_the_fog_marker"));
-    public static final StreamCodec<FriendlyByteBuf, FromTheFogEquipmentMarkerMessage> STREAM_CODEC = new StreamCodec<>() {
-        @Override public FromTheFogEquipmentMarkerMessage decode(FriendlyByteBuf buffer) { return FromTheFogEquipmentMarkerMessage.decode(buffer); }
-        @Override public void encode(FriendlyByteBuf buffer, FromTheFogEquipmentMarkerMessage message) { FromTheFogEquipmentMarkerMessage.encode(message, buffer); }
-    };
-    @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
-    public static void encode(FromTheFogEquipmentMarkerMessage message, FriendlyByteBuf buffer) {
-        buffer.writeUUID(message.entityId());
+/** Identifies tracked From The Fog entities whose equipment forms part of their visible model. */
+public record FromTheFogEquipmentMarkerMessage(UUID entityId, boolean keepEquipmentVisible)
+        implements CustomPacketPayload {
+    public static final Type<FromTheFogEquipmentMarkerMessage> TYPE = new Type<>(
+            ResourceLocation.fromNamespaceAndPath(SoundAttractMod.MOD_ID, "from_the_fog_equipment_marker"));
+    public static final StreamCodec<ByteBuf, FromTheFogEquipmentMarkerMessage> STREAM_CODEC = StreamCodec.of(
+            FromTheFogEquipmentMarkerMessage::encode, FromTheFogEquipmentMarkerMessage::decode);
+
+    private static void encode(ByteBuf buffer, FromTheFogEquipmentMarkerMessage message) {
+        buffer.writeLong(message.entityId().getMostSignificantBits());
+        buffer.writeLong(message.entityId().getLeastSignificantBits());
         buffer.writeBoolean(message.keepEquipmentVisible());
     }
 
-    public static FromTheFogEquipmentMarkerMessage decode(FriendlyByteBuf buffer) {
-        return new FromTheFogEquipmentMarkerMessage(buffer.readUUID(), buffer.readBoolean());
+    private static FromTheFogEquipmentMarkerMessage decode(ByteBuf buffer) {
+        return new FromTheFogEquipmentMarkerMessage(new UUID(buffer.readLong(), buffer.readLong()), buffer.readBoolean());
+    }
+
+    public static void handle(FromTheFogEquipmentMarkerMessage message, IPayloadContext context) {
+        context.enqueueWork(() -> FromTheFogVisualCompat.applyMarker(message.entityId(), message.keepEquipmentVisible()));
+    }
+
+    @Override
+    public Type<? extends CustomPacketPayload> type() {
+        return TYPE;
     }
 }

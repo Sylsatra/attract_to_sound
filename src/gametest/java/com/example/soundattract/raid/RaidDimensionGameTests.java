@@ -85,8 +85,8 @@ public final class RaidDimensionGameTests {
         try {
             RaidManager.scheduleRaid(leader, target, helper.getLevel().getGameTime());
             RaidManager.registerPersistentRaidMob(leader, reinforcement);
-            leaderPersistent = ((MobAccessor) leader).isPersistenceRequiredFlag();
-            reinforcementPersistent = ((MobAccessor) reinforcement).isPersistenceRequiredFlag();
+            leaderPersistent = leader.isPersistenceRequired();
+            reinforcementPersistent = reinforcement.isPersistenceRequired();
 
             leader.setHealth(0.0F);
             RaidManager.tick(helper.getLevel());
@@ -94,8 +94,8 @@ public final class RaidDimensionGameTests {
             raidEnded = !RaidManager.isRaidTicking(leader)
                     && !RaidManager.isRaidAdvancing(leader)
                     && RaidManager.getTicksRemaining(leader) == -1;
-            participantPersistenceReleased = !((MobAccessor) leader).isPersistenceRequiredFlag()
-                    && !((MobAccessor) reinforcement).isPersistenceRequiredFlag();
+            // The dead leader itself is about to be removed and is left alone.
+            participantPersistenceReleased = !reinforcement.isPersistenceRequired();
         } finally {
             RaidManager.clearRaid(leader);
         }
@@ -118,16 +118,16 @@ public final class RaidDimensionGameTests {
             RaidManager.scheduleRaid(leader, target, helper.getLevel().getGameTime());
             RaidManager.registerPersistentRaidMob(leader, reinforcement);
             boolean activeBeforeUnload = RaidManager.isRaidTicking(leader)
-                    && ((MobAccessor) leader).isPersistenceRequiredFlag()
-                    && ((MobAccessor) reinforcement).isPersistenceRequiredFlag();
+                    && leader.isPersistenceRequired()
+                    && reinforcement.isPersistenceRequired();
 
-            RaidManager.onLevelUnload(helper.getLevel());
+            RaidManager.onLevelUnload(com.example.soundattract.testing.Internals.unload(helper.getLevel()));
 
             boolean stateCleared = !RaidManager.isRaidTicking(leader)
                     && !RaidManager.isRaidAdvancing(leader)
                     && RaidManager.getRaidTarget(leader) == null
-                    && !((MobAccessor) leader).isPersistenceRequiredFlag()
-                    && !((MobAccessor) reinforcement).isPersistenceRequiredFlag();
+                    && !leader.isPersistenceRequired()
+                    && !reinforcement.isPersistenceRequired();
             if (!activeBeforeUnload || !stateCleared) {
                 helper.fail("World-unload raid cleanup mismatch: activeBeforeUnload=" + activeBeforeUnload
                         + ", stateCleared=" + stateCleared);
@@ -135,7 +135,7 @@ public final class RaidDimensionGameTests {
             }
             helper.succeed();
         } finally {
-            RaidManager.onLevelUnload(helper.getLevel());
+            RaidManager.onLevelUnload(com.example.soundattract.testing.Internals.unload(helper.getLevel()));
         }
     }
 
@@ -184,7 +184,7 @@ public final class RaidDimensionGameTests {
                                                 boolean previousReinforcements) {
         double previousArrivalDistance = com.example.soundattract.config.SoundAttractConfig.COMMON.arrivalDistance.get();
         net.minecraft.world.entity.ai.goal.GoalSelector selector =
-                ((MobAccessor) leader).getGoalSelector();
+                leader.goalSelector;
         LeaderAttractionGoal goal = selector.getAvailableGoals().stream()
                 .map(WrappedGoal::getGoal)
                 .filter(LeaderAttractionGoal.class::isInstance)

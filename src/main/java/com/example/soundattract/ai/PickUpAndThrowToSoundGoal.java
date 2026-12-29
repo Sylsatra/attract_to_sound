@@ -4,6 +4,7 @@ import java.util.EnumSet;
 
 import com.example.soundattract.tracking.SoundTracker;
 import com.example.soundattract.config.SoundAttractConfig;
+import com.example.soundattract.integration.enhancedai.EnhancedAICompat;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -31,18 +32,19 @@ public class PickUpAndThrowToSoundGoal extends Goal {
         this.mob = mob;
         this.targetingConditions = TargetingConditions.forNonCombat()
                 .range(this.getFollowDistance())
-                .selector(livingEntity -> !livingEntity.isPassenger());
+                .selector(livingEntity -> !livingEntity.isPassenger()
+                        && !(livingEntity instanceof Mob other && LivingWallCoordinator.isControlled(other)));
         this.setFlags(EnumSet.of(Flag.TARGET, Flag.MOVE, Flag.LOOK));
     }
 
     @Override
     public boolean canUse() {
         if (!SoundAttractConfig.COMMON.enablePickUpAndThrowToSound.get()) return false;
-        if (this.mob.isVehicle()) return false;
+        if (this.mob.isVehicle() || LivingWallCoordinator.isControlled(this.mob)) return false;
         if (--this.cooldown > 0) return false;
 
 
-        double chance = SoundAttractConfig.COMMON.pickUpChance.get();
+        double chance = EnhancedAICompat.getPickUpAndThrowChance(this.mob.level());
         if (this.mob.getRandom().nextDouble() >= chance) return false;
 
 
@@ -52,22 +54,18 @@ public class PickUpAndThrowToSoundGoal extends Goal {
 
         String canPickUpTagStr = SoundAttractConfig.COMMON.pickUpCanPickUpTag.get();
         if (canPickUpTagStr == null || canPickUpTagStr.isBlank()) return false;
-        ResourceLocation canPickUpTagLoc = ResourceLocation.tryParse(canPickUpTagStr);
-        if (canPickUpTagLoc == null) return false;
-        TagKey<EntityType<?>> canPickUpTag = TagKey.create(Registries.ENTITY_TYPE, canPickUpTagLoc);
+        TagKey<EntityType<?>> canPickUpTag = TagKey.create(Registries.ENTITY_TYPE, ResourceLocation.parse(canPickUpTagStr));
         if (!this.mob.getType().is(canPickUpTag)) return false;
 
 
-        int minDist = SoundAttractConfig.COMMON.pickUpMinDistanceToPickUp.get();
+        int minDist = EnhancedAICompat.getPickUpMinDistanceToPickUp();
         double distToSound = Math.sqrt(this.mob.blockPosition().distSqr(this.targetSound.pos));
         if (distToSound < minDist) return false;
 
 
         String canBePickedUpTagStr = SoundAttractConfig.COMMON.pickUpCanBePickedUpTag.get();
         if (canBePickedUpTagStr == null || canBePickedUpTagStr.isBlank()) return false;
-        ResourceLocation canBePickedUpTagLoc = ResourceLocation.tryParse(canBePickedUpTagStr);
-        if (canBePickedUpTagLoc == null) return false;
-        TagKey<EntityType<?>> canBePickedUpTag = TagKey.create(Registries.ENTITY_TYPE, canBePickedUpTagLoc);
+        TagKey<EntityType<?>> canBePickedUpTag = TagKey.create(Registries.ENTITY_TYPE, ResourceLocation.parse(canBePickedUpTagStr));
 
         this.targetingConditions.range(this.getFollowDistance());
         this.pickUp = this.mob.level().getNearestEntity(
@@ -91,12 +89,20 @@ public class PickUpAndThrowToSoundGoal extends Goal {
     public void start() {
         this.mob.getLookControl().setLookAt(this.pickUp);
         this.mob.getNavigation().stop();
-        this.mob.getNavigation().moveTo(this.pickUp, SoundAttractConfig.COMMON.pickUpSpeedModifier.get());
+        if (com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                this.mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) {
+            this.mob.getNavigation().moveTo(this.pickUp, EnhancedAICompat.getPickUpSpeedModifier());
+        }
         this.pickUp.getNavigation().stop();
     }
 
     @Override
     public void stop() {
+        if (this.pickUp != null && this.pickUp.getVehicle() == this.mob) {
+            this.pickUp.stopRiding();
+            this.cooldown = this.adjustedTickDelay(EnhancedAICompat.getPickUpCooldownTicks());
+        }
+        this.setFlags(EnumSet.of(Flag.TARGET, Flag.MOVE, Flag.LOOK));
         this.pickUp = null;
         this.unreachableTime = 0;
         this.targetSound = null;
@@ -120,15 +126,21 @@ public class PickUpAndThrowToSoundGoal extends Goal {
         if (!this.mob.isVehicle()) {
             this.pickUp.getNavigation().stop();
             if (this.mob.getNavigation().isDone())
-                this.mob.getNavigation().moveTo(this.pickUp, SoundAttractConfig.COMMON.pickUpSpeedModifier.get());
+                if (com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                        this.mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) {
+                    this.mob.getNavigation().moveTo(this.pickUp, EnhancedAICompat.getPickUpSpeedModifier());
+                }
             if (this.mob.distanceToSqr(this.pickUp) <= 4f) {
-                this.pickUp.startRiding(this.mob, false);
+                if (this.pickUp.startRiding(this.mob, false)) {
+                    // A carried mob counts as the driver, and vanilla ends every goal of its mount that has these flags.
+                    this.setFlags(EnumSet.noneOf(Flag.class));
+                }
                 this.cooldown = this.adjustedTickDelay(20);
             }
         }
         else {
             BlockPos soundPos = this.targetSound.pos;
-            int maxThrow = SoundAttractConfig.COMMON.pickUpMaxDistanceToThrow.get();
+            int maxThrow = EnhancedAICompat.getPickUpMaxDistanceToThrow();
             double distToSoundSq = this.mob.blockPosition().distSqr(soundPos);
             if (--this.cooldown <= 0 && distToSoundSq <= (double) (maxThrow * maxThrow)) {
                 double distanceY = soundPos.getY() + 0.5 - this.pickUp.getY();
@@ -141,13 +153,13 @@ public class PickUpAndThrowToSoundGoal extends Goal {
                 this.pickUp.setDeltaMovement(motion);
                 this.mob.playSound(SoundEvents.AXE_STRIP, 3f, 1.5F);
 
-                this.cooldown = this.adjustedTickDelay(SoundAttractConfig.COMMON.pickUpCooldownTicks.get());
+                this.cooldown = this.adjustedTickDelay(EnhancedAICompat.getPickUpCooldownTicks());
                 this.stop();
                 return;
             }
         }
         if (++this.unreachableTime > this.adjustedTickDelay(120)) {
-            this.cooldown = this.adjustedTickDelay(SoundAttractConfig.COMMON.pickUpCooldownTicks.get());
+            this.cooldown = this.adjustedTickDelay(EnhancedAICompat.getPickUpCooldownTicks());
             this.stop();
         }
     }

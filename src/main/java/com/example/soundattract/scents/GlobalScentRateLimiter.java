@@ -1,6 +1,7 @@
 package com.example.soundattract.scents;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
@@ -28,8 +29,8 @@ public class GlobalScentRateLimiter {
 
         int current = perShooterCounter.getUnchecked(shooterUuid);
         if (current >= limit) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[GlobalScentRateLimiter] Shooter {} hit rate limit ({}).", shooterUuid, limit);
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
+                SoundAttractMod.LOGGER.info("[GlobalScentRateLimiter] Shooter {} hit rate limit ({}).", shooterUuid, limit);
             }
             return false;
         }

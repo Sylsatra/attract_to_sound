@@ -17,26 +17,26 @@
 	"environment": "*",
 	"entrypoints": {
 		"main": [
-			"com.example.soundattract.Soundattract"
+			"com.example.soundattract.SoundAttractMod"
 		],
 		"client": [
 			"com.example.soundattract.SoundAttractClient"
+		],
+		"voicechat": [
+			"com.example.soundattract.integration.voicechat.VoiceChatIntegration"
 		],
 		"cardinal-components-entity": [
 			"com.example.soundattract.component.EntityComponents"
 		],
 		"cardinal-components-world": [
 			"com.example.soundattract.component.WorldComponents"
-		],
-		"voicechat": [
-			"com.example.soundattract.integration.voicechat.SoundAttractVoiceChatPlugin"
 		]
 	},
 	"mixins": [
 		"soundattract.mixins.json",
-		"soundattract.mixins.gecko.json",
+		"soundattract.platform.mixins.json",
 		"soundattract.customnpcs.mixins.json",
-		"soundattract.tacznpcs.mixins.json",
+		"soundattract.mixins.gecko.json",
 		"soundattract.pointblank.mixins.json"
 	],
 	"custom": {

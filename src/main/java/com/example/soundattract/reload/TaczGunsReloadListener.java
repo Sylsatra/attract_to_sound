@@ -1,26 +1,29 @@
 package com.example.soundattract.reload;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
 import org.apache.commons.lang3.tuple.Pair;
 
 import java.util.HashMap;
 import java.util.Map;
 
-public class TaczGunsReloadListener extends IdentifiedJsonReloadListener {
+public class TaczGunsReloadListener extends SimpleJsonResourceReloadListener {
 
     public TaczGunsReloadListener() {
-        super("guns/tacz", "tacz_guns", false);
+        super(new Gson(), "guns/tacz");
     }
 
     @Override
-    protected void applyElements(Map<ResourceLocation, JsonElement> elements, ResourceManager resourceManager, ProfilerFiller profiler) {
+    protected void apply(Map<ResourceLocation, JsonElement> elements, ResourceManager resourceManager, ProfilerFiller profiler) {
         Map<ResourceLocation, Pair<Double, Double>> guns = new HashMap<>();
         Map<String, Double> attachments = new HashMap<>();
         Map<ResourceLocation, Double> muzzle = new HashMap<>();
@@ -113,8 +116,8 @@ public class TaczGunsReloadListener extends IdentifiedJsonReloadListener {
         try {
             SoundAttractConfig.bakeConfig();
         } catch (Throwable t) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.warn("[TaczGunsReloadListener] Failed to re-bake config after datapack reload", t);
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
+                SoundAttractMod.LOGGER.warn("[TaczGunsReloadListener] Failed to re-bake config after datapack reload", t);
             }
         }
     }

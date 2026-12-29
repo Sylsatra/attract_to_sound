@@ -11,7 +11,7 @@ public final class EntityComponents implements EntityComponentInitializer {
     @Override
     public void registerEntityComponentFactories(EntityComponentFactoryRegistry registry) {
         registry.beginRegistration(LivingEntity.class, ModComponents.CAMOUFLAGE)
-                .respawnStrategy(RespawnCopyStrategy.ALWAYS_COPY)
+                .respawnStrategy(RespawnCopyStrategy.LOSSLESS_ONLY)
                 .end(entity -> new CamouflageCapability());
         registry.beginRegistration(net.minecraft.world.entity.Entity.class, ModComponents.LIVING_BRIDGE_DATA)
                 .respawnStrategy(RespawnCopyStrategy.NEVER_COPY)

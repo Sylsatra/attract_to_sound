@@ -23,22 +23,11 @@ public final class QuantifiedOptionalBridge {
 
     public static boolean isAvailable() {
         Handles resolved = resolveHandles();
-        return resolved != null && resolved.submitTaskMethod != null;
+        return resolved != null && resolved.computeMethod != null;
     }
 
-    public static boolean registerV2(String modId) {
-        if (modId == null || modId.isBlank()) {
-            return false;
-        }
-        Handles resolved = resolveHandles();
-        if (resolved == null || resolved.registerV2Method == null) {
-            return false;
-        }
-        try {
-            return (boolean) resolved.registerV2Method.invoke(modId);
-        } catch (Throwable ignored) {
-            return false;
-        }
+    public static boolean register(String modId) {
+        return modId != null && !modId.isBlank() && isAvailable();
     }
 
     @SuppressWarnings("unchecked")
@@ -53,28 +42,33 @@ public final class QuantifiedOptionalBridge {
             return null;
         }
         Handles resolved = resolveHandles();
-        if (resolved == null || resolved.taskBuilderFactory == null || resolved.submitTaskMethod == null) {
+        if (resolved == null || resolved.computeMethod == null || resolved.submitMethod == null) {
             return null;
         }
         try {
-            Object builder = resolved.taskBuilderFactory.invoke(modId, taskName, work);
-            if (resolved.threadSafeMethod != null) {
-                resolved.threadSafeMethod.invoke(builder, threadSafe);
+            Object builder = resolved.computeMethod.invoke(modId, taskName);
+            if (resolved.workMethod != null) {
+                resolved.workMethod.invoke(builder, work);
             }
-            if (foreground) {
-                if (resolved.priorityForegroundMethod != null) {
-                    resolved.priorityForegroundMethod.invoke(builder);
-                }
-            } else if (resolved.priorityBackgroundMethod != null) {
-                resolved.priorityBackgroundMethod.invoke(builder);
+            if (resolved.keyMethod != null && batchKey != null && !batchKey.isBlank()) {
+                resolved.keyMethod.invoke(builder, batchKey);
             }
             if (timeout != null && resolved.timeoutMethod != null) {
                 resolved.timeoutMethod.invoke(builder, timeout);
             }
-            if (batchKey != null && !batchKey.isBlank() && resolved.batchKeyMethod != null) {
-                resolved.batchKeyMethod.invoke(builder, batchKey);
+            if (resolved.threadSafeMethod != null) {
+                if (threadSafe) {
+                    resolved.threadSafeMethod.invoke(builder);
+                } else if (resolved.notThreadSafeMethod != null) {
+                    resolved.notThreadSafeMethod.invoke(builder);
+                }
             }
-            return (CompletableFuture<T>) resolved.submitTaskMethod.invoke(builder);
+            if (foreground && resolved.priorityForegroundMethod != null) {
+                resolved.priorityForegroundMethod.invoke(builder);
+            } else if (!foreground && resolved.priorityBackgroundMethod != null) {
+                resolved.priorityBackgroundMethod.invoke(builder);
+            }
+            return (CompletableFuture<T>) resolved.submitMethod.invoke(builder);
         } catch (Throwable ignored) {
             return null;
         }
@@ -85,11 +79,11 @@ public final class QuantifiedOptionalBridge {
             return null;
         }
         Handles resolved = resolveHandles();
-        if (resolved == null || resolved.parallelBuilderFactory == null) {
+        if (resolved == null || resolved.parallelMethod == null) {
             return null;
         }
         try {
-            return resolved.parallelBuilderFactory.invoke(modId, taskName, taskKey);
+            return resolved.parallelMethod.invoke(modId, taskName, taskKey);
         } catch (Throwable ignored) {
             return null;
         }
@@ -200,15 +194,12 @@ public final class QuantifiedOptionalBridge {
     }
 
     public static Object tryFetchCacheManager(String modId) {
-        if (modId == null) {
-            return null;
-        }
         Handles resolved = resolveHandles();
-        if (resolved == null || resolved.getCacheManagerMethod == null) {
+        if (modId == null || modId.isBlank() || resolved == null || resolved.cacheManagerMethod == null) {
             return null;
         }
         try {
-            return resolved.getCacheManagerMethod.invoke(modId);
+            return resolved.cacheManagerMethod.invoke(modId);
         } catch (Throwable ignored) {
             return null;
         }
@@ -222,23 +213,33 @@ public final class QuantifiedOptionalBridge {
                                      Duration ttl,
                                      long maxSize,
                                      boolean persistence) {
-        if (loader == null || modId == null || cacheName == null || key == null) {
+        if (modId == null || modId.isBlank() || loader == null || cacheName == null || key == null) {
             return null;
         }
         Handles resolved = resolveHandles();
-        if (resolved == null || resolved.cacheRequestFactory == null || resolved.cacheGetMethod == null) {
+        if (resolved == null || resolved.cacheRequestMethod == null) {
             return null;
         }
         try {
-            Object request = resolved.cacheRequestFactory.invoke(modId, cacheName);
-            if (request == null) return null;
-            if (ttl != null && resolved.cacheTtlMethod != null) resolved.cacheTtlMethod.invoke(request, ttl);
-            if (maxSize > 0L && resolved.cacheMaxEntriesMethod != null) resolved.cacheMaxEntriesMethod.invoke(request, maxSize);
-            if (persistence && resolved.cachePersistMethod != null) resolved.cachePersistMethod.invoke(request);
-            return (T) resolved.cacheGetMethod.invoke(request, key, loader);
+            Object cacheRequest = resolved.cacheRequestMethod.invoke(modId, cacheName);
+            if (cacheRequest == null) {
+                return null;
+            }
+            if (resolved.cacheTtlMethod != null && ttl != null) {
+                resolved.cacheTtlMethod.invoke(cacheRequest, ttl);
+            }
+            if (resolved.cacheMaxEntriesMethod != null && maxSize > 0) {
+                resolved.cacheMaxEntriesMethod.invoke(cacheRequest, maxSize);
+            }
+            if (persistence && resolved.cachePersistMethod != null) {
+                resolved.cachePersistMethod.invoke(cacheRequest);
+            }
+            if (resolved.cacheGetMethod != null) {
+                return (T) resolved.cacheGetMethod.invoke(cacheRequest, key, loader);
+            }
         } catch (Throwable ignored) {
-            return null;
         }
+        return null;
     }
 
     public static boolean trySetCacheMemoryLimit(Object manager, long limitMb) {
@@ -309,32 +310,36 @@ public final class QuantifiedOptionalBridge {
         try {
             MethodHandles.Lookup lookup = MethodHandles.publicLookup();
             Class<?> apiClass = classResolver.resolve("org.admany.quantified.api.QuantifiedAPI");
-            Class<?> taskClass = classResolver.resolve("org.admany.quantified.api.model.QuantifiedTask");
-            Class<?> taskBuilderClass = classResolver.resolve("org.admany.quantified.api.model.QuantifiedTask$Builder");
-            Class<?> cacheRequestClass = classResolver.resolve("org.admany.quantified.api.CacheRequest");
+            Class<?> computeRequestClass = resolveFirst(
+                    "org.admany.quantified.api.ComputeRequest",
+                    "org.admany.quantified.api.compute.ComputeRequest");
+            Class<?> cacheRequestClass = resolveFirst(
+                    "org.admany.quantified.api.CacheRequest",
+                    "org.admany.quantified.api.cache.CacheRequest");
             Class<?> parallelComputeClass = classResolver.resolve("org.admany.quantified.api.parallel.ParallelCompute");
             Class<?> parallelBuilderClass = classResolver.resolve("org.admany.quantified.api.parallel.ParallelCompute$Builder");
             Class<?> managerInterface = classResolver.resolve("org.admany.quantified.api.interfaces.ModCacheManager");
 
             Handles loaded = new Handles();
             loaded.available = true;
-            loaded.registerV2Method = lookup.findStatic(apiClass, "registerV2", MethodType.methodType(boolean.class, String.class));
-            loaded.taskBuilderFactory = lookup.findStatic(taskClass, "builder", MethodType.methodType(taskBuilderClass, String.class, String.class, Supplier.class));
-            loaded.submitTaskMethod = lookup.findStatic(apiClass, "submit", MethodType.methodType(CompletableFuture.class, taskBuilderClass));
-            loaded.threadSafeMethod = lookup.findVirtual(taskBuilderClass, "threadSafe", MethodType.methodType(taskBuilderClass, boolean.class));
-            loaded.priorityForegroundMethod = lookup.findVirtual(taskBuilderClass, "priorityForeground", MethodType.methodType(taskBuilderClass));
-            loaded.priorityBackgroundMethod = lookup.findVirtual(taskBuilderClass, "priorityBackground", MethodType.methodType(taskBuilderClass));
-            loaded.timeoutMethod = lookup.findVirtual(taskBuilderClass, "timeout", MethodType.methodType(taskBuilderClass, Duration.class));
-            loaded.batchKeyMethod = lookup.findVirtual(taskBuilderClass, "batchKey", MethodType.methodType(taskBuilderClass, String.class));
-            loaded.parallelBuilderFactory = lookup.findStatic(parallelComputeClass, "builder", MethodType.methodType(parallelBuilderClass, String.class, String.class, long.class));
+            loaded.computeMethod = lookup.findStatic(apiClass, "compute", MethodType.methodType(computeRequestClass, String.class, String.class));
+            loaded.workMethod = lookup.findVirtual(computeRequestClass, "work", MethodType.methodType(computeRequestClass, Supplier.class));
+            loaded.keyMethod = lookup.findVirtual(computeRequestClass, "key", MethodType.methodType(computeRequestClass, String.class));
+            loaded.timeoutMethod = lookup.findVirtual(computeRequestClass, "timeout", MethodType.methodType(computeRequestClass, Duration.class));
+            loaded.threadSafeMethod = lookup.findVirtual(computeRequestClass, "threadSafe", MethodType.methodType(computeRequestClass));
+            loaded.notThreadSafeMethod = lookup.findVirtual(computeRequestClass, "notThreadSafe", MethodType.methodType(computeRequestClass));
+            loaded.priorityForegroundMethod = lookup.findVirtual(computeRequestClass, "foreground", MethodType.methodType(computeRequestClass));
+            loaded.priorityBackgroundMethod = lookup.findVirtual(computeRequestClass, "background", MethodType.methodType(computeRequestClass));
+            loaded.submitMethod = lookup.findVirtual(computeRequestClass, "submit", MethodType.methodType(CompletableFuture.class));
+            loaded.parallelMethod = lookup.findStatic(parallelComputeClass, "builder", MethodType.methodType(parallelBuilderClass, String.class, String.class, long.class));
             loaded.parallelSlicesMethod = lookup.findVirtual(parallelBuilderClass, "slices", MethodType.methodType(parallelBuilderClass, Supplier.class));
             loaded.parallelSliceExecutorMethod = lookup.findVirtual(parallelBuilderClass, "sliceExecutor", MethodType.methodType(parallelBuilderClass, Function.class));
             loaded.parallelMaxParallelismMethod = lookup.findVirtual(parallelBuilderClass, "maxParallelism", MethodType.methodType(parallelBuilderClass, int.class));
             loaded.parallelMemorySliceCacheMethod = lookup.findVirtual(parallelBuilderClass, "memorySliceCache", MethodType.methodType(parallelBuilderClass, String.class, Function.class, Function.class, Function.class, Duration.class, long.class));
             loaded.parallelPersistentSliceCacheMethod = lookup.findVirtual(parallelBuilderClass, "persistentSliceCache", MethodType.methodType(parallelBuilderClass, String.class, Function.class, Function.class, Function.class, Duration.class, long.class, boolean.class));
             loaded.parallelSubmitMethod = lookup.findVirtual(parallelBuilderClass, "submit", MethodType.methodType(CompletableFuture.class));
-            loaded.getCacheManagerMethod = lookup.findStatic(apiClass, "getCacheManager", MethodType.methodType(managerInterface, String.class));
-            loaded.cacheRequestFactory = lookup.findStatic(apiClass, "cache", MethodType.methodType(cacheRequestClass, String.class, String.class));
+            loaded.cacheManagerMethod = lookup.findStatic(apiClass, "getCacheManager", MethodType.methodType(managerInterface, String.class));
+            loaded.cacheRequestMethod = lookup.findStatic(apiClass, "cache", MethodType.methodType(cacheRequestClass, String.class, String.class));
             loaded.cacheTtlMethod = lookup.findVirtual(cacheRequestClass, "ttl", MethodType.methodType(cacheRequestClass, Duration.class));
             loaded.cacheMaxEntriesMethod = lookup.findVirtual(cacheRequestClass, "maxEntries", MethodType.methodType(cacheRequestClass, long.class));
             loaded.cachePersistMethod = lookup.findVirtual(cacheRequestClass, "persistent", MethodType.methodType(cacheRequestClass));
@@ -356,17 +361,30 @@ public final class QuantifiedOptionalBridge {
         }
     }
 
+    private static Class<?> resolveFirst(String... classNames) throws Throwable {
+        Throwable last = null;
+        for (String className : classNames) {
+            try {
+                return classResolver.resolve(className);
+            } catch (Throwable t) {
+                last = t;
+            }
+        }
+        throw last == null ? new ClassNotFoundException() : last;
+    }
+
     private static final class Handles {
         private boolean available;
-        private MethodHandle registerV2Method;
-        private MethodHandle taskBuilderFactory;
-        private MethodHandle submitTaskMethod;
+        private MethodHandle computeMethod;
+        private MethodHandle workMethod;
+        private MethodHandle keyMethod;
+        private MethodHandle timeoutMethod;
         private MethodHandle threadSafeMethod;
+        private MethodHandle notThreadSafeMethod;
         private MethodHandle priorityForegroundMethod;
         private MethodHandle priorityBackgroundMethod;
-        private MethodHandle timeoutMethod;
-        private MethodHandle batchKeyMethod;
-        private MethodHandle parallelBuilderFactory;
+        private MethodHandle submitMethod;
+        private MethodHandle parallelMethod;
         private MethodHandle parallelSlicesMethod;
         private MethodHandle parallelSliceExecutorMethod;
         private MethodHandle parallelMaxParallelismMethod;
@@ -375,8 +393,8 @@ public final class QuantifiedOptionalBridge {
         private MethodHandle parallelMemorySliceCacheMethod;
         private MethodHandle parallelPersistentSliceCacheMethod;
         private MethodHandle parallelSubmitMethod;
-        private MethodHandle getCacheManagerMethod;
-        private MethodHandle cacheRequestFactory;
+        private MethodHandle cacheManagerMethod;
+        private MethodHandle cacheRequestMethod;
         private MethodHandle cacheTtlMethod;
         private MethodHandle cacheMaxEntriesMethod;
         private MethodHandle cachePersistMethod;

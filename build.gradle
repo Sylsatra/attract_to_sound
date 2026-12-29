@@ -95,7 +95,7 @@ dependencies {
 		modRuntimeOnly files('libs/cloth-config-15.0.140-fabric.jar')
 	}
 	testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
-	testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+	testImplementation 'org.junit.platform:junit-platform-launcher:1.10.2'
 
 	modImplementation "org.ladysnake.cardinal-components-api:cardinal-components-base:${project.cca_version}"
 	modImplementation "org.ladysnake.cardinal-components-api:cardinal-components-entity:${project.cca_version}"
@@ -105,6 +105,11 @@ dependencies {
 	include "org.ladysnake.cardinal-components-api:cardinal-components-world:${project.cca_version}"
 }
 
+def gameTestRunId = providers.gradleProperty('gameTestRunId').orNull
+if (gameTestRunId != null && !(gameTestRunId ==~ /[A-Za-z0-9_-]+/)) {
+	throw new GradleException('gameTestRunId must contain only letters, digits, underscores and hyphens')
+}
+
 fabricApi {
 	configureTests {
 		createSourceSet = true
@@ -112,6 +117,13 @@ fabricApi {
 		enableGameTests = true
 		enableClientGameTests = true
 		eula = true
+		clearRunDirectory = gameTestRunId == null
+	}
+}
+
+if (gameTestRunId != null) {
+	loom.runs.named('gameTest') {
+		runDir "build/run/gameTest-${gameTestRunId}"
 	}
 }
 
@@ -133,6 +145,10 @@ if (includeToughAsNailsRuntimeProfile) {
 	}
 }
 
+tasks.named('runGameTest').configure {
+	if (project.hasProperty('gameTestGroup')) systemProperty 'soundattract.gameTestGroup', project.property('gameTestGroup')
+}
+
 tasks.named('processGametestResources', ProcessResources).configure {
 	def includeSmartBrainLibTests = includeSmartBrainLibRuntimeProfile
 	def includeSpoiledTests = includeSpoiledRuntimeProfile
@@ -145,18 +161,32 @@ tasks.named('processGametestResources', ProcessResources).configure {
 	def testEntrypoints = [
 		'com.example.soundattract.event.OverheadAlertGameTests',
 		'com.example.soundattract.gametest.SoundAttractGameTests',
-		'com.example.soundattract.event.AwarenessServerGameTests',
 		'com.example.soundattract.tracking.SoundTrackerGameTests',
 		'com.example.soundattract.ai.MobGroupGameTests',
 		'com.example.soundattract.scents.ScentBiomeGameTests',
 		'com.example.soundattract.raid.RaidReinforcementGameTests',
-		'com.example.soundattract.raid.RaidDimensionGameTests'
+		'com.example.soundattract.raid.RaidDimensionGameTests',
+		'com.example.soundattract.platform.PlatformEventGameTests'
 	]
 	if (includeSmartBrainLibTests) testEntrypoints.add('com.example.soundattract.gametest.SmartBrainLibGameTests')
 	if (includeSpoiledTests) testEntrypoints.add('com.example.soundattract.integration.spoiled.SpoiledScentGameTests')
 	if (includeImmersiveMelodiesTests) testEntrypoints.add('com.example.soundattract.integration.immersive_melodies.ImmersiveMelodiesGameTests')
 	if (gameTestOnlyEntrypoint) {
 		testEntrypoints = [gameTestOnlyEntrypoint.toString()]
+	}
+	// The tests shared with the NeoForge version run one group at a time: -PgameTestGroup=soundattract_pile
+	def gameTestGroup = project.findProperty('gameTestGroup')
+	inputs.property('gameTestGroup', gameTestGroup ?: '')
+	if (gameTestGroup) testEntrypoints = ['com.example.soundattract.testing.SharedGameTests']
+	def sharedTestRoot = file('src/gametest/java')
+	inputs.dir(sharedTestRoot)
+	def sharedTestList = new File(destinationDir, 'shared-game-tests.txt')
+	doLast {
+		sharedTestList.text = sharedTestRoot.absoluteFile.toPath().with { root ->
+			fileTree(sharedTestRoot).matching { include '**/*.java' }.files
+				.findAll { it.text =~ /(?m)^@GameTestHolder/ }
+				.collect { root.relativize(it.toPath()).toString().replace('\\', '/').replace('.java', '').replace('/', '.') }.sort().join('\n')
+		}
 	}
 	filesMatching('fabric.mod.json') {
 		expand([gameTestEntrypoints: testEntrypoints.collect { '"' + it + '"' }.join(',\n      ')])

@@ -1,23 +1,21 @@
 package com.example.soundattract.event;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.ai.AttractionGoal;
 import com.example.soundattract.ai.LeaderAttractionGoal;
+import com.example.soundattract.ai.LivingWallCoordinator;
 import com.example.soundattract.ai.FollowerEdgeRelayGoal;
+import com.example.soundattract.config.DebugLoggingConfig;
 import com.example.soundattract.config.SoundAttractConfig;
-import com.example.soundattract.mixin.MobAccessor;
 import com.example.soundattract.tracking.SoundTracker;
 import com.example.soundattract.util.ArrowInvestigationHelper;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
@@ -29,6 +27,15 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import com.example.soundattract.platform.event.tick.LevelTickEvent;
+import com.example.soundattract.platform.event.tick.PlayerTickEvent;
+import com.example.soundattract.platform.event.tick.ServerTickEvent;
+import com.example.soundattract.platform.event.entity.EntityJoinLevelEvent;
+import com.example.soundattract.platform.event.entity.EntityLeaveLevelEvent;
+import com.example.soundattract.platform.event.entity.ProjectileImpactEvent;
+import com.example.soundattract.platform.event.level.LevelEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 
@@ -56,39 +63,22 @@ public final class ArrowInvestigationEvents {
 
     public static final UUID DISPENSER_SENTINEL_UUID = UUID.fromString("00000000-0000-0000-0000-000000000001");
 
-    public record ArrowKey(ResourceLocation dimension, int entityId) {}
-
-    public static void register() {
-        ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
-            if (world instanceof ServerLevel) {
-                onEntityJoin(entity, (ServerLevel) world);
-            }
-        });
-
-        ServerEntityEvents.ENTITY_UNLOAD.register((entity, world) -> {
-            onEntityLeave(entity);
-        });
-
-        ServerLifecycleEvents.SERVER_STOPPING.register(server -> onServerStopping());
-
-        ServerWorldEvents.UNLOAD.register((server, level) -> onLevelUnload(level));
-
-        ServerTickEvents.END_WORLD_TICK.register(level -> {
-            if (level instanceof ServerLevel) {
-                onServerTick((ServerLevel) level);
-            }
-        });
+    public record ArrowKey(ResourceLocation dimension, int entityId) {
+        public static ArrowKey of(Entity entity) {
+            return new ArrowKey(entity.level().dimension().location(), entity.getId());
+        }
     }
 
-    public static void onEntityJoin(Entity entity, ServerLevel level) {
-        if (level.isClientSide()) return;
+    @SubscribeEvent
+    public void onEntityJoin(EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide()) return;
         if (SoundAttractConfig.COMMON == null) return;
-        Entity e = entity;
+        Entity e = event.getEntity();
         if (!(e instanceof Projectile projectile)) return;
         if (!isWatchedProjectile(projectile)) return;
         if (ARROWS.size() >= MAX_TRACKED_ARROWS) {
             if (SoundAttractConfig.COMMON.debugLogging != null && SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.debug("[ArrowInvestigation] ARROWS cap reached; dropping new projectile {}", projectile.getId());
+                com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.ARROW_INVESTIGATION, "[ArrowInvestigation] ARROWS cap reached; dropping new projectile {}", projectile.getId());
             }
             return;
         }
@@ -103,68 +93,42 @@ public final class ArrowInvestigationEvents {
             shooterUuid = DISPENSER_SENTINEL_UUID;
             isMob = false;
         }
-        ARROWS.put(new ArrowKey(level.dimension().location(), projectile.getId()),
-                new ArrowState(projectile.position(), now, shooterUuid, isMob));
-    }
-
-    public static void onEntityLeave(Entity entity) {
-        if (entity != null && entity.level() != null) {
-            ARROWS.remove(new ArrowKey(entity.level().dimension().location(), entity.getId()));
+        ARROWS.put(ArrowKey.of(projectile), new ArrowState(projectile.position(), now, shooterUuid, isMob));
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.ARROW_INVESTIGATION)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.ARROW_INVESTIGATION, "[ArrowInvestigation] Tracking projectile: id={}, type={}, dimension={}",
+                    projectile.getId(), net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(projectile.getType()),
+                    projectile.level().dimension().location());
         }
     }
 
-    public static void onLevelUnload(ServerLevel level) {
-        if (level == null) return;
-        ResourceLocation dimension = level.dimension().location();
-        ARROWS.keySet().removeIf(key -> key != null && dimension.equals(key.dimension()));
+    @SubscribeEvent
+    public void onEntityLeave(EntityLeaveLevelEvent event) {
+        Entity e = event.getEntity();
+        if (e != null) {
+            ARROWS.remove(ArrowKey.of(e));
+        }
     }
 
-    public static void onServerStopping() {
+    @SubscribeEvent
+    public void onServerStopping(com.example.soundattract.platform.event.server.ServerStoppingEvent event) {
         ARROWS.clear();
         COOLDOWNS.invalidateAll();
     }
 
-    public static void onServerTick(ServerLevel level) {
+    @SubscribeEvent
+    public void onLevelUnload(LevelEvent.Unload event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) return;
+        ResourceLocation dimension = level.dimension().location();
+        ARROWS.keySet().removeIf(key -> dimension.equals(key.dimension()));
+    }
+
+    @SubscribeEvent
+    public void onServerTick(LevelTickEvent.Post event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) return;
         if (SoundAttractConfig.COMMON == null) return;
-        onServerTick(level, SoundAttractConfig.COMMON.enableArrowInvestigation.get(),
-                SoundAttractConfig.COMMON.arrowNearMissRadius.get(),
-                SoundAttractConfig.COMMON.arrowInvestigationRespectCurrentTarget.get(),
-                SoundAttractConfig.COMMON.arrowInvestigationOffset.get());
-    }
+        if (!SoundAttractConfig.COMMON.enableArrowInvestigation.get()) return;
 
-    /** Runs the same production scan with explicit controls for deterministic GameTests. */
-    public static void onServerTickForTesting(ServerLevel level, double radius) {
-        onServerTick(level, true, radius, false, 0);
-    }
-
-    /** Clears one mob's dispatch cooldown before a deterministic GameTest scan. */
-    public static void clearInvestigationCooldownForTesting(UUID mobId) {
-        if (mobId != null) COOLDOWNS.invalidate(mobId);
-    }
-
-    /** Replays a prior projectile segment in a deterministic GameTest scan. */
-    public static void setPreviousPositionForTesting(ServerLevel level, int projectileId, Vec3 previousPosition) {
-        ArrowState state = getStateForTesting(level, projectileId);
-        if (state != null && previousPosition != null) state.prevPos = previousPosition;
-    }
-
-    public static boolean isTrackedForTesting(ServerLevel level, int projectileId) {
-        return getStateForTesting(level, projectileId) != null;
-    }
-
-    public static ArrowState getStateForTesting(ServerLevel level, int projectileId) {
-        if (level == null) return null;
-        return ARROWS.get(new ArrowKey(level.dimension().location(), projectileId));
-    }
-
-    /** Reads the production cooldown deadline for deterministic GameTest assertions. */
-    public static Long getInvestigationCooldownEndForTesting(UUID mobId) {
-        return mobId == null ? null : COOLDOWNS.getIfPresent(mobId);
-    }
-
-    private static void onServerTick(ServerLevel level, boolean enabled, double radius,
-                                     boolean respectCurrentTarget, int investigationOffset) {
-        if (!enabled || SoundAttractConfig.COMMON == null) return;
+        final double radius = SoundAttractConfig.COMMON.arrowNearMissRadius.get();
         final double radiusSq = radius * radius;
         final long now = level.getGameTime();
         final int checkInterval = 4;
@@ -173,7 +137,7 @@ public final class ArrowInvestigationEvents {
             ArrowState state = entry.getValue();
             if (state == null) return true;
             ArrowKey key = entry.getKey();
-            if (key == null || !level.dimension().location().equals(key.dimension())) return false;
+            if (!level.dimension().location().equals(key.dimension())) return false;
             if (now - state.spawnTick > MAX_ARROW_AGE_TICKS) return true;
 
             Entity e = level.getEntity(key.entityId());
@@ -184,11 +148,9 @@ public final class ArrowInvestigationEvents {
             }
             Vec3 velocity = projectile.getDeltaMovement();
             double speedSqr = velocity.lengthSqr();
-            boolean stopped = projectile instanceof AbstractArrow && speedSqr < 1.0e-4;
-
             Vec3 curr = projectile.position();
-
-
+            // An arrow that has just stuck still has the last part of its flight to check.
+            boolean stopped = projectile instanceof AbstractArrow && speedSqr < 1.0e-4;
             if (stopped && state.prevPos.distanceToSqr(curr) < 1.0e-8) return true;
 
             int arrowId = key.entityId();
@@ -196,27 +158,22 @@ public final class ArrowInvestigationEvents {
                 return false;
             }
 
-
-
-            double observerRadius = AwarenessServerEvents.alertScanRadius() + radius;
-            double cullRadiusSq = observerRadius * observerRadius;
+            double cullRadiusSq = (radius * 2) * (radius * 2);
             boolean anyPlayerNearby = false;
             for (var player : level.players()) {
-                if (player.isAlive() && ArrowInvestigationHelper.segmentToPointSquaredDistance(
-                        state.prevPos, curr, player.position()) <= cullRadiusSq) {
+                if (player.isAlive() && curr.distanceToSqr(player.position()) <= cullRadiusSq) {
                     anyPlayerNearby = true;
                     break;
                 }
             }
-            if (!anyPlayerNearby && level.players().size() > 0) {
-                state.prevPos = curr;
-                return stopped;
-            }
             AABB segmentAabb = new AABB(state.prevPos, curr).inflate(radius + 1.0);
 
             List<Mob> mobs = level.getEntitiesOfClass(Mob.class, segmentAabb, m -> m.isAlive()
-                    && !java.util.Objects.equals(m.getUUID(), state.shooterUuid)
-                    && hasSoundPursuitGoal(m));
+                    && !m.getUUID().equals(state.shooterUuid) && hasSoundPursuitGoal(m));
+            if (!ArrowInvestigationHelper.shouldScanProjectileSegment(anyPlayerNearby, !mobs.isEmpty())) {
+                state.prevPos = curr;
+                return stopped;
+            }
             for (Mob mob : mobs) {
                 UUID mobId = mob.getUUID();
                 if (state.notifiedMobIds.contains(mobId)) continue;
@@ -229,9 +186,13 @@ public final class ArrowInvestigationEvents {
                 if (d2 <= radiusSq) {
                     state.notifiedMobIds.add(mobId);
                     AwarenessServerEvents.recordNearMiss(mob);
-                    BlockPos investigationPos = dispatchInvestigation(level, projectile, state.spawnPos, mob,
-                            "arrow_miss", respectCurrentTarget, investigationOffset);
-                    if (investigationPos != null) state.lastInvestigationPos = investigationPos;
+                    if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.ARROW_INVESTIGATION)) {
+                        com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.ARROW_INVESTIGATION, 
+                                "[ArrowInvestigation] Near-miss sweep matched: projectileId={}, type={}, mobId={}, distance={}, intervalTicks={}",
+                                projectile.getId(), net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(projectile.getType()),
+                                mob.getId(), Math.sqrt(d2), checkInterval);
+                    }
+                    dispatchInvestigation(level, projectile, state.spawnPos, mob, "arrow_miss");
                 }
             }
 
@@ -265,29 +226,19 @@ public final class ArrowInvestigationEvents {
             return stopped;
         });
 
+        COOLDOWNS.asMap().entrySet().removeIf(e -> e.getValue() == null || e.getValue() < now);
     }
 
-    public static void onProjectileImpact(Projectile projectile, HitResult hitResult, ServerLevel level) {
+    @SubscribeEvent
+    public void onProjectileImpact(ProjectileImpactEvent event) {
         if (SoundAttractConfig.COMMON == null) return;
-        investigateProjectileImpact(projectile, hitResult, level,
-                SoundAttractConfig.COMMON.enableArrowInvestigation.get(),
-                SoundAttractConfig.COMMON.arrowInvestigationRespectCurrentTarget.get(),
-                SoundAttractConfig.COMMON.arrowInvestigationOffset.get());
-    }
-
-    /** Runs the production impact scan with deterministic policy controls for GameTests. */
-    public static void onProjectileImpactForTesting(Projectile projectile, HitResult hitResult, ServerLevel level) {
-        investigateProjectileImpact(projectile, hitResult, level, true, false, 0);
-    }
-
-    private static void investigateProjectileImpact(Projectile projectile, HitResult hitResult, ServerLevel level,
-                                                    boolean enabled, boolean respectCurrentTarget,
-                                                    int investigationOffset) {
-        if (!enabled) return;
+        if (!SoundAttractConfig.COMMON.enableArrowInvestigation.get()) return;
+        Projectile projectile = event.getProjectile();
         if (projectile == null) return;
         if (!isWatchedProjectile(projectile)) return;
+        if (!(projectile.level() instanceof ServerLevel level)) return;
 
-        HitResult rt = hitResult;
+        HitResult rt = event.getRayTraceResult();
         if (rt == null) return;
         Vec3 impact = rt.getLocation();
         if (impact == null) return;
@@ -295,34 +246,39 @@ public final class ArrowInvestigationEvents {
         double r = SoundAttractConfig.COMMON.arrowImpactRadius.get();
         AABB scan = AABB.ofSize(impact, 2 * r, 2 * r, 2 * r);
         List<Mob> mobs = level.getEntitiesOfClass(Mob.class, scan, m -> m.isAlive() && hasSoundPursuitGoal(m));
-        ArrowState state = getStateForTesting(level, projectile.getId());
+        ArrowState state = ARROWS.get(ArrowKey.of(projectile));
         Vec3 spawnPos = state != null ? state.spawnPos : projectile.position();
+        recordShooterThreat(level, projectile);
         for (Mob mob : mobs) {
-            BlockPos investigationPos = dispatchInvestigation(level, projectile, spawnPos, mob,
-                    "arrow_impact", respectCurrentTarget, investigationOffset);
-            if (state != null && investigationPos != null) state.lastInvestigationPos = investigationPos;
+            dispatchInvestigation(level, projectile, spawnPos, mob, "arrow_impact");
         }
     }
 
-    private static BlockPos dispatchInvestigation(ServerLevel level, Projectile projectile, Vec3 spawnPos,
-                                                  Mob mob, String kind, boolean respectCurrentTarget,
-                                                  int investigationOffset) {
-        if (respectCurrentTarget) {
-            if (mob.getTarget() != null) return null;
+    private static void recordShooterThreat(ServerLevel level, Projectile projectile) {
+        if (projectile.getOwner() instanceof LivingEntity shooter && shooter.isAlive() && !shooter.isRemoved()) {
+            LivingWallCoordinator.recordCombatThreat(level, shooter);
+        }
+    }
+
+    private void dispatchInvestigation(ServerLevel level, Projectile projectile, Vec3 spawnPos, Mob mob, String kind) {
+        recordShooterThreat(level, projectile);
+        if (SoundAttractConfig.COMMON.arrowInvestigationRespectCurrentTarget.get()) {
+            if (mob.getTarget() != null) return;
             BlockPos existing = getMobSoundTargetPos(mob);
-            if (existing != null) return null;
+            if (existing != null) return;
         }
 
         long now = level.getGameTime();
         Long cdEnd = COOLDOWNS.getIfPresent(mob.getUUID());
-        if (cdEnd != null && cdEnd > now) return null;
+        if (cdEnd != null && cdEnd > now) return;
         int cooldown = SoundAttractConfig.COMMON.arrowInvestigationCooldownTicks.get();
         COOLDOWNS.put(mob.getUUID(), now + cooldown);
 
         Vec3 origin = resolveOrigin(level, projectile, spawnPos);
+        int off = SoundAttractConfig.COMMON.arrowInvestigationOffset.get();
         ThreadLocalRandom rng = ThreadLocalRandom.current();
-        double tx = origin.x + ArrowInvestigationHelper.randomOffset(rng, investigationOffset);
-        double tz = origin.z + ArrowInvestigationHelper.randomOffset(rng, investigationOffset);
+        double tx = origin.x + ArrowInvestigationHelper.randomOffset(rng, off);
+        double tz = origin.z + ArrowInvestigationHelper.randomOffset(rng, off);
         int ty = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
                 (int) Math.floor(tx), (int) Math.floor(tz));
         BlockPos target = BlockPos.containing(tx, ty, tz);
@@ -346,17 +302,16 @@ public final class ArrowInvestigationEvents {
         try {
             SoundTracker.addVirtualSound(target, dimKey, range, weight, lifetime, sourcePlayer, "arrow_investigation");
         } catch (Throwable t) {
-            Soundattract.LOGGER.error("[ArrowInvestigation] addVirtualSound failed", t);
-            return null;
+            SoundAttractMod.LOGGER.error("[ArrowInvestigation] addVirtualSound failed", t);
+            return;
         }
 
         if (SoundAttractConfig.COMMON.debugLogging != null && SoundAttractConfig.COMMON.debugLogging.get()) {
             Entity owner = projectile.getOwner();
-            Soundattract.LOGGER.debug("[ArrowInvestigation] {} -> mob={} at {} (kind={})",
+            com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.ARROW_INVESTIGATION, "[ArrowInvestigation] {} -> mob={} at {} (kind={})",
                     owner != null ? owner.getName().getString() : "unknown",
                     mob.getName().getString(), target, kind);
         }
-        return target;
     }
 
     private static boolean isWatchedProjectile(Projectile projectile) {
@@ -386,10 +341,8 @@ public final class ArrowInvestigationEvents {
     }
 
     private static boolean hasSoundPursuitGoal(Mob mob) {
-        if (mob == null) return false;
-        MobAccessor accessor = (MobAccessor) mob;
-        if (accessor.getGoalSelector() == null) return false;
-        for (WrappedGoal wg : accessor.getGoalSelector().getAvailableGoals()) {
+        if (mob == null || mob.goalSelector == null) return false;
+        for (WrappedGoal wg : mob.goalSelector.getAvailableGoals()) {
             Goal g = wg.getGoal();
             if (g instanceof AttractionGoal
                     || g instanceof LeaderAttractionGoal
@@ -401,10 +354,8 @@ public final class ArrowInvestigationEvents {
     }
 
     private static BlockPos getMobSoundTargetPos(Mob mob) {
-        if (mob == null) return null;
-        MobAccessor accessor = (MobAccessor) mob;
-        if (accessor.getGoalSelector() == null) return null;
-        for (WrappedGoal wg : accessor.getGoalSelector().getAvailableGoals()) {
+        if (mob == null || mob.goalSelector == null) return null;
+        for (WrappedGoal wg : mob.goalSelector.getAvailableGoals()) {
             Goal g = wg.getGoal();
             if (g instanceof AttractionGoal ag) {
                 return ag.getTargetSoundPos();
@@ -420,15 +371,13 @@ public final class ArrowInvestigationEvents {
     }
 
     public static final class ArrowState {
-        /** Start of the flight segment not yet scanned for near misses. */
+        /** Where the part of the flight not yet checked for near misses begins. */
         Vec3 prevPos;
-        /** Independent scent distance cursor; scent ticks must not consume the scan. */
+        /** The scent trail measures its distance on its own: it runs every tick, the check does not. */
         Vec3 prevScentPos;
         public final Vec3 spawnPos;
         public final long spawnTick;
         public final Set<UUID> notifiedMobIds = ConcurrentHashMap.newKeySet();
-        /** Last origin investigate target accepted by dispatch, retained for diagnostics. */
-        public volatile BlockPos lastInvestigationPos;
 
         public UUID shooterUuid;
         public boolean isMobShooter = false;

@@ -7,35 +7,22 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
-import java.util.concurrent.TimeUnit;
 
 public final class NodeRouter {
     private NodeRouter() {}
-    private static final Cache<Mob, Mem> MEMORY = Caffeine.newBuilder()
-            .weakKeys()
-            .maximumSize(8192)
-            .expireAfterAccess(2, TimeUnit.MINUTES)
-            .build();
-    private static final class Mem {
-        double off;
-        long until;
-        Vec3 lastPos;
-        Vec3 lastWaypoint;
-        long lastWaypointUntil;
-        int lastDx, lastDy, lastDz;
-    }
 
     public static Vec3 getWaypoint(Mob mob, Vec3 desired) {
+        return getWaypoint(mob, desired, PathTaskScheduler.Priority.OPTIONAL);
+    }
+
+    public static Vec3 getWaypoint(Mob mob, Vec3 desired, PathTaskScheduler.Priority priority) {
         if (mob == null || mob.level() == null || desired == null) return desired;
         if (!isFinite(desired)) return mob.position();
         if (HazardClassifier.isDangerous(mob.level(), mob, desired)) return mob.position();
+        if (mob.getNavigation() instanceof net.minecraft.world.entity.ai.navigation.FlyingPathNavigation) return desired;
         try {
             if (!SoundAttractConfig.COMMON.enableNodeRouter.get()) return desired;
         } catch (Throwable ignored) {}
-
-        Mem mem = MEMORY.get(mob, ignored -> new Mem());
 
         Vec3 pos = mob.position();
         double dx = desired.x - pos.x;
@@ -87,6 +74,12 @@ public final class NodeRouter {
             double dzd = desired.z - nz;
             double candDist = Math.sqrt(dxd * dxd + dyd * dyd + dzd * dzd);
 
+            Vec3 candidate = new Vec3(nx, ny, nz);
+            if (HazardClassifier.isDangerous(mob.level(), mob, candidate)) {
+                penalties[i] = Double.MAX_VALUE;
+                continue;
+            }
+
             double hPenalty = steep ? Math.abs(ny - pos.y) * 0.75 : 0.0;
             double verticalProgress = vDelta - Math.abs(desired.y - ny);
             double improveBase = Math.max(0.0, candDist - curDist);
@@ -94,11 +87,6 @@ public final class NodeRouter {
 
             boolean earlyPrune = (hPenalty + detourPenalty > bestPenalty + 2.0);
 
-            Vec3 candidate = new Vec3(nx, ny, nz);
-            if (HazardClassifier.isDangerous(mob.level(), mob, candidate)) {
-                penalties[i] = Double.MAX_VALUE;
-                continue;
-            }
             candidates[i] = candidate;
 
             double verticalPenalty = verticalProgress < -0.75 ? Math.abs(verticalProgress) * 0.25 : 0.0;
@@ -258,8 +246,8 @@ public final class NodeRouter {
     }
 
     public static boolean isWalkable(Mob mob, Vec3 pos) {
+
         if (mob == null || mob.level() == null || !isFinite(pos)) return false;
-        if (HazardClassifier.isDangerous(mob.level(), mob, pos)) return false;
         Level level = mob.level();
         BlockPos bp = new BlockPos((int) Math.floor(pos.x), (int) Math.floor(pos.y), (int) Math.floor(pos.z));
 
@@ -280,10 +268,15 @@ public final class NodeRouter {
             if (level.getBlockState(bp.above()).blocksMotion()) return false;
         }
 
-        return true;
+        // Last, because it looks at five blocks and most places have failed one of the cheaper checks by now.
+        return !HazardClassifier.isDangerous(level, mob, pos);
     }
 
     public static boolean isPathable(Mob mob, Vec3 candidate) {
+        return isPathable(mob, candidate, PathTaskScheduler.Priority.OPTIONAL);
+    }
+
+    public static boolean isPathable(Mob mob, Vec3 candidate, PathTaskScheduler.Priority priority) {
         if (mob == null || !isFinite(candidate)) return false;
         try {
             Level lvl = mob.level();
@@ -310,6 +303,7 @@ public final class NodeRouter {
             }
 
             BlockPos bp = new BlockPos((int) Math.floor(candidate.x), (int) Math.floor(candidate.y), (int) Math.floor(candidate.z));
+            if (!PathTaskScheduler.tryConsumePathAttempt(lvl, priority)) return false;
             return mob.getNavigation().createPath(bp, 0) != null;
         } catch (Throwable ignored) {
             return false;
@@ -317,7 +311,6 @@ public final class NodeRouter {
     }
 
     public static void clear() {
-        MEMORY.invalidateAll();
     }
 
     private static boolean isFinite(Vec3 value) {
@@ -327,4 +320,3 @@ public final class NodeRouter {
                 && Double.isFinite(value.z);
     }
 }
-

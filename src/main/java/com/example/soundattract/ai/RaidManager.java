@@ -1,24 +1,24 @@
 package com.example.soundattract.ai;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Mob;
+import com.example.soundattract.platform.event.level.LevelEvent;
+import com.example.soundattract.platform.event.server.ServerStoppedEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
 
 import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Centralized manager for RAID orchestration per dimension.
- * A RAID is started by an edge mob detecting a player and returning to its leader.
- * - Ticking: countdown until the raid begins (followers rally to leader).
- * - Advancing: leader and followers move toward the recorded target position.
- */
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public class RaidManager {
-
 
     private static final int DEFAULT_RAID_COUNTDOWN_TICKS = 200;
 
@@ -40,28 +40,14 @@ public class RaidManager {
         synchronized (d.leaderToRaid) {
             Raid existing = d.leaderToRaid.get(leader);
             if (existing != null && existing.isValid()) {
-
                 return;
             }
             if (existing != null) {
-                clearPersistence(level, existing);
                 d.leaderToRaid.remove(leader, existing);
             }
         }
         Raid raid = new Raid(leader, targetPos, now);
-        
-        leader.setPersistenceRequired(); 
-        raid.persistentParticipants.add(leader.getUUID());
-        
-        List<Mob> followers = MobGroupManager.getFollowers(leader);
-        if (followers != null) {
-            for (Mob follower : followers) {
-                if (follower != null && follower.isAlive() && !follower.isRemoved()) {
-                    follower.setPersistenceRequired(); 
-                    raid.persistentParticipants.add(follower.getUUID());
-                }
-            }
-        }
+        syncRaidParticipants(level, leader, raid, true);
 
         synchronized (d.leaderToRaid) {
             Raid existing = d.leaderToRaid.get(leader);
@@ -71,9 +57,9 @@ public class RaidManager {
             }
             d.leaderToRaid.put(leader, raid);
         }
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
             int countdown = SoundAttractConfig.COMMON.raidCountdownTicks.get();
-            Soundattract.LOGGER.info("[RaidManager] Scheduled RAID for leader {} at {} (countdown {} ticks). Made {} participants persistent.",
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] Scheduled RAID for leader {} at {} (countdown {} ticks). Made {} participants persistent.",
                     leader.getName().getString(), targetPos, countdown, raid.persistentParticipants.size());
         }
     }
@@ -101,52 +87,26 @@ public class RaidManager {
     public static void clearRaid(Mob leader) {
         if (leader == null || !(leader.level() instanceof ServerLevel level)) return;
         PerWorldData d = DATA.get(level.dimension().location());
-        if (d != null) {
-            Raid raid = d.leaderToRaid.remove(leader);
-            if (raid != null) {
-                clearPersistence(level, raid);
-            }
+        if (d == null) {
+            LivingWallCoordinator.clearRaid(leader);
+            return;
+        }
+        Raid raid = d.leaderToRaid.remove(leader);
+        if (raid != null) {
+            clearPersistence(level, raid);
         }
         com.example.soundattract.raid.RaidReinforcementManager.clearState(leader);
         LivingWallCoordinator.clearRaid(leader);
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[RaidManager] Cleared RAID for leader {}", leader.getName().getString());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] Cleared RAID for leader {}", leader.getName().getString());
         }
-    }
-
-    /** Clears dimension-scoped raid state and releases persistent participants on world unload. */
-    public static void onLevelUnload(ServerLevel level) {
-        if (level == null) return;
-        PerWorldData removed = DATA.remove(level.dimension().location());
-        if (removed == null) return;
-        synchronized (removed.leaderToRaid) {
-            for (Raid raid : new ArrayList<>(removed.leaderToRaid.values())) {
-                clearPersistence(level, raid);
-            }
-            removed.leaderToRaid.clear();
-        }
-        com.example.soundattract.raid.RaidReinforcementManager.clearLevel(level);
-    }
-
-    /** Releases raid state for every dimension when the server shuts down. */
-    public static void onServerStopped(net.minecraft.server.MinecraftServer server) {
-        if (server != null) {
-            for (ServerLevel level : server.getAllLevels()) {
-                onLevelUnload(level);
-            }
-        }
-        DATA.clear();
-        com.example.soundattract.raid.RaidReinforcementManager.clearAll();
     }
 
     private static void clearPersistence(ServerLevel level, Raid raid) {
         if (raid == null || raid.persistentParticipants.isEmpty()) return;
         for (UUID uuid : raid.persistentParticipants) {
             net.minecraft.world.entity.Entity entity = level.getEntity(uuid);
-
-
-
-            if (entity instanceof Mob mob && !mob.isRemoved()) {
+            if (entity instanceof Mob mob && mob.isAlive() && !mob.isRemoved()) {
                 ((com.example.soundattract.mixin.MobAccessor) mob).setPersistenceRequiredFlag(false);
             }
         }
@@ -158,8 +118,8 @@ public class RaidManager {
         Raid r = getRaid(leader);
         if (r == null || !r.advancing) return;
         r.target = newTarget;
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[RaidManager] RAID target updated for leader {} to {}",
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] RAID target updated for leader {} to {}",
                     leader.getName().getString(), newTarget);
         }
     }
@@ -172,6 +132,9 @@ public class RaidManager {
         if (r == null) return null;
         if (!r.isValid()) {
             if (d.leaderToRaid.remove(leader, r)) {
+
+
+
                 clearPersistence(level, r);
                 com.example.soundattract.raid.RaidReinforcementManager.clearState(leader);
                 LivingWallCoordinator.clearRaid(leader);
@@ -182,42 +145,34 @@ public class RaidManager {
     }
 
     public static void registerPersistentRaidMob(Mob leader, Mob spawned) {
+        if (leader == null || spawned == null) return;
         Raid r = getRaid(leader);
         if (r != null) {
             r.persistentParticipants.add(spawned.getUUID());
         }
     }
 
-    static boolean claimReinforcementTick(ServerLevel level, long now) {
-        if (level == null) return false;
-        PerWorldData d = getData(level);
-        synchronized (d.leaderToRaid) {
-            if (d.lastReinforcementTick == now) return false;
-            d.lastReinforcementTick = now;
-            return true;
-        }
-    }
-
     public static void tick(ServerLevel level) {
+        if (level == null) return;
         PerWorldData d = getData(level);
         long now = level.getGameTime();
 
         if (d.lastCleanupTime == -1L || now - d.lastCleanupTime > 200) {
-            d.leaderToRaid.entrySet().removeIf(e -> {
-                Mob leader = e.getKey();
-                Raid raid = e.getValue();
-                if (leader == null || leader.isRemoved() || !leader.isAlive() || raid == null || !raid.isValid()) {
-                   if (raid != null) {
-                       clearPersistence(level, raid);
-                   }
-                   if (leader != null) {
+            synchronized (d.leaderToRaid) {
+                d.leaderToRaid.entrySet().removeIf(e -> {
+                    Mob leader = e.getKey();
+                    Raid raid = e.getValue();
+                    if (leader == null || leader.isRemoved() || !leader.isAlive() || raid == null || !raid.isValid()) {
+                       if (raid != null) {
+                           clearPersistence(level, raid);
+                       }
                        com.example.soundattract.raid.RaidReinforcementManager.clearState(leader);
                        LivingWallCoordinator.clearRaid(leader);
-                   }
-                   return true;
-                }
-                return false;
-            });
+                       return true;
+                    }
+                    return false;
+                });
+            }
             d.lastCleanupTime = now;
         }
         synchronized (d.leaderToRaid) {
@@ -229,42 +184,39 @@ public class RaidManager {
                     if (raid != null) {
                         clearPersistence(level, raid);
                     }
-                    if (leader != null) {
-                        com.example.soundattract.raid.RaidReinforcementManager.clearState(leader);
-                        LivingWallCoordinator.clearRaid(leader);
-                    }
+                    com.example.soundattract.raid.RaidReinforcementManager.clearState(leader);
+                    LivingWallCoordinator.clearRaid(leader);
                     it.remove();
                     continue;
                 }
+                syncRaidParticipants(level, leader, raid, false);
                 if (!raid.advancing) {
                     if (raid.ticksRemaining > 0) {
                         raid.ticksRemaining--;
-                        if (raid.ticksRemaining % 20 == 0 && SoundAttractConfig.COMMON.debugLogging.get()) {
-                            Soundattract.LOGGER.info("[RaidManager] RAID ticking for leader {}: {} ticks remaining",
+                        if (raid.ticksRemaining % 20 == 0 && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] RAID ticking for leader {}: {} ticks remaining",
                                     leader.getName().getString(), raid.ticksRemaining);
                         }
-                        if (claimReinforcementTick(level, now)) {
-                            com.example.soundattract.raid.RaidReinforcementManager
-                                    .trySpawnReinforcement(level, leader, raid.target);
+                        if (d.lastReinforcementTick != now) {
+                            d.lastReinforcementTick = now;
+                            com.example.soundattract.raid.RaidReinforcementManager.trySpawnReinforcement(level, leader, raid.target);
                         }
                     }
                     if (raid.ticksRemaining <= 0) {
                         raid.ticksRemaining = 0;
                         raid.advancing = true;
-                        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                            Soundattract.LOGGER.info("[RaidManager] RAID READY: leader {} advancing to {}",
+                        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.RAIDS)) {
+                            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.RAIDS, "[RaidManager] RAID READY: leader {} advancing to {}",
                                     leader.getName().getString(), raid.target);
                         }
                     }
                 }
             }
         }
-
-
-
         LivingWallCoordinator.tick(level);
         synchronized (d.leaderToRaid) {
-            for (Map.Entry<Mob, Raid> entry : d.leaderToRaid.entrySet()) {
+            for (Iterator<Map.Entry<Mob, Raid>> it = d.leaderToRaid.entrySet().iterator(); it.hasNext(); ) {
+                Map.Entry<Mob, Raid> entry = it.next();
                 Mob leader = entry.getKey();
                 Raid raid = entry.getValue();
                 if (leader != null && raid != null && raid.advancing) {
@@ -274,12 +226,30 @@ public class RaidManager {
         }
     }
 
+    private static void syncRaidParticipants(ServerLevel level, Mob leader, Raid raid, boolean force) {
+        MobGroupManager.GroupRoster roster = MobGroupManager.getGroupRoster(leader);
+        long rosterEpoch = roster == null ? Long.MIN_VALUE : roster.epoch();
+        if (!force && raid.lastRosterEpoch == rosterEpoch) return;
+        raid.lastRosterEpoch = rosterEpoch;
+        addPersistentParticipant(level, raid, leader);
+        for (Mob follower : MobGroupManager.getFollowers(leader)) {
+            addPersistentParticipant(level, raid, follower);
+        }
+    }
+
+    private static void addPersistentParticipant(ServerLevel level, Raid raid, Mob mob) {
+        if (mob == null || !mob.isAlive() || mob.isRemoved() || mob.level() != level
+                || !raid.persistentParticipants.add(mob.getUUID())) return;
+        mob.setPersistenceRequired();
+    }
+
     private static class Raid {
         final WeakReference<Mob> leaderRef;
         volatile BlockPos target;
         int ticksRemaining;
         boolean advancing;
         final Set<UUID> persistentParticipants = new HashSet<>();
+        long lastRosterEpoch = Long.MIN_VALUE;
 
         Raid(Mob leader, BlockPos target, long now) {
             this.leaderRef = new WeakReference<>(leader);
@@ -299,5 +269,35 @@ public class RaidManager {
     }
 
     public static void onScentEmittedByMobProjectile(ServerLevel level, UUID shooterUuid, BlockPos scentPos, Set<UUID> notifiedMobIds) {
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            com.example.soundattract.raid.RaidReinforcementManager.clearLevel(level);
+            clearLevel(level);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        for (ServerLevel level : event.getServer().getAllLevels()) {
+            clearLevel(level);
+        }
+        DATA.clear();
+        com.example.soundattract.raid.RaidReinforcementManager.clearAll();
+    }
+
+    private static void clearLevel(ServerLevel level) {
+        PerWorldData removed = DATA.remove(level.dimension().location());
+        if (removed == null) return;
+        synchronized (removed.leaderToRaid) {
+            for (Raid raid : new ArrayList<>(removed.leaderToRaid.values())) {
+                if (raid != null) {
+                    clearPersistence(level, raid);
+                }
+            }
+            removed.leaderToRaid.clear();
+        }
     }
 }

@@ -33,8 +33,7 @@ public final class FromTheFogMarkerPacketProbe {
 
     public static void capture(Packet<?> packet) {
         if (!enabled || !(packet instanceof ClientboundCustomPayloadPacket customPayload)
-                || !(customPayload.payload() instanceof FromTheFogEquipmentMarkerMessage message)
-                || !SoundAttractNetwork.FROM_THE_FOG_MARKER_ID.equals(message.type().id())) {
+                || !(customPayload.payload() instanceof FromTheFogEquipmentMarkerMessage message)) {
             return;
         }
         CAPTURED.add(new MarkerPacket(message.entityId(), message.keepEquipmentVisible()));

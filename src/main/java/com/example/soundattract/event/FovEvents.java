@@ -1,24 +1,26 @@
 package com.example.soundattract.event;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.data.DataDrivenTags;
-import com.example.soundattract.integration.enhancedai.EnhancedAICompat;
 import com.example.soundattract.los.OptimizedLOS;
 import com.example.soundattract.quantified.QuantifiedCacheCompat;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.time.Duration;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -32,16 +34,19 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import com.example.soundattract.platform.event.entity.living.LivingEvent;
+import com.example.soundattract.platform.event.entity.living.LivingDamageEvent;
+import com.example.soundattract.platform.event.server.ServerStoppedEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
 import net.minecraft.core.registries.BuiltInRegistries;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID)
 public class FovEvents {
 
     public static final Logger LOGGER = LogManager.getLogger();
-
-    public static void register() {
-    }
 
     private static final double BACKSTAB_DAMAGE_MULTIPLIER = 1.2;
 
@@ -49,7 +54,7 @@ public class FovEvents {
 
     }
 
-    private static FovData CONFIG_DEFAULT_FOV = null;
+    private static volatile FovData CONFIG_DEFAULT_FOV = null;
 
     private static final Set<EntityType<?>> DEVELOPER_EXCLUSIONS = Set.of(
             EntityType.WARDEN,
@@ -57,8 +62,8 @@ public class FovEvents {
             EntityType.WITHER
     );
 
-    private static Map<ResourceLocation, FovData> CONFIG_FOV_CACHE = null;
-    private static Set<ResourceLocation> USER_EXCLUSION_CACHE = null;
+    private static volatile Map<ResourceLocation, FovData> CONFIG_FOV_CACHE = null;
+    private static volatile Set<ResourceLocation> USER_EXCLUSION_CACHE = null;
 
     private record LosCacheKey(String dim, int sx, int sy, int sz, int ex, int ey, int ez) {
     }
@@ -72,89 +77,145 @@ public class FovEvents {
     private record LosPairEntry(boolean result, long gameTime) {
     }
 
-    private static final ConcurrentHashMap<LosCacheKey, LosCacheEntry> LOS_CACHE = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<LosPairKey, LosPairEntry> LOS_PAIR_CACHE = new ConcurrentHashMap<>();
+    private static final Cache<LosCacheKey, LosCacheEntry> LOS_CACHE = Caffeine.newBuilder()
+            .maximumSize(65536)
+            .expireAfterWrite(Duration.ofSeconds(10))
+            .build();
+    private static final Cache<LosPairKey, LosPairEntry> LOS_PAIR_CACHE = Caffeine.newBuilder()
+            .maximumSize(65536)
+            .expireAfterWrite(Duration.ofSeconds(10))
+            .build();
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        LOS_CACHE.invalidateAll();
+        LOS_PAIR_CACHE.invalidateAll();
+    }
 
     private static void buildCaches() {
         double defaultH = SoundAttractConfig.COMMON.defaultHorizontalFov.get();
         double defaultV = SoundAttractConfig.COMMON.defaultVerticalFov.get();
-        CONFIG_DEFAULT_FOV = new FovData(defaultH, defaultV);
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
+        FovData defaultFov = new FovData(defaultH, defaultV);
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
             LOGGER.info("[FOV Config] Loaded default FOV: {} horizontal, {} vertical.", defaultH, defaultV);
         }
 
-        USER_EXCLUSION_CACHE = new HashSet<>();
+        Set<ResourceLocation> exclusions = new HashSet<>();
         List<? extends String> exclusionList = SoundAttractConfig.COMMON.fovExclusionList.get();
         for (String entry : exclusionList) {
             try {
                 ResourceLocation loc = ResourceLocation.tryParse(entry.trim());
                 if (loc != null) {
-                    USER_EXCLUSION_CACHE.add(loc);
+                    exclusions.add(loc);
                 } else {
-                    if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                    if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
                         LOGGER.warn("[FOV Config] Malformed exclusion entry, skipping: " + entry);
                     }
                 }
             } catch (Exception e) {
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
                     LOGGER.error("[FOV Config] Failed to parse exclusion entry: " + entry, e);
                 }
             }
         }
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            LOGGER.info("[FOV Config] Loaded {} user-defined exclusions.", USER_EXCLUSION_CACHE.size());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
+            LOGGER.info("[FOV Config] Loaded {} user-defined exclusions.", exclusions.size());
         }
 
-        CONFIG_FOV_CACHE = new HashMap<>();
+        Map<ResourceLocation, FovData> overrides = new HashMap<>();
         List<? extends String> overrideList = SoundAttractConfig.COMMON.fovOverrides.get();
         for (String entry : overrideList) {
             try {
                 String[] parts = entry.split(",");
                 if (parts.length != 3) {
-                    if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                    if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
                         LOGGER.warn("[FOV Config] Malformed FOV override, skipping: " + entry);
                     }
                     continue;
                 }
                 ResourceLocation mobId = ResourceLocation.tryParse(parts[0].trim());
                 if (mobId == null) {
-                    if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                    if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
                         LOGGER.warn("[FOV Config] Malformed mob identifier in override, skipping: " + entry);
                     }
                     continue;
                 }
                 double h = Double.parseDouble(parts[1].trim());
                 double v = Double.parseDouble(parts[2].trim());
-                CONFIG_FOV_CACHE.put(mobId, new FovData(h, v));
+                overrides.put(mobId, new FovData(h, v));
             } catch (Exception e) {
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
                     LOGGER.error("[FOV Config] Failed to parse FOV override entry: " + entry, e);
                 }
             }
         }
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            LOGGER.info("[FOV Config] Loaded {} custom FOV overrides.", CONFIG_FOV_CACHE.size());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
+            LOGGER.info("[FOV Config] Loaded {} custom FOV overrides.", overrides.size());
+        }
+        CONFIG_DEFAULT_FOV = defaultFov;
+        USER_EXCLUSION_CACHE = Set.copyOf(exclusions);
+        CONFIG_FOV_CACHE = Map.copyOf(overrides);
+    }
+
+    @SubscribeEvent
+    public static void onLivingVisibility(LivingEvent.LivingVisibilityEvent event) {
+        if (event.getVisibilityModifier() <= 0) {
+            return;
+        }
+        if (!(event.getLookingEntity() instanceof Mob looker)) {
+            return;
+        }
+
+        if (SoundAttractConfig.isStealthBypassed(looker)) {
+            return;
+        }
+        Entity target = event.getEntity();
+
+        if (SoundAttractConfig.COMMON.enableXrayTargeting.get()) {
+            double xrayRange = StealthDetectionEvents.getEffectiveXrayRange(looker);
+            if (xrayRange > 0d) {
+                double distSq = looker.distanceToSqr(target);
+                if (distSq <= xrayRange * xrayRange) {
+                    return;
+                }
+            }
+        }
+
+        if (!isTargetInFov(looker, target, false)) {
+            event.modifyVisibility(0.0);
         }
     }
 
-    public static double modifyVisibility(double currentModifier, Mob looker, LivingEntity target) {
-        if (currentModifier <= 0) {
-            return currentModifier;
+    @SubscribeEvent
+    public static void onMobHurt(LivingDamageEvent.Pre event) {
+        if (!(event.getEntity() instanceof Mob mob)) {
+            return;
         }
-        if (!isTargetInFov(looker, target, true)) {
-            return 1.0;
-        }
-        return currentModifier;
-    }
 
-    public static float modifyHurtDamage(float amount, Mob mob, Player attacker) {
+        Entity attacker = event.getSource().getEntity();
+        if (attacker == null || attacker == mob) {
+            return;
+        }
+
         if (!isTargetInFov(mob, attacker, true)) {
-            return (float) (amount * BACKSTAB_DAMAGE_MULTIPLIER);
+            float originalDamage = event.getNewDamage();
+            float newDamage = (float) (originalDamage * BACKSTAB_DAMAGE_MULTIPLIER);
+            event.setNewDamage(newDamage);
+
+            if (attacker instanceof Player) {
+                mob.level().playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.PLAYER_ATTACK_CRIT, mob.getSoundSource(), 1.0F, 1.2F);
+            }
         }
-        return amount;
     }
 
     public static boolean isTargetInFov(Mob looker, Entity target, boolean checkObstructions) {
+        if (!isTargetWithinFov(looker, target)) {
+            return false;
+        }
+        return !checkObstructions || hasSmartLineOfSight(looker, target);
+    }
+
+    static boolean isTargetWithinFov(Mob looker, Entity target) {
         if (CONFIG_FOV_CACHE == null) {
             buildCaches();
         }
@@ -173,15 +234,12 @@ public class FovEvents {
         }
 
         FovData fov = CONFIG_FOV_CACHE.getOrDefault(lookerId, CONFIG_DEFAULT_FOV);
-        if (fov.horizontal() >= 360) {
+        var perception = com.example.soundattract.perception.PerceptionProfiles.resolve(looker, fov.horizontal(), fov.vertical());
+        if (perception.horizontal() >= 360 && perception.vertical() >= 360) {
             return true;
         }
 
-        if (checkObstructions && !hasSmartLineOfSight(looker, target)) {
-            return false;
-        }
-
-        return isWithinFieldOfView(looker, target, fov.horizontal(), fov.vertical());
+        return isWithinFieldOfView(looker, target, perception.horizontal(), perception.vertical());
     }
 
     public static boolean hasSmartLineOfSight(Mob looker, Entity target) {
@@ -195,6 +253,7 @@ public class FovEvents {
         }
         return hasSmartLineOfSightLegacy(looker, target);
     }
+
 
     private static boolean hasSmartLineOfSightLegacy(Mob looker, Entity target) {
         Level level = looker.level();
@@ -212,7 +271,7 @@ public class FovEvents {
         final String dim = level.dimension().location().toString();
         if (useCache) {
             LosPairKey pairKey = new LosPairKey(dim, looker.getId(), target.getId());
-            LosPairEntry existing = LOS_PAIR_CACHE.get(pairKey);
+            LosPairEntry existing = LOS_PAIR_CACHE.getIfPresent(pairKey);
             if (existing != null && (now - existing.gameTime()) <= 1L) {
                 return existing.result();
             }
@@ -230,17 +289,17 @@ public class FovEvents {
         if (useCache) {
             LosPairKey pairKey = new LosPairKey(dim, looker.getId(), target.getId());
             LOS_PAIR_CACHE.put(pairKey, new LosPairEntry(result, now));
-            if (maxEntriesFinal > 0 && LOS_PAIR_CACHE.size() > maxEntriesFinal) {
-                java.util.Iterator<java.util.Map.Entry<LosPairKey, LosPairEntry>> it = LOS_PAIR_CACHE.entrySet().iterator();
+            if (maxEntriesFinal > 0 && LOS_PAIR_CACHE.asMap().size() > maxEntriesFinal) {
+                java.util.Iterator<java.util.Map.Entry<LosPairKey, LosPairEntry>> it = LOS_PAIR_CACHE.asMap().entrySet().iterator();
                 while (it.hasNext()) {
                     java.util.Map.Entry<LosPairKey, LosPairEntry> e = it.next();
                     if ((now - e.getValue().gameTime()) > 1L) {
                         it.remove();
                     }
                 }
-                if (LOS_PAIR_CACHE.size() > maxEntriesFinal) {
-                    int toRemove = LOS_PAIR_CACHE.size() - maxEntriesFinal;
-                    java.util.Iterator<java.util.Map.Entry<LosPairKey, LosPairEntry>> it2 = LOS_PAIR_CACHE.entrySet().iterator();
+                if (LOS_PAIR_CACHE.asMap().size() > maxEntriesFinal) {
+                    int toRemove = LOS_PAIR_CACHE.asMap().size() - maxEntriesFinal;
+                    java.util.Iterator<java.util.Map.Entry<LosPairKey, LosPairEntry>> it2 = LOS_PAIR_CACHE.asMap().entrySet().iterator();
                     for (int i = 0; i < toRemove && it2.hasNext(); i++) {
                         it2.next();
                         it2.remove();
@@ -291,24 +350,24 @@ public class FovEvents {
 
         long now = level.getGameTime();
         LosCacheKey cacheKey = new LosCacheKey(dim, q(start.x), q(start.y), q(start.z), q(end.x), q(end.y), q(end.z));
-        LosCacheEntry existing = LOS_CACHE.get(cacheKey);
+        LosCacheEntry existing = LOS_CACHE.getIfPresent(cacheKey);
         if (existing != null && (now - existing.gameTime()) <= ttlTicksFinal) {
             return existing.result();
         }
 
         boolean computed = raycastIgnoringNonBlockingUncached(level, start, end, looker);
         LOS_CACHE.put(cacheKey, new LosCacheEntry(computed, now));
-        if (maxEntriesFinal > 0 && LOS_CACHE.size() > maxEntriesFinal) {
-            java.util.Iterator<java.util.Map.Entry<LosCacheKey, LosCacheEntry>> it = LOS_CACHE.entrySet().iterator();
+        if (maxEntriesFinal > 0 && LOS_CACHE.asMap().size() > maxEntriesFinal) {
+            java.util.Iterator<java.util.Map.Entry<LosCacheKey, LosCacheEntry>> it = LOS_CACHE.asMap().entrySet().iterator();
             while (it.hasNext()) {
                 java.util.Map.Entry<LosCacheKey, LosCacheEntry> e = it.next();
                 if ((now - e.getValue().gameTime()) > ttlTicksFinal) {
                     it.remove();
                 }
             }
-            if (LOS_CACHE.size() > maxEntriesFinal) {
-                int toRemove = LOS_CACHE.size() - maxEntriesFinal;
-                java.util.Iterator<java.util.Map.Entry<LosCacheKey, LosCacheEntry>> it2 = LOS_CACHE.entrySet().iterator();
+            if (LOS_CACHE.asMap().size() > maxEntriesFinal) {
+                int toRemove = LOS_CACHE.asMap().size() - maxEntriesFinal;
+                java.util.Iterator<java.util.Map.Entry<LosCacheKey, LosCacheEntry>> it2 = LOS_CACHE.asMap().entrySet().iterator();
                 for (int i = 0; i < toRemove && it2.hasNext(); i++) {
                     it2.next();
                     it2.remove();
@@ -354,12 +413,6 @@ public class FovEvents {
         }
 
         try {
-            if (state.is(BlockTags.WALLS) || state.getBlock() instanceof IronBarsBlock) {
-                return false;
-            }
-        } catch (Throwable ignored) {}
-
-        try {
             ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
             boolean inConfig = false;
             if (id != null) {
@@ -398,6 +451,12 @@ public class FovEvents {
         } catch (Throwable ignored) {}
 
         try {
+            if (state.is(BlockTags.WALLS) || state.getBlock() instanceof IronBarsBlock) {
+                return false;
+            }
+        } catch (Throwable ignored) {}
+
+        try {
             ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
             String path = id != null ? id.getPath() : "";
             if (path.contains("glass") && !path.contains("tinted")) {
@@ -426,7 +485,7 @@ public class FovEvents {
     }
 
     private static boolean isWithinFieldOfView(Mob looker, Entity target, double horizontalFovDegrees, double verticalFovDegrees) {
-        Vec3 lookVector = looker.getLookAngle();
+        Vec3 lookVector = Vec3.directionFromRotation(looker.getXRot(), looker.getYHeadRot());
         Vec3 toTargetVector = target.position()
                 .add(0, target.getEyeHeight() / 2.0, 0)
                 .subtract(looker.getEyePosition())

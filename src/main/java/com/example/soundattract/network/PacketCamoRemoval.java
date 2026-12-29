@@ -1,56 +1,55 @@
 package com.example.soundattract.network;
 
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.world.item.component.CustomData;
-import net.minecraft.nbt.CompoundTag;
+import com.example.soundattract.SoundAttractMod;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ItemStack;
+import com.example.soundattract.platform.network.handling.IPayloadContext;
 
-public record PacketCamoRemoval(
-        EquipmentSlot slot
-) implements CustomPacketPayload {
-    public static final Type<PacketCamoRemoval> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("soundattract", "camo_removal"));
-
+public class PacketCamoRemoval implements CustomPacketPayload {
+    public static final Type<PacketCamoRemoval> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(SoundAttractMod.MOD_ID, "camo_removal"));
     public static final StreamCodec<FriendlyByteBuf, PacketCamoRemoval> STREAM_CODEC = new StreamCodec<>() {
         @Override
         public PacketCamoRemoval decode(FriendlyByteBuf buf) {
-            return PacketCamoRemoval.read(buf);
+            return new PacketCamoRemoval(buf);
         }
 
         @Override
         public void encode(FriendlyByteBuf buf, PacketCamoRemoval msg) {
-            PacketCamoRemoval.write(buf, msg);
+            msg.toBytes(buf);
         }
     };
-    public static void write(FriendlyByteBuf buf, PacketCamoRemoval msg) {
-        buf.writeEnum(msg.slot);
+
+    private final EquipmentSlot slot;
+
+    public PacketCamoRemoval(EquipmentSlot slot) {
+        this.slot = slot;
     }
 
-    public static PacketCamoRemoval read(FriendlyByteBuf buf) {
-        return new PacketCamoRemoval(buf.readEnum(EquipmentSlot.class));
+    public PacketCamoRemoval(FriendlyByteBuf buf) {
+        this.slot = buf.readEnum(EquipmentSlot.class);
     }
 
-    public static void handle(PacketCamoRemoval msg, net.minecraft.server.level.ServerPlayer player) {
-        if (player != null) {
-            ItemStack stack = player.getItemBySlot(msg.slot);
-            if (!stack.isEmpty() && stack.getItem() instanceof ArmorItem) {
-                CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-                if (tag != null && !tag.isEmpty() && (tag.contains("soundattract:CamoLayers") || tag.contains("soundattract:CamoStrength"))) {
-                    tag.remove("soundattract:CamoLayers");
-                    tag.remove("soundattract:CamoStrength");
-                    tag.remove("soundattract:CamoColor");
-                    tag.remove("soundattract:CamoSeed");
-                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-                    player.inventoryMenu.broadcastChanges();
+    public void toBytes(FriendlyByteBuf buf) {
+        buf.writeEnum(slot);
+    }
+
+    public static void handle(PacketCamoRemoval msg, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            ServerPlayer player = context.player() instanceof ServerPlayer sp ? sp : null;
+            if (player != null) {
+                ItemStack stack = player.getItemBySlot(msg.slot);
+                if (!stack.isEmpty() && (stack.getItem() instanceof net.minecraft.world.item.ArmorItem)) {
+                    if (com.example.soundattract.util.CamoUtil.removeCamo(stack)) {
+                        player.inventoryMenu.broadcastChanges();
+                    }
                 }
             }
-        }
+        });
     }
 
     @Override

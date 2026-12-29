@@ -1,14 +1,16 @@
 package com.example.soundattract.util;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
+import com.example.soundattract.config.DebugLoggingConfig;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.scents.ScentManager;
-import com.example.soundattract.scents.ScentNode;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.List;
+import java.util.UUID;
 
 public class ScentQueryHelper {
 
@@ -16,70 +18,51 @@ public class ScentQueryHelper {
         return computeFreshScentInfo(mob, maxAgeTicks, radius).hasFresh();
     }
 
-    /**
-     * Combined query: returns whether any fresh scent exists in radius AND the strongest
-     * strength among matching nodes. Cached per mob.
-     */
     public static ScentQueryCache.Result computeFreshScentInfo(Mob mob, int maxAgeTicks, double radius) {
-        if (mob == null || mob.level() == null || mob.level().isClientSide) return ScentQueryCache.Result.EMPTY;
-        return computeFreshScentInfo(mob, ScentManager.getForLevel(mob.level()), maxAgeTicks, radius);
-    }
-
-    /** Same production query with an explicit manager, useful for isolated level fixtures. */
-    public static ScentQueryCache.Result computeFreshScentInfo(
-            Mob mob,
-            ScentManager manager,
-            int maxAgeTicks,
-            double radius) {
-        if (mob == null || mob.level() == null || mob.level().isClientSide) return ScentQueryCache.Result.EMPTY;
+        if (mob == null) return ScentQueryCache.Result.EMPTY;
+        Level level = mob.level();
+        if (level == null || level.isClientSide) return ScentQueryCache.Result.EMPTY;
         if (SoundAttractConfig.COMMON == null) return ScentQueryCache.Result.EMPTY;
 
-        long now = mob.level().getGameTime();
-        int ttl = SoundAttractConfig.COMMON.scentQueryCacheTtlTicks.get();
-        net.minecraft.resources.ResourceLocation dimension = mob.level().dimension().location();
-        ScentQueryCache.Result cached = ScentQueryCache.getCached(mob.getUUID(), dimension, now, ttl);
-        if (cached != null) return cached;
-
+        long now = level.getGameTime();
         ScentQueryCache.Result computed;
         try {
-            if (manager == null) {
-                computed = ScentQueryCache.Result.EMPTY;
-            } else {
-                ChunkPos chunk = new ChunkPos(mob.blockPosition());
-                List<ScentNode> nodes = manager.getNodesInArea(chunk);
-                if (nodes == null || nodes.isEmpty()) {
-                    computed = new ScentQueryCache.Result(now, false, 0.0);
-                } else {
-                    double radiusSq = radius * radius;
-                    Vec3 mobPos = mob.position();
-                    if (mobPos == null) {
-                        computed = ScentQueryCache.Result.EMPTY;
-                    } else {
-                        boolean anyFresh = false;
-                        double strongest = 0.0;
-                        for (ScentNode node : nodes) {
-                            if (node == null) continue;
-                            Vec3 np = node.getPosition();
-                            if (np == null) continue;
-                            long age = now - node.getTimestamp();
-                            if (age < 0 || age > maxAgeTicks) continue;
-                            if (mobPos.distanceToSqr(np) > radiusSq) continue;
-                            anyFresh = true;
-                            float s = node.getStrength();
-                            if (s > strongest) strongest = s;
-                        }
-                        computed = new ScentQueryCache.Result(now, anyFresh, strongest);
-                    }
-                }
-            }
+            computed = ScentManager.get(level).map(manager -> {
+                Vec3 mobPos = mob.position();
+                if (mobPos == null) return ScentQueryCache.Result.EMPTY;
+                UUID mobId = mob.getUUID();
+                ResourceLocation dimension = level.dimension().location();
+                long revision = manager.revision();
+                ScentQueryCache.Result cached = ScentQueryCache.getCached(
+                        mobId, dimension, now, mobPos.x, mobPos.y, mobPos.z, radius, maxAgeTicks, revision);
+                if (cached != null) return cached;
+                double radiusSq = radius * radius;
+
+                double[] strongest = {0.0};
+                boolean[] anyFresh = {false};
+                manager.forEachNodeInArea(new ChunkPos(mob.blockPosition()), radius, node -> {
+                    if (node == null) return;
+                    Vec3 np = node.getPosition();
+                    if (np == null) return;
+                    long age = now - node.getTimestamp();
+                    if (age < 0 || age > maxAgeTicks) return;
+                    if (mobPos.distanceToSqr(np) > radiusSq) return;
+                    anyFresh[0] = true;
+                    float s = node.getStrength();
+                    if (s > strongest[0]) strongest[0] = s;
+                });
+                ScentQueryCache.Result result = new ScentQueryCache.Result(now, anyFresh[0], strongest[0]);
+                ScentQueryCache.put(mobId, dimension,
+                        mobPos.x, mobPos.y, mobPos.z, radius, maxAgeTicks, revision, result);
+                return result;
+            }).orElse(ScentQueryCache.Result.EMPTY);
         } catch (Throwable t) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.warn("[ScentQueryHelper] computeFreshScentInfo failed: {}", t.toString());
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
+                SoundAttractMod.LOGGER.warn("[ScentQueryHelper] computeFreshScentInfo failed: {}", t.toString());
             }
             computed = ScentQueryCache.Result.EMPTY;
         }
 
-        ScentQueryCache.put(mob.getUUID(), dimension, computed);
         return computed;
     }
 }

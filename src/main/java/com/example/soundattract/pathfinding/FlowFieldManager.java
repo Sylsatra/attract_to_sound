@@ -1,246 +1,205 @@
 package com.example.soundattract.pathfinding;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
+import com.example.soundattract.async.AsyncManager;
 import com.example.soundattract.ai.MobGroupManager;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.quantified.bridge.QuantifiedOptionalBridge;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import com.example.soundattract.platform.event.tick.ServerTickEvent;
+import com.example.soundattract.platform.event.server.ServerStoppedEvent;
+import com.example.soundattract.platform.event.server.ServerStartingEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 
-import java.util.ArrayDeque;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Map;
-import java.util.PriorityQueue;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CompletableFuture;
+import java.util.*;
 import java.time.Duration;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
-public final class FlowFieldManager {
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public class FlowFieldManager {
+
     private static final int FIELD_RADIUS = 32;
     private static final int MAX_NODES = 2000;
-    private static final long CACHE_TTL_MS = 2000L;
+    private static final long CACHE_TTL_MS = 2000;
     private static final int MAX_FIELDS = 16;
     private static final int MAX_PENDING_SCANS = 64;
+
     private static final int SCAN_SLICE_POSITIONS = 128;
     private static final int MAX_SCAN_POSITIONS_PER_TICK = 8192;
-    private static final long SCAN_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(2L);
-
-    private static final Map<String, FlowField> FIELDS = new ConcurrentHashMap<>();
-    private static final Map<String, GenerationRequest> PENDING_SCANS = new ConcurrentHashMap<>();
+    private static final long SCAN_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(2);
+    private static final Cache<String, FlowField> FIELDS = Caffeine.newBuilder()
+            .maximumSize(MAX_FIELDS)
+            .recordStats()
+            .build();
+    private static final Object SCAN_QUEUE_LOCK = new Object();
     private static final Map<ResourceKey<Level>, ArrayDeque<ScanJob>> SCAN_QUEUES = new HashMap<>();
     private static final ArrayDeque<ResourceKey<Level>> DIMENSION_ORDER = new ArrayDeque<>();
-    private static final Object SCAN_QUEUE_LOCK = new Object();
-    private static final Set<GenerationRequest> IN_FLIGHT = ConcurrentHashMap.newKeySet();
-    private static final Object FIELD_CACHE_LOCK = new Object();
-    private static final AtomicLong LIFECYCLE_GENERATION = new AtomicLong();
-    private static volatile int lastTickScannedPositions;
-    private static volatile LongSupplier scanClock = System::nanoTime;
-    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "SA-FlowField-Worker");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private static final Map<String, GenerationRequest> PENDING_SCANS = new ConcurrentHashMap<>();
+    private static final Set<CompletableFuture<?>> IN_FLIGHT = ConcurrentHashMap.newKeySet();
+    private static final java.util.concurrent.atomic.AtomicLong LIFECYCLE_GENERATION =
+            new java.util.concurrent.atomic.AtomicLong();
     private static volatile boolean acceptingWork = true;
+    private static long metricsTicks;
 
-    private FlowFieldManager() {
+    @SubscribeEvent
+    public static void onServerStarting(ServerStartingEvent event) {
+        Set<CompletableFuture<?>> toCancel;
+        synchronized (FIELDS) {
+            acceptingWork = true;
+            LIFECYCLE_GENERATION.incrementAndGet();
+            FIELDS.invalidateAll();
+            toCancel = Set.copyOf(IN_FLIGHT);
+            IN_FLIGHT.clear();
+        }
+        clearPendingScans();
+        metricsTicks = 0;
+        for (CompletableFuture<?> future : toCancel) {
+            future.cancel(false);
+        }
     }
 
-    /** Exposes queued scan count to deterministic lifecycle GameTests. */
-    public static int getPendingScanCountForTesting() {
-        return PENDING_SCANS.size();
-    }
-
-    public static int getPendingScanCapacityForTesting() {
-        return MAX_PENDING_SCANS;
-    }
-
-    public static int getLastTickScannedPositionsForTesting() {
-        return lastTickScannedPositions;
-    }
-
-    public static int getScanPositionBudgetForTesting() {
-        return MAX_SCAN_POSITIONS_PER_TICK;
-    }
-
-    /** Installs a deterministic monotonic clock for the scan-budget GameTest. */
-    public static void setScanClockForTesting(LongSupplier clock) {
-        scanClock = clock == null ? System::nanoTime : clock;
-    }
-
-    /** Checks request replacement without exposing mutable queue state to GameTests. */
-    public static boolean isScanPendingForTesting(Mob mob, Vec3 target) {
-        if (mob == null || target == null) return false;
-        Mob leader = MobGroupManager.getLeader(mob);
-        int groupId = leader != null ? leader.getId() : mob.getId();
-        return PENDING_SCANS.containsKey(getKey(mob, groupId, target));
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        Set<CompletableFuture<?>> toCancel;
+        synchronized (FIELDS) {
+            acceptingWork = false;
+            LIFECYCLE_GENERATION.incrementAndGet();
+            FIELDS.invalidateAll();
+            toCancel = Set.copyOf(IN_FLIGHT);
+            IN_FLIGHT.clear();
+        }
+        clearPendingScans();
+        for (CompletableFuture<?> future : toCancel) {
+            future.cancel(false);
+        }
+        HazardClassifier.clear();
     }
 
     public static Vec3 getNextStep(Mob mob, Vec3 target) {
-        if (!acceptingWork || mob == null || target == null || mob.level().isClientSide) return null;
+        if (!acceptingWork || mob == null || target == null) return null;
         HazardClassifier.markPursuer(mob);
 
         Mob leader = MobGroupManager.getLeader(mob);
         int groupId = leader != null ? leader.getId() : mob.getId();
         String key = getKey(mob, groupId, target);
         cancelObsoleteScans(mob.level().dimension(), mob.getId(), key);
+        FlowField field = FIELDS.getIfPresent(key);
 
         long now = System.currentTimeMillis();
-        FlowField field = FIELDS.get(key);
-        if (field != null && field.isExpired(now)) {
-            FIELDS.remove(key, field);
-            field = null;
-        }
-        if (field == null || field.isTargetMoved(target)) {
-            if (!PENDING_SCANS.containsKey(key)) triggerGeneration(key, mob, target);
+
+        if (field == null || field.isExpired(now) || field.isTargetMoved(target)) {
+            if (!PENDING_SCANS.containsKey(key)) {
+                triggerGeneration(key, mob, groupId, target);
+            }
             if (field == null) return null;
         }
-        Vec3 vector = field.getVector(mob.blockPosition());
-        if (vector == null) return null;
 
-
-
-
-        if (!NodeRouter.isWalkable(mob, mob.position().add(vector))) {
-            FIELDS.remove(key, field);
-            GenerationRequest pending = PENDING_SCANS.get(key);
-            if (pending != null) cancelRequest(pending);
-            triggerGeneration(key, mob, target);
-            return null;
-        }
-        return vector;
-    }
-
-    public static void onEndServerTick() {
-        if (!acceptingWork) return;
-        drainScanBudget();
-        long now = System.currentTimeMillis();
-        FIELDS.entrySet().removeIf(entry -> entry.getValue().isExpired(now));
-    }
-
-    public static void onLevelUnload(ServerLevel level) {
-        if (level == null) return;
-        ResourceKey<Level> dimension = level.dimension();
-        FIELDS.keySet().removeIf(key -> key.startsWith(dimension.location() + "|"));
-        synchronized (SCAN_QUEUE_LOCK) {
-            for (GenerationRequest request : PENDING_SCANS.values()) {
-                if (request.dimension.equals(dimension)) cancelRequest(request);
-            }
-            PENDING_SCANS.entrySet().removeIf(entry -> entry.getValue().dimension.equals(dimension));
-            SCAN_QUEUES.remove(dimension);
-            DIMENSION_ORDER.remove(dimension);
-        }
-        for (GenerationRequest request : IN_FLIGHT) {
-            if (request.dimension.equals(dimension)) cancelRequest(request);
-        }
-    }
-
-    public static void onServerStopped() {
-        acceptingWork = false;
-        LIFECYCLE_GENERATION.incrementAndGet();
-        FIELDS.clear();
-        synchronized (SCAN_QUEUE_LOCK) {
-            for (GenerationRequest request : PENDING_SCANS.values()) cancelRequest(request);
-            PENDING_SCANS.clear();
-            SCAN_QUEUES.clear();
-            DIMENSION_ORDER.clear();
-        }
-        for (GenerationRequest request : IN_FLIGHT) cancelRequest(request);
-        IN_FLIGHT.clear();
-        HazardClassifier.clear();
-    }
-
-    public static void onServerStarting() {
-        acceptingWork = true;
-        LIFECYCLE_GENERATION.incrementAndGet();
-        FIELDS.clear();
-        synchronized (SCAN_QUEUE_LOCK) {
-            PENDING_SCANS.clear();
-            SCAN_QUEUES.clear();
-            DIMENSION_ORDER.clear();
-        }
-        for (GenerationRequest request : IN_FLIGHT) cancelRequest(request);
-        IN_FLIGHT.clear();
-        HazardClassifier.clear();
+        return field.getVector(mob.blockPosition());
     }
 
     private static String getKey(Mob mob, int groupId, Vec3 target) {
-        BlockPos pos = BlockPos.containing(target);
-        return mob.level().dimension().location() + "|" + groupId + "|"
-                + pos.getX() + "|" + pos.getY() + "|" + pos.getZ();
+        BlockPos p = BlockPos.containing(target);
+        String dimension = mobDimension(mob);
+        return dimension + "_" + groupId + "_" + p.getX() + "_" + p.getY() + "_" + p.getZ();
     }
 
-    private static void triggerGeneration(String key, Mob mob, Vec3 target) {
-        if (!(mob.level() instanceof ServerLevel level)) return;
+    private static String mobDimension(Mob mob) {
+        try {
+            return mob.level().dimension().location().toString();
+        } catch (RuntimeException ignored) {
+            return "unknown";
+        }
+    }
+
+    private static void triggerGeneration(String key, Mob mob, int groupId, Vec3 target) {
+        Level level = mob.level();
+        if (!acceptingWork || level == null) return;
+        long generation = LIFECYCLE_GENERATION.get();
         GenerationRequest request = new GenerationRequest(
-                key, mob, level, target, BlockPos.containing(target), level.dimension(),
-                LIFECYCLE_GENERATION.get(), mob.getId());
+                key, mob, level, target,
+                BlockPos.containing(target),
+                level.dimension(), generation, mob.getId());
         synchronized (SCAN_QUEUE_LOCK) {
-            if (!acceptingWork || mob.isRemoved() || !mob.isAlive() || mob.level() != level
-                    || PENDING_SCANS.size() >= MAX_PENDING_SCANS
-                    || PENDING_SCANS.putIfAbsent(key, request) != null) return;
+            if (!acceptingWork || PENDING_SCANS.containsKey(key)
+                    || PENDING_SCANS.size() >= MAX_PENDING_SCANS) return;
+            PENDING_SCANS.put(key, request);
             enqueueScanLocked(new ScanJob(request));
         }
-        cacheField(key, new FlowField(target, System.currentTimeMillis()));
     }
 
-    private static void cacheField(String key, FlowField field) {
-        synchronized (FIELD_CACHE_LOCK) {
-            long now = System.currentTimeMillis();
-            FIELDS.entrySet().removeIf(entry -> entry.getValue().isExpired(now));
-            if (!FIELDS.containsKey(key) && FIELDS.size() >= MAX_FIELDS) {
-                Map.Entry<String, FlowField> oldest = FIELDS.entrySet().stream()
-                        .min(Comparator.comparingLong(entry -> entry.getValue().createdAt()))
-                        .orElse(null);
-                if (oldest != null) FIELDS.remove(oldest.getKey(), oldest.getValue());
-            }
-            FIELDS.putIfAbsent(key, field);
-        }
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        if (event == null || !acceptingWork) return;
+        drainScanBudget();
+        logCacheMetrics();
     }
 
     private static void drainScanBudget() {
-        LongSupplier clock = scanClock;
-        long started = clock.getAsLong();
-        int visited = 0;
-        while (visited < MAX_SCAN_POSITIONS_PER_TICK
-                && clock.getAsLong() - started < SCAN_BUDGET_NANOS) {
+        long startNanos = System.nanoTime();
+        int scannedPositions = 0;
+        while (scannedPositions < MAX_SCAN_POSITIONS_PER_TICK
+                && System.nanoTime() - startNanos < SCAN_BUDGET_NANOS) {
             ScanJob job = pollNextScan();
-            if (job == null) {
-                lastTickScannedPositions = visited;
-                return;
-            }
+            if (job == null) return;
             GenerationRequest request = job.request;
             if (!isRequestCurrent(request)) {
                 PENDING_SCANS.remove(request.key, request);
                 continue;
             }
+
             try {
-                visited += job.scanSlice(SCAN_SLICE_POSITIONS);
+                int visited = job.scanSlice(SCAN_SLICE_POSITIONS);
+                scannedPositions += visited;
                 if (job.isComplete()) {
                     submitFlowField(request, job.walkabilitySnapshot);
                 } else {
                     requeueScan(job);
                 }
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException ex) {
                 PENDING_SCANS.remove(request.key, request);
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING)) {
+                    com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, "[FlowField] Snapshot rejected for {}", request.key, ex);
+                }
             }
         }
-        lastTickScannedPositions = visited;
+    }
+
+    private static void logCacheMetrics() {
+        if (!DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING)
+                || ++metricsTicks % 100 != 0) return;
+        int dimensions;
+        synchronized (SCAN_QUEUE_LOCK) {
+            dimensions = SCAN_QUEUES.size();
+        }
+        com.github.benmanes.caffeine.cache.stats.CacheStats stats = FIELDS.stats();
+        com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, 
+                "[FlowField] pending={} dimensions={} cached={} cacheHits={} cacheMisses={} evictions={}",
+                PENDING_SCANS.size(), dimensions, FIELDS.estimatedSize(), stats.hitCount(),
+                stats.missCount(), stats.evictionCount());
+    }
+
+    private static boolean isRequestCurrent(GenerationRequest request) {
+        Mob mob = request.mob;
+        return !request.cancelled && acceptingWork
+                && request.generation == LIFECYCLE_GENERATION.get()
+                && PENDING_SCANS.get(request.key) == request
+                && mob != null && !mob.isRemoved() && mob.isAlive()
+                && mob.level() == request.level
+                && mob.level().dimension().equals(request.dimension);
     }
 
     private static ScanJob pollNextScan() {
@@ -263,8 +222,7 @@ public final class FlowFieldManager {
 
     private static void requeueScan(ScanJob job) {
         synchronized (SCAN_QUEUE_LOCK) {
-            if (isRequestCurrent(job.request)) enqueueScanLocked(job);
-            else PENDING_SCANS.remove(job.request.key, job.request);
+            enqueueScanLocked(job);
         }
     }
 
@@ -276,103 +234,119 @@ public final class FlowFieldManager {
         if (wasEmpty && !DIMENSION_ORDER.contains(dimension)) DIMENSION_ORDER.addLast(dimension);
     }
 
+    private static void clearPendingScans() {
+        synchronized (SCAN_QUEUE_LOCK) {
+            PENDING_SCANS.values().forEach(request -> request.cancelled = true);
+            PENDING_SCANS.clear();
+            SCAN_QUEUES.clear();
+            DIMENSION_ORDER.clear();
+        }
+    }
+
     private static void cancelObsoleteScans(ResourceKey<Level> dimension, int requesterId, String currentKey) {
         synchronized (SCAN_QUEUE_LOCK) {
             for (GenerationRequest request : PENDING_SCANS.values()) {
                 if (request.dimension.equals(dimension) && request.requesterId == requesterId
                         && !request.key.equals(currentKey)) {
-                    cancelRequest(request);
+                    request.cancelled = true;
                     PENDING_SCANS.remove(request.key, request);
+                    CompletableFuture<?> future = request.future;
+                    if (future != null) future.cancel(false);
                 }
             }
-            Iterator<Map.Entry<ResourceKey<Level>, ArrayDeque<ScanJob>>> iterator = SCAN_QUEUES.entrySet().iterator();
-            while (iterator.hasNext()) {
-                Map.Entry<ResourceKey<Level>, ArrayDeque<ScanJob>> entry = iterator.next();
-                if (entry.getKey().equals(dimension)) entry.getValue().removeIf(job -> job.request.cancelled);
+
+            Iterator<Map.Entry<ResourceKey<Level>, ArrayDeque<ScanJob>>> queues = SCAN_QUEUES.entrySet().iterator();
+            while (queues.hasNext()) {
+                Map.Entry<ResourceKey<Level>, ArrayDeque<ScanJob>> entry = queues.next();
+                if (entry.getKey().equals(dimension)) {
+                    entry.getValue().removeIf(job -> job.request.cancelled);
+                }
                 if (entry.getValue().isEmpty()) {
                     DIMENSION_ORDER.remove(entry.getKey());
-                    iterator.remove();
+                    queues.remove();
                 }
             }
-        }
-        for (GenerationRequest request : IN_FLIGHT) {
-            if (request.dimension.equals(dimension) && request.requesterId == requesterId
-                    && !request.key.equals(currentKey)) cancelRequest(request);
         }
     }
 
-    private static void submitFlowField(GenerationRequest request, Map<Long, Boolean> snapshot) {
+    private static void submitFlowField(GenerationRequest request, WalkabilitySnapshot walkabilitySnapshot) {
         if (!isRequestCurrent(request)) {
             PENDING_SCANS.remove(request.key, request);
             return;
         }
-        IN_FLIGHT.add(request);
-        CompletableFuture<Map<BlockPos, Vec3>> future = null;
+        Duration timeout = Duration.ofMillis(10L);
         try {
             Integer budget = SoundAttractConfig.COMMON.workerTaskBudgetMs.get();
-            Duration timeout = Duration.ofMillis(Math.max(5L, budget == null ? 10L : budget.longValue()));
-            future = QuantifiedOptionalBridge.trySubmitTask(
-                    Soundattract.MOD_ID, "soundattract_flow_field",
-                    () -> generateFlowField(snapshot, request.startNode),
-                    true, false, timeout, request.key);
-        } catch (RuntimeException ignored) {
+            if (budget != null) timeout = Duration.ofMillis(Math.max(5L, budget.longValue()));
+        } catch (Throwable ignored) {
+
         }
+        Supplier<Map<BlockPos, Vec3>> work = () -> generateFlowField(walkabilitySnapshot, request.startNode);
+        CompletableFuture<Map<BlockPos, Vec3>> submittedFuture = QuantifiedOptionalBridge.trySubmitTask(
+                SoundAttractMod.MOD_ID, "soundattract_flow_field", work, true, false, timeout, request.key);
+        final CompletableFuture<Map<BlockPos, Vec3>> future = submittedFuture != null ? submittedFuture
+                : AsyncManager.submit("flow_field", work, AsyncManager.Priority.LOW, true);
         if (future == null) {
-            future = CompletableFuture.supplyAsync(() -> generateFlowField(snapshot, request.startNode), EXECUTOR);
+            PENDING_SCANS.remove(request.key, request);
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING)) {
+                com.example.soundattract.config.DebugLogLimiter.debug(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, "[FlowField] Quantified returned no future for {}", request.key);
+            }
+            return;
         }
         request.future = future;
-        future.whenComplete((vectors, failure) -> {
+        synchronized (FIELDS) {
+            if (!isRequestCurrent(request)) {
+                future.cancel(false);
+                PENDING_SCANS.remove(request.key, request);
+                return;
+            }
+            IN_FLIGHT.add(future);
+        }
+        future.whenComplete((vectors, throwable) -> {
             try {
-                if (failure == null && vectors != null && isRequestCurrent(request)) {
-                    FlowField field = FIELDS.get(request.key);
-                    if (field != null) field.update(vectors, System.currentTimeMillis());
-                } else if (failure != null || vectors == null) {
-                    FIELDS.remove(request.key);
+                synchronized (FIELDS) {
+                    if (throwable == null && vectors != null && acceptingWork
+                            && request.generation == LIFECYCLE_GENERATION.get()
+                            && PENDING_SCANS.get(request.key) == request) {
+                        FIELDS.put(request.key, new FlowField(request.target, vectors, System.currentTimeMillis()));
+                    }
                 }
             } finally {
+                IN_FLIGHT.remove(future);
                 PENDING_SCANS.remove(request.key, request);
-                IN_FLIGHT.remove(request);
             }
         });
     }
 
-    private static boolean isRequestCurrent(GenerationRequest request) {
-        Mob mob = request.mob;
-        return !request.cancelled && acceptingWork && request.generation == LIFECYCLE_GENERATION.get()
-                && PENDING_SCANS.get(request.key) == request && mob != null && !mob.isRemoved()
-                && mob.isAlive() && mob.level() == request.level
-                && mob.level().dimension().equals(request.dimension);
-    }
-
-    private static void cancelRequest(GenerationRequest request) {
-        request.cancelled = true;
-        PENDING_SCANS.remove(request.key, request);
-        IN_FLIGHT.remove(request);
-        Future<?> future = request.future;
-        if (future != null) future.cancel(false);
-    }
-
-    private static Map<BlockPos, Vec3> generateFlowField(Map<Long, Boolean> walkabilitySnapshot, BlockPos start) {
+    private static Map<BlockPos, Vec3> generateFlowField(WalkabilitySnapshot walkabilitySnapshot, BlockPos start) {
         Map<BlockPos, Integer> costs = new HashMap<>();
-        PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingInt(node -> node.cost));
+        PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingInt(n -> n.cost));
+
         costs.put(start, 0);
         open.add(new Node(start, 0));
+
         int processed = 0;
+
         while (!open.isEmpty() && processed < MAX_NODES) {
             Node current = open.poll();
             BlockPos pos = current.pos;
+
             if (costs.getOrDefault(pos, Integer.MAX_VALUE) < current.cost) continue;
             processed++;
-            for (Direction direction : Direction.values()) {
-                BlockPos next = pos.relative(direction);
-                if (Math.abs(next.getX() - start.getX()) > FIELD_RADIUS
-                        || Math.abs(next.getZ() - start.getZ()) > FIELD_RADIUS
-                        || Math.abs(next.getY() - start.getY()) > 10) continue;
-                if (!Boolean.TRUE.equals(walkabilitySnapshot.get(next.asLong()))) continue;
+
+            for (Direction dir : Direction.values()) {
+                BlockPos nPos = pos.relative(dir);
+
+                if (Math.abs(nPos.getX() - start.getX()) > FIELD_RADIUS ||
+                        Math.abs(nPos.getZ() - start.getZ()) > FIELD_RADIUS ||
+                        Math.abs(nPos.getY() - start.getY()) > 10) continue;
+
+                if (!walkabilitySnapshot.isWalkable(nPos)) continue;
+
                 int newCost = current.cost + 1;
-                if (newCost < costs.getOrDefault(next, Integer.MAX_VALUE)) {
-                    costs.put(next, newCost);
-                    open.add(new Node(next, newCost));
+                if (newCost < costs.getOrDefault(nPos, Integer.MAX_VALUE)) {
+                    costs.put(nPos, newCost);
+                    open.add(new Node(nPos, newCost));
                 }
             }
         }
@@ -383,82 +357,62 @@ public final class FlowFieldManager {
                 flow.put(pos, Vec3.ZERO);
                 continue;
             }
+
             BlockPos bestNeighbor = null;
             int minCost = costs.get(pos);
-            for (Direction direction : Direction.values()) {
-                BlockPos neighbor = pos.relative(direction);
-                Integer cost = costs.get(neighbor);
-                if (cost != null && cost < minCost) {
-                    minCost = cost;
-                    bestNeighbor = neighbor;
+
+            for (Direction dir : Direction.values()) {
+                BlockPos n = pos.relative(dir);
+                if (costs.containsKey(n)) {
+                    int c = costs.get(n);
+                    if (c < minCost) {
+                        minCost = c;
+                        bestNeighbor = n;
+                    }
                 }
             }
+
             if (bestNeighbor != null) {
-                Vec3 delta = Vec3.atCenterOf(bestNeighbor).subtract(Vec3.atCenterOf(pos)).normalize();
-                flow.put(pos, delta);
+                double ex = bestNeighbor.getX() + 0.5;
+                double ey = bestNeighbor.getY() + 0.5;
+                double ez = bestNeighbor.getZ() + 0.5;
+
+                double sx = pos.getX() + 0.5;
+                double sy = pos.getY() + 0.5;
+                double sz = pos.getZ() + 0.5;
+
+                double ddx = ex - sx;
+                double ddy = ey - sy;
+                double ddz = ez - sz;
+
+                double len = Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+                if (len > 1.0e-5) {
+                    ddx /= len;
+                    ddy /= len;
+                    ddz /= len;
+                }
+
+                flow.put(pos, new Vec3(ddx, ddy, ddz));
             }
         }
+
         return flow;
     }
 
-    private static final class ScanJob {
-        private final GenerationRequest request;
-        private final Map<Long, Boolean> walkabilitySnapshot = new HashMap<>();
-        private int dx = -FIELD_RADIUS;
-        private int dz = -FIELD_RADIUS;
-        private int dy = -4;
-        private boolean complete;
-
-        private ScanJob(GenerationRequest request) {
-            this.request = request;
-        }
-
-        private int scanSlice(int limit) {
-            int scanned = 0;
-            while (!complete && scanned < limit) {
-                int currentX = dx;
-                int currentZ = dz;
-                int currentY = dy;
-                advance();
-                if (currentX * currentX + currentZ * currentZ > FIELD_RADIUS * FIELD_RADIUS) continue;
-                BlockPos pos = request.startNode.offset(currentX, currentY, currentZ);
-                boolean walkable = request.level.hasChunkAt(pos)
-                        && NodeRouter.isWalkable(request.mob, Vec3.atBottomCenterOf(pos));
-                walkabilitySnapshot.put(pos.asLong(), walkable);
-                scanned++;
-            }
-            return scanned;
-        }
-
-        private void advance() {
-            if (++dy > 4) {
-                dy = -4;
-                if (++dz > FIELD_RADIUS) {
-                    dz = -FIELD_RADIUS;
-                    if (++dx > FIELD_RADIUS) complete = true;
-                }
-            }
-        }
-
-        private boolean isComplete() {
-            return complete;
-        }
-    }
-
     private static final class GenerationRequest {
-        private final String key;
-        private final Mob mob;
-        private final Level level;
-        private final Vec3 target;
-        private final BlockPos startNode;
-        private final ResourceKey<Level> dimension;
-        private final long generation;
-        private final int requesterId;
-        private volatile boolean cancelled;
-        private volatile Future<?> future;
+        final String key;
+        final Mob mob;
+        final Level level;
+        final Vec3 target;
+        final BlockPos startNode;
+        final ResourceKey<Level> dimension;
+        final long generation;
+        final int requesterId;
+        volatile boolean cancelled;
+        volatile CompletableFuture<?> future;
 
-        private GenerationRequest(String key, Mob mob, Level level, Vec3 target, BlockPos startNode,
-                                  ResourceKey<Level> dimension, long generation, int requesterId) {
+        GenerationRequest(String key, Mob mob, Level level, Vec3 target, BlockPos startNode,
+                          ResourceKey<Level> dimension, long generation, int requesterId) {
             this.key = key;
             this.mob = mob;
             this.level = level;
@@ -470,37 +424,104 @@ public final class FlowFieldManager {
         }
     }
 
-    private record Node(BlockPos pos, int cost) {
+    private static final class ScanJob {
+        private static final int VERTICAL_LAYERS = WalkabilitySnapshot.VERTICAL_LAYERS;
+        private static final int DIAMETER = WalkabilitySnapshot.DIAMETER;
+        private static final int TOTAL_POSITIONS = DIAMETER * DIAMETER * VERTICAL_LAYERS;
+
+        final GenerationRequest request;
+        final WalkabilitySnapshot walkabilitySnapshot;
+        private int cursor;
+
+        ScanJob(GenerationRequest request) {
+            this.request = request;
+            this.walkabilitySnapshot = new WalkabilitySnapshot(request.startNode);
+        }
+
+        int scanSlice(int maxPositions) {
+            int visited = 0;
+            int radiusSquared = FIELD_RADIUS * FIELD_RADIUS;
+            while (cursor < TOTAL_POSITIONS && visited < maxPositions) {
+                int index = cursor++;
+                visited++;
+
+                int layer = index % VERTICAL_LAYERS;
+                int column = index / VERTICAL_LAYERS;
+                int dx = column / DIAMETER - FIELD_RADIUS;
+                int dz = column % DIAMETER - FIELD_RADIUS;
+                if (dx * dx + dz * dz > radiusSquared) continue;
+
+                int dy = layer - 4;
+                BlockPos pos = request.startNode.offset(dx, dy, dz);
+                boolean walkable = request.level.hasChunkAt(pos)
+                        && NodeRouter.isWalkable(request.mob, Vec3.atBottomCenterOf(pos));
+                walkabilitySnapshot.set(dx, dy, dz, walkable);
+            }
+            return visited;
+        }
+
+        boolean isComplete() {
+            return cursor >= TOTAL_POSITIONS;
+        }
     }
 
-    private static final class FlowField {
-        private final Vec3 target;
-        private volatile Map<BlockPos, Vec3> vectors = Collections.emptyMap();
-        private volatile long created;
+    private static final class WalkabilitySnapshot {
+        private static final int VERTICAL_LAYERS = 9;
+        private static final int DIAMETER = FIELD_RADIUS * 2 + 1;
+        private static final int LAYER_OFFSET = 4;
 
-        private FlowField(Vec3 target, long created) {
+        final BlockPos origin;
+        final byte[] cells = new byte[DIAMETER * DIAMETER * VERTICAL_LAYERS];
+
+        WalkabilitySnapshot(BlockPos origin) {
+            this.origin = origin;
+        }
+
+        void set(int dx, int dy, int dz, boolean walkable) {
+            cells[index(dx, dy, dz)] = (byte) (walkable ? 1 : 0);
+        }
+
+        boolean isWalkable(BlockPos pos) {
+            int dx = pos.getX() - origin.getX();
+            int dy = pos.getY() - origin.getY();
+            int dz = pos.getZ() - origin.getZ();
+            if (Math.abs(dx) > FIELD_RADIUS || Math.abs(dz) > FIELD_RADIUS
+                    || dy < -LAYER_OFFSET || dy > LAYER_OFFSET) return false;
+            return cells[index(dx, dy, dz)] != 0;
+        }
+
+        private int index(int dx, int dy, int dz) {
+            return ((dx + FIELD_RADIUS) * DIAMETER + dz + FIELD_RADIUS) * VERTICAL_LAYERS
+                    + dy + LAYER_OFFSET;
+        }
+    }
+
+    private static class Node {
+        BlockPos pos;
+        int cost;
+        Node(BlockPos p, int c) { this.pos = p; this.cost = c; }
+    }
+
+    private static class FlowField {
+        final Vec3 target;
+        final Map<BlockPos, Vec3> vectors;
+        final long created;
+
+        FlowField(Vec3 target, Map<BlockPos, Vec3> vectors, long now) {
             this.target = target;
-            this.created = created;
+            this.vectors = Collections.unmodifiableMap(vectors);
+            this.created = now;
         }
 
-        private void update(Map<BlockPos, Vec3> newVectors, long now) {
-            vectors = Collections.unmodifiableMap(newVectors);
-            created = now;
+        boolean isExpired(long now) {
+            return (now - created) > CACHE_TTL_MS;
         }
 
-        private boolean isExpired(long now) {
-            return now - created > CACHE_TTL_MS;
-        }
-
-        private long createdAt() {
-            return created;
-        }
-
-        private boolean isTargetMoved(Vec3 newTarget) {
+        boolean isTargetMoved(Vec3 newTarget) {
             return newTarget.distanceToSqr(target) > 2.0;
         }
 
-        private Vec3 getVector(BlockPos pos) {
+        Vec3 getVector(BlockPos pos) {
             return vectors.get(pos);
         }
     }

@@ -1,104 +1,97 @@
 package com.example.soundattract.config.separate;
 
-import net.minecraftforge.common.ForgeConfigSpec;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 public class StealthConfig {
-    public static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
-    public static final ForgeConfigSpec SPEC;
+    public static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+    public static final ModConfigSpec SPEC;
 
+    public static final ModConfigSpec.DoubleValue DEFAULT_HORIZONTAL_FOV;
+    public static final ModConfigSpec.DoubleValue DEFAULT_VERTICAL_FOV;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CUSTOM_FOV_OVERRIDES;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> FOV_EXCLUSION_LIST;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> NON_BLOCKING_VISION_ALLOW_LIST;
 
-    public static final ForgeConfigSpec.DoubleValue DEFAULT_HORIZONTAL_FOV;
-    public static final ForgeConfigSpec.DoubleValue DEFAULT_VERTICAL_FOV;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CUSTOM_FOV_OVERRIDES;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> FOV_EXCLUSION_LIST;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> NON_BLOCKING_VISION_ALLOW_LIST;
+    public static final ModConfigSpec.BooleanValue ENABLE_STEALTH_MECHANICS;
+    public static final ModConfigSpec.IntValue STEALTH_CHECK_INTERVAL;
+    public static final ModConfigSpec.IntValue STEALTH_GRACE_PERIOD_TICKS;
+    public static final ModConfigSpec.DoubleValue MIN_STEALTH_DETECTION_RANGE;
+    public static final ModConfigSpec.DoubleValue MAX_STEALTH_DETECTION_RANGE;
 
+    public static final ModConfigSpec.DoubleValue STANDING_DETECTION_RANGE_PLAYER;
+    public static final ModConfigSpec.DoubleValue SNEAKING_DETECTION_RANGE_PLAYER;
+    public static final ModConfigSpec.DoubleValue CRAWLING_DETECTION_RANGE_PLAYER;
 
-    public static final ForgeConfigSpec.BooleanValue ENABLE_STEALTH_MECHANICS;
-    public static final ForgeConfigSpec.IntValue STEALTH_CHECK_INTERVAL;
-    public static final ForgeConfigSpec.IntValue STEALTH_GRACE_PERIOD_TICKS;
-    public static final ForgeConfigSpec.DoubleValue MIN_STEALTH_DETECTION_RANGE;
-    public static final ForgeConfigSpec.DoubleValue MAX_STEALTH_DETECTION_RANGE;
+    public static final ModConfigSpec.IntValue NEUTRAL_LIGHT_LEVEL;
+    public static final ModConfigSpec.DoubleValue LIGHT_LEVEL_SENSITIVITY;
+    public static final ModConfigSpec.DoubleValue MIN_LIGHT_FACTOR;
+    public static final ModConfigSpec.DoubleValue MAX_LIGHT_FACTOR;
+    public static final ModConfigSpec.IntValue LIGHT_SAMPLE_RADIUS_HORIZONTAL;
+    public static final ModConfigSpec.IntValue LIGHT_SAMPLE_RADIUS_VERTICAL;
+    public static final ModConfigSpec.DoubleValue RAIN_STEALTH_FACTOR;
+    public static final ModConfigSpec.DoubleValue THUNDER_STEALTH_FACTOR;
 
+    public static final ModConfigSpec.DoubleValue MOVEMENT_STEALTH_PENALTY;
+    public static final ModConfigSpec.DoubleValue STATIONARY_STEALTH_BONUS_FACTOR;
+    public static final ModConfigSpec.DoubleValue MOVEMENT_THRESHOLD;
+    public static final ModConfigSpec.DoubleValue INVISIBILITY_STEALTH_FACTOR;
 
-    public static final ForgeConfigSpec.DoubleValue STANDING_DETECTION_RANGE_PLAYER;
-    public static final ForgeConfigSpec.DoubleValue SNEAKING_DETECTION_RANGE_PLAYER;
-    public static final ForgeConfigSpec.DoubleValue CRAWLING_DETECTION_RANGE_PLAYER;
+    public static final ModConfigSpec.BooleanValue ENABLE_CAMOUFLAGE;
+    public static final ModConfigSpec.BooleanValue ENABLE_HELD_ITEM_PENALTY;
+    public static final ModConfigSpec.DoubleValue HELD_ITEM_PENALTY_FACTOR;
+    public static final ModConfigSpec.BooleanValue ENABLE_ENCHANTMENT_PENALTY;
+    public static final ModConfigSpec.DoubleValue ARMOR_ENCHANTMENT_PENALTY_FACTOR;
+    public static final ModConfigSpec.DoubleValue HELD_ITEM_ENCHANTMENT_PENALTY_FACTOR;
 
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CAMOUFLAGE_ARMOR_ITEMS;
+    public static final ModConfigSpec.BooleanValue REQUIRE_FULL_SET_FOR_CAMOUFLAGE_BONUS;
+    public static final ModConfigSpec.DoubleValue FULL_ARMOR_STEALTH_BONUS;
+    public static final ModConfigSpec.DoubleValue HELMET_CAMOUFLAGE_EFFECTIVENESS;
+    public static final ModConfigSpec.DoubleValue CHESTPLATE_CAMOUFLAGE_EFFECTIVENESS;
+    public static final ModConfigSpec.DoubleValue LEGGINGS_CAMOUFLAGE_EFFECTIVENESS;
+    public static final ModConfigSpec.DoubleValue BOOTS_CAMOUFLAGE_EFFECTIVENESS;
+    public static final ModConfigSpec.DoubleValue MAX_CAMOUFLAGE_EFFECTIVENESS_CAP;
+    public static final ModConfigSpec.BooleanValue ALLOW_PARTIAL_BONUS_IF_FULL_SET_REQUIRED;
 
-    public static final ForgeConfigSpec.IntValue NEUTRAL_LIGHT_LEVEL;
-    public static final ForgeConfigSpec.DoubleValue LIGHT_LEVEL_SENSITIVITY;
-    public static final ForgeConfigSpec.DoubleValue MIN_LIGHT_FACTOR;
-    public static final ForgeConfigSpec.DoubleValue MAX_LIGHT_FACTOR;
-    public static final ForgeConfigSpec.IntValue LIGHT_SAMPLE_RADIUS_HORIZONTAL;
-    public static final ForgeConfigSpec.IntValue LIGHT_SAMPLE_RADIUS_VERTICAL;
-    public static final ForgeConfigSpec.DoubleValue RAIN_STEALTH_FACTOR;
-    public static final ForgeConfigSpec.DoubleValue THUNDER_STEALTH_FACTOR;
+    public static final ModConfigSpec.BooleanValue ENABLE_ENVIRONMENTAL_CAMOUFLAGE;
+    public static final ModConfigSpec.BooleanValue ENABLE_ENVIRONMENTAL_MISMATCH_PENALTY;
+    public static final ModConfigSpec.DoubleValue ENVIRONMENTAL_CAMOUFLAGE_MAX_EFFECTIVENESS;
+    public static final ModConfigSpec.IntValue ENVIRONMENTAL_CAMOUFLAGE_COLOR_MATCH_THRESHOLD;
+    public static final ModConfigSpec.DoubleValue ENVIRONMENTAL_MISMATCH_PENALTY_FACTOR;
+    public static final ModConfigSpec.IntValue ENVIRONMENTAL_MISMATCH_THRESHOLD;
+    public static final ModConfigSpec.BooleanValue ENVIRONMENTAL_CAMOUFLAGE_ONLY_DYED_LEATHER;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CUSTOM_ARMOR_COLORS;
+    public static final ModConfigSpec.IntValue ENV_COLOR_SAMPLE_RADIUS;
+    public static final ModConfigSpec.IntValue ENV_COLOR_SAMPLE_Y_OFFSET_START;
+    public static final ModConfigSpec.IntValue ENV_COLOR_SAMPLE_Y_OFFSET_END;
+    public static final ModConfigSpec.ConfigValue<String> ENVIRONMENTAL_CAMOUFLAGE_SAMPLING_MODE;
+    public static final ModConfigSpec.IntValue ENV_BACKDROP_MAX_DISTANCE;
+    public static final ModConfigSpec.IntValue ENV_BACKDROP_SAMPLE_RAYS;
+    public static final ModConfigSpec.IntValue ENV_BACKDROP_MIN_SAMPLES;
+    public static final ModConfigSpec.IntValue ENV_BACKDROP_VIEWER_CELL_SIZE;
+    public static final ModConfigSpec.IntValue ENV_BACKDROP_CACHE_TTL_TICKS;
+    public static final ModConfigSpec.DoubleValue ENV_BACKDROP_MIN_TPS;
+    public static final ModConfigSpec.DoubleValue ENV_BACKDROP_RECOVERY_TPS;
+    public static final ModConfigSpec.BooleanValue ENV_BACKDROP_USE_SKY_COLOR;
+    public static final ModConfigSpec.ConfigValue<String> ENV_BACKDROP_DAY_SKY_COLOR;
+    public static final ModConfigSpec.ConfigValue<String> ENV_BACKDROP_NIGHT_SKY_COLOR;
+    public static final ModConfigSpec.ConfigValue<String> ENV_BACKDROP_RAIN_SKY_COLOR;
 
-
-    public static final ForgeConfigSpec.DoubleValue MOVEMENT_STEALTH_PENALTY;
-    public static final ForgeConfigSpec.DoubleValue STATIONARY_STEALTH_BONUS_FACTOR;
-    public static final ForgeConfigSpec.DoubleValue MOVEMENT_THRESHOLD;
-    public static final ForgeConfigSpec.DoubleValue INVISIBILITY_STEALTH_FACTOR;
-
-
-    public static final ForgeConfigSpec.BooleanValue ENABLE_CAMOUFLAGE;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_HELD_ITEM_PENALTY;
-    public static final ForgeConfigSpec.DoubleValue HELD_ITEM_PENALTY_FACTOR;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_ENCHANTMENT_PENALTY;
-    public static final ForgeConfigSpec.DoubleValue ARMOR_ENCHANTMENT_PENALTY_FACTOR;
-    public static final ForgeConfigSpec.DoubleValue HELD_ITEM_ENCHANTMENT_PENALTY_FACTOR;
-    
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CAMOUFLAGE_ARMOR_ITEMS;
-    public static final ForgeConfigSpec.BooleanValue REQUIRE_FULL_SET_FOR_CAMOUFLAGE_BONUS;
-    public static final ForgeConfigSpec.DoubleValue FULL_ARMOR_STEALTH_BONUS;
-    public static final ForgeConfigSpec.DoubleValue HELMET_CAMOUFLAGE_EFFECTIVENESS;
-    public static final ForgeConfigSpec.DoubleValue CHESTPLATE_CAMOUFLAGE_EFFECTIVENESS;
-    public static final ForgeConfigSpec.DoubleValue LEGGINGS_CAMOUFLAGE_EFFECTIVENESS;
-    public static final ForgeConfigSpec.DoubleValue BOOTS_CAMOUFLAGE_EFFECTIVENESS;
-    public static final ForgeConfigSpec.DoubleValue MAX_CAMOUFLAGE_EFFECTIVENESS_CAP;
-    public static final ForgeConfigSpec.BooleanValue ALLOW_PARTIAL_BONUS_IF_FULL_SET_REQUIRED;
-
-
-    public static final ForgeConfigSpec.BooleanValue ENABLE_ENVIRONMENTAL_CAMOUFLAGE;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_ENVIRONMENTAL_MISMATCH_PENALTY;
-    public static final ForgeConfigSpec.DoubleValue ENVIRONMENTAL_CAMOUFLAGE_MAX_EFFECTIVENESS;
-    public static final ForgeConfigSpec.IntValue ENVIRONMENTAL_CAMOUFLAGE_COLOR_MATCH_THRESHOLD;
-    public static final ForgeConfigSpec.DoubleValue ENVIRONMENTAL_MISMATCH_PENALTY_FACTOR;
-    public static final ForgeConfigSpec.IntValue ENVIRONMENTAL_MISMATCH_THRESHOLD;
-    public static final ForgeConfigSpec.BooleanValue ENVIRONMENTAL_CAMOUFLAGE_ONLY_DYED_LEATHER;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CUSTOM_ARMOR_COLORS;
-    public static final ForgeConfigSpec.IntValue ENV_COLOR_SAMPLE_RADIUS;
-    public static final ForgeConfigSpec.IntValue ENV_COLOR_SAMPLE_Y_OFFSET_START;
-    public static final ForgeConfigSpec.IntValue ENV_COLOR_SAMPLE_Y_OFFSET_END;
-    public static final ForgeConfigSpec.ConfigValue<String> ENVIRONMENTAL_CAMOUFLAGE_SAMPLING_MODE;
-    public static final ForgeConfigSpec.IntValue ENV_BACKDROP_MAX_DISTANCE;
-    public static final ForgeConfigSpec.IntValue ENV_BACKDROP_SAMPLE_RAYS;
-    public static final ForgeConfigSpec.IntValue ENV_BACKDROP_MIN_SAMPLES;
-    public static final ForgeConfigSpec.IntValue ENV_BACKDROP_VIEWER_CELL_SIZE;
-    public static final ForgeConfigSpec.IntValue ENV_BACKDROP_CACHE_TTL_TICKS;
-    public static final ForgeConfigSpec.DoubleValue ENV_BACKDROP_MIN_TPS;
-    public static final ForgeConfigSpec.DoubleValue ENV_BACKDROP_RECOVERY_TPS;
-    public static final ForgeConfigSpec.BooleanValue ENV_BACKDROP_USE_SKY_COLOR;
-    public static final ForgeConfigSpec.ConfigValue<String> ENV_BACKDROP_DAY_SKY_COLOR;
-    public static final ForgeConfigSpec.ConfigValue<String> ENV_BACKDROP_NIGHT_SKY_COLOR;
-    public static final ForgeConfigSpec.ConfigValue<String> ENV_BACKDROP_RAIN_SKY_COLOR;
-
-    public static final ForgeConfigSpec.BooleanValue ENABLE_LAYERED_CAMOUFLAGE;
-    public static final ForgeConfigSpec.IntValue MAX_CAMO_LAYERS;
-    public static final ForgeConfigSpec.IntValue BASE_CAMO_DURATION_TICKS;
-    public static final ForgeConfigSpec.DoubleValue WATER_DEGRADATION_RATE;
-    public static final ForgeConfigSpec.DoubleValue SPRINT_DEGRADATION_RATE;
-    public static final ForgeConfigSpec.DoubleValue DAMAGE_DEGRADATION_RATE;
-    public static final ForgeConfigSpec.DoubleValue BIOME_MISMATCH_DEGRADATION_RATE;
-    public static final ForgeConfigSpec.DoubleValue SCENT_MISMATCH_PENALTY_FACTOR;
-    public static final ForgeConfigSpec.DoubleValue CAMO_APPLIED_SCENT_BLOCK_STRENGTH;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CAMOUFLAGE_MATERIALS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CAMO_CATEGORY_RULES;
-    public static final ForgeConfigSpec.IntValue CAMO_TEXTURE_RESOLUTION;
+    public static final ModConfigSpec.BooleanValue ENABLE_LAYERED_CAMOUFLAGE;
+    public static final ModConfigSpec.IntValue MAX_CAMO_LAYERS;
+    public static final ModConfigSpec.IntValue BASE_CAMO_DURATION_TICKS;
+    public static final ModConfigSpec.DoubleValue WATER_DEGRADATION_RATE;
+    public static final ModConfigSpec.DoubleValue SPRINT_DEGRADATION_RATE;
+    public static final ModConfigSpec.DoubleValue DAMAGE_DEGRADATION_RATE;
+    public static final ModConfigSpec.DoubleValue BIOME_MISMATCH_DEGRADATION_RATE;
+    public static final ModConfigSpec.DoubleValue SCENT_MISMATCH_PENALTY_FACTOR;
+    public static final ModConfigSpec.DoubleValue CAMO_APPLIED_SCENT_BLOCK_STRENGTH;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CAMOUFLAGE_MATERIALS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CAMO_CATEGORY_RULES;
+    public static final ModConfigSpec.IntValue CAMO_TEXTURE_RESOLUTION;
 
     static {
         BUILDER.comment("Sound Attract Mod - Stealth & Detection Configuration").push("sound_attract_stealth");
@@ -109,7 +102,7 @@ public class StealthConfig {
         DEFAULT_VERTICAL_FOV = BUILDER.comment("Default vertical Field of View (degrees). Mobs can detect entities within this vertical arc.")
                 .defineInRange("defaultVerticalFov", 135.0, 0.0, 360.0);
         CUSTOM_FOV_OVERRIDES = BUILDER.comment("List of custom FOV overrides. Format: 'modid:mob_id, horizontal_fov, vertical_fov'", "Example: 'minecraft:spider, 360.0, 360.0'")
-                .defineList("customFovOverrides", Arrays.asList(
+                .defineList("customFovOverrides", FossilFovDefaults.append(Arrays.asList(
                         "minecraft:spider, 360.0, 360.0",
                         "minecraft:cave_spider, 360.0, 360.0",
                         "minecraft:phantom, 200.0, 280.0",
@@ -172,7 +165,7 @@ public class StealthConfig {
                         "minecraft:hoglin, 160.0, 100.0",
                         "minecraft:zoglin, 160.0, 100.0",
                         "minecraft:shulker, 270.0, 45.0"
-                ), obj -> obj instanceof String && ((String) obj).split(",").length == 3);
+                )), obj -> obj instanceof String && ((String) obj).split(",").length == 3);
         FOV_EXCLUSION_LIST = BUILDER.comment("List of mobs that will COMPLETELY IGNORE the FOV system (e.g. Warden). They will have 360-degree vision.")
                 .defineList("fovExclusionList", Collections.singletonList("minecraft:warden"), obj -> obj instanceof String && net.minecraft.resources.ResourceLocation.tryParse((String) obj) != null);
         NON_BLOCKING_VISION_ALLOW_LIST = BUILDER.comment("List of blocks that DO NOT block line-of-sight checks (e.g. glass, bars).")
@@ -185,7 +178,7 @@ public class StealthConfig {
         STEALTH_CHECK_INTERVAL = BUILDER.comment("How often (in ticks) to check stealth logic.")
                 .defineInRange("stealthCheckInterval", 40, 5, 100);
         STEALTH_GRACE_PERIOD_TICKS = BUILDER.comment("Grace period (ticks) before losing aggro after stealth check fails.")
-                .defineInRange("stealthGracePeriodTicks", 100, 0, 200);
+                .defineInRange("stealthGracePeriodTicks", 100, 0, 2000);
         BUILDER.pop();
 
         BUILDER.comment("Base detection ranges for players based on stance.").push("player_stance_detection_ranges");
@@ -195,7 +188,7 @@ public class StealthConfig {
         BUILDER.pop();
 
         BUILDER.comment("Environmental Factors").push("environmental_factors");
-        
+
         BUILDER.push("light_level");
         NEUTRAL_LIGHT_LEVEL = BUILDER.defineInRange("neutralLightLevel", 7, 0, 15);
         LIGHT_LEVEL_SENSITIVITY = BUILDER.defineInRange("lightLevelSensitivity", 0.3, 0.0, 0.5);
@@ -217,7 +210,7 @@ public class StealthConfig {
         STATIONARY_STEALTH_BONUS_FACTOR = BUILDER.defineInRange("stationaryStealthBonusFactor", 0.8, 0.1, 1.0);
         MOVEMENT_THRESHOLD = BUILDER.defineInRange("movementThreshold", 0.003, 0.0001, 0.1);
         BUILDER.pop();
-        
+
         BUILDER.push("invisibility");
         INVISIBILITY_STEALTH_FACTOR = BUILDER.defineInRange("invisibilityStealthFactor", 0.1, 0.0, 1.0);
         BUILDER.pop();
@@ -277,7 +270,15 @@ public class StealthConfig {
                 "minecraft:netherite_chestplate;#403B3B",
                 "minecraft:netherite_leggings;#403B3B",
                 "minecraft:netherite_boots;#403B3B",
-                "minecraft:turtle_helmet;#7B8834"
+                "minecraft:turtle_helmet;#7B8834",
+                "toughasnails:leaf_helmet;#48B518",
+                "toughasnails:leaf_chestplate;#48B518",
+                "toughasnails:leaf_leggings;#48B518",
+                "toughasnails:leaf_boots;#48B518",
+                "toughasnails:wool_helmet;#FFFFFF",
+                "toughasnails:wool_chestplate;#FFFFFF",
+                "toughasnails:wool_leggings;#FFFFFF",
+                "toughasnails:wool_boots;#FFFFFF"
         ), obj -> obj instanceof String && ((String) obj).split(";").length == 2);
         ENV_COLOR_SAMPLE_RADIUS = BUILDER.defineInRange("envColorSampleRadius", 1, 0, 3);
         ENV_COLOR_SAMPLE_Y_OFFSET_START = BUILDER.defineInRange("envColorSampleYOffsetStart", 0, -2, 2);
@@ -302,7 +303,7 @@ public class StealthConfig {
                 .define("envBackdropUseSkyColor", true);
         ENV_BACKDROP_DAY_SKY_COLOR = BUILDER.comment("Backdrop color for clear daytime sky.")
                 .define("envBackdropDaySkyColor", "#77ADFF");
-        ENV_BACKDROP_NIGHT_SKY_COLOR = BUILDER.comment("Backdrop color for clear nighttime sky.")
+        ENV_BACKDROP_NIGHT_SKY_COLOR = BUILDER.comment("Backdrop color for night sky.")
                 .define("envBackdropNightSkyColor", "#0B1026");
         ENV_BACKDROP_RAIN_SKY_COLOR = BUILDER.comment("Backdrop color for rain and thunder sky.")
                 .define("envBackdropRainSkyColor", "#596772");
@@ -318,7 +319,7 @@ public class StealthConfig {
         BIOME_MISMATCH_DEGRADATION_RATE = BUILDER.defineInRange("biomeMismatchDegradationRate", 0.01, 0.0, 1.0);
         SCENT_MISMATCH_PENALTY_FACTOR = BUILDER.defineInRange("scentMismatchPenaltyFactor", 0.3, 0.0, 1.0);
         CAMO_APPLIED_SCENT_BLOCK_STRENGTH = BUILDER.defineInRange("camoAppliedScentBlockStrength", 1.0, 0.0, 1.0);
-        
+
         CAMOUFLAGE_MATERIALS = BUILDER.comment("Format: namespace:item_id ; #HexColor ; category ; blocksScent")
                 .defineList("camouflageMaterials", Arrays.asList(
                     "minecraft:snowball;#CACACA;snow;true",

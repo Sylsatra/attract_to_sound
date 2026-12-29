@@ -8,7 +8,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 
 import net.minecraft.resources.ResourceLocation;
@@ -27,7 +27,7 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
             Class<?> api = Class.forName("org.admany.quantified.api.QuantifiedAPI");
             this.register = api.getMethod("register", String.class);
             this.submit = api.getMethod("submit", String.class, java.util.function.Supplier.class);
-            this.register.invoke(null, Soundattract.MOD_ID);
+            this.register.invoke(null, SoundAttractMod.MOD_ID);
         } catch (Throwable t) {
             throw new RuntimeException(t);
         }

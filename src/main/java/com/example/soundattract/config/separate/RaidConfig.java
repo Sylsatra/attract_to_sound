@@ -1,29 +1,29 @@
 package com.example.soundattract.config.separate;
 
-import net.minecraftforge.common.ForgeConfigSpec;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import java.util.Arrays;
 import java.util.List;
 
 public class RaidConfig {
-    public static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
-    public static final ForgeConfigSpec SPEC;
+    public static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+    public static final ModConfigSpec SPEC;
 
-    public static final ForgeConfigSpec.BooleanValue EDGE_MOB_SMART_BEHAVIOR;
-    public static final ForgeConfigSpec.IntValue EDGE_MOBS_PER_SECTOR;
-    public static final ForgeConfigSpec.DoubleValue GROUP_SPRINT_MULTIPLIER;
-    public static final ForgeConfigSpec.DoubleValue LEADER_RETURN_ARRIVAL_DISTANCE;
-    public static final ForgeConfigSpec.IntValue RAID_COUNTDOWN_TICKS;
-    public static final ForgeConfigSpec.DoubleValue FOLLOW_LEADER_SPREAD_OUT_DISTANCE;
-    public static final ForgeConfigSpec.BooleanValue RAID_LEADER_ONLY_SOUND_SCAN;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_SOUND_RAID;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_SCENT_RAID;
-    public static final ForgeConfigSpec.BooleanValue ENABLE_RAID_REINFORCEMENTS;
-    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> RAID_REINFORCEMENT_CAPS;
-    public static final ForgeConfigSpec.IntValue RAID_MAX_TOTAL_MOBS;
-    public static final ForgeConfigSpec.DoubleValue RAID_REINFORCEMENT_DIFFICULTY_MULTIPLIER;
-    public static final ForgeConfigSpec.IntValue RAID_REINFORCEMENT_INTERVAL;
-    public static final ForgeConfigSpec.ConfigValue<String> RAID_EDGE_DETECTION_ACTION;
-    public static final ForgeConfigSpec.BooleanValue RAID_FOLLOWER_INHERIT_TARGET;
+    public static final ModConfigSpec.BooleanValue EDGE_MOB_SMART_BEHAVIOR;
+    public static final ModConfigSpec.IntValue EDGE_MOBS_PER_SECTOR;
+    public static final ModConfigSpec.DoubleValue GROUP_SPRINT_MULTIPLIER;
+    public static final ModConfigSpec.DoubleValue LEADER_RETURN_ARRIVAL_DISTANCE;
+    public static final ModConfigSpec.IntValue RAID_COUNTDOWN_TICKS;
+    public static final ModConfigSpec.DoubleValue FOLLOW_LEADER_SPREAD_OUT_DISTANCE;
+    public static final ModConfigSpec.BooleanValue RAID_LEADER_ONLY_SOUND_SCAN;
+    public static final ModConfigSpec.BooleanValue ENABLE_SOUND_RAID;
+    public static final ModConfigSpec.BooleanValue ENABLE_SCENT_RAID;
+    public static final ModConfigSpec.BooleanValue ENABLE_RAID_REINFORCEMENTS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> RAID_REINFORCEMENT_CAPS;
+    public static final ModConfigSpec.IntValue RAID_MAX_TOTAL_MOBS;
+    public static final ModConfigSpec.DoubleValue RAID_REINFORCEMENT_DIFFICULTY_MULTIPLIER;
+    public static final ModConfigSpec.IntValue RAID_REINFORCEMENT_INTERVAL;
+    public static final ModConfigSpec.ConfigValue<String> RAID_EDGE_DETECTION_ACTION;
+    public static final ModConfigSpec.BooleanValue RAID_FOLLOWER_INHERIT_TARGET;
 
     static {
         BUILDER.comment("Sound Attract Mod - Raid & Group Behavior Configuration").push("raid");
@@ -33,6 +33,7 @@ public class RaidConfig {
                         "Enable the leader/edge/follower role system for mob groups.",
                         "ON: Mobs are assigned roles: leaders attract to sounds, edge mobs scout and relay info, followers follow the leader.",
                         "     Edge mobs suppress their own detection to relay data back to the leader instead of attacking directly.",
+                        "     Flying mobs are preferred for the existing edge-sector slots and make periodic scent-search swoops when scent tracking is enabled.",
                         "     During raids, only edge mobs can trigger scent-based raids and edge detection actions apply.",
                         "OFF: All edge and leader mobs chase sounds using AttractionGoal. Any mob can trigger scent raids.")
                 .define("edgeMobSmartBehavior", false);

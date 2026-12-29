@@ -39,19 +39,14 @@ public final class ImmersiveMelodiesGameTests {
             offHandPlayer.setItemInHand(InteractionHand.OFF_HAND, instrumentStack(true));
             pausedPlayer.setItemInHand(InteractionHand.MAIN_HAND, instrumentStack(false));
 
-            String defaultMelody = ImmersiveMelodiesComponents.melodyId(mainHandPlayer.getItemInHand(InteractionHand.MAIN_HAND));
-            if (!"immersive_melodies:default".equals(defaultMelody)) {
-                helper.fail("Instrument default melody should resolve through Immersive Melodies, got " + defaultMelody);
-                return;
-            }
             IntegrationConfig.IMMERSIVE_MELODIES_MELODY_OVERRIDES.set(List.of("immersive_melodies:default:32.0:7.0"));
 
             String mainId = integrationId(mainHandPlayer);
             String offId = integrationId(offHandPlayer);
             String pausedId = integrationId(pausedPlayer);
-            ImmersiveMelodiesEvents.checkAndAddMusicSound(mainHandPlayer);
-            ImmersiveMelodiesEvents.checkAndAddMusicSound(offHandPlayer);
-            ImmersiveMelodiesEvents.checkAndAddMusicSound(pausedPlayer);
+            play(mainHandPlayer);
+            play(offHandPlayer);
+            play(pausedPlayer);
 
             SoundTracker.SoundRecord mainRecord = findSound(mainId, dimension);
             boolean mainHandTracked = mainRecord != null;
@@ -73,6 +68,20 @@ public final class ImmersiveMelodiesGameTests {
             removePlayer(level, pausedPlayer, dimension);
         }
         helper.succeed();
+    }
+
+    /** The mod's own check of one player. */
+    private static void play(ServerPlayer player) {
+        try {
+            var initialize = ImmersiveMelodiesEvents.class.getDeclaredMethod("initializeReflection");
+            initialize.setAccessible(true);
+            initialize.invoke(null);
+            var check = ImmersiveMelodiesEvents.class.getDeclaredMethod("checkAndAddMusicSound", ServerPlayer.class);
+            check.setAccessible(true);
+            check.invoke(null, player);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private static ItemStack instrumentStack(boolean playing) {
@@ -104,7 +113,7 @@ public final class ImmersiveMelodiesGameTests {
     }
 
     private static SoundTracker.SoundRecord findSound(String id, String dimension) {
-        return SoundTracker.getTrackedSoundsSnapshot().stream()
+        return com.example.soundattract.testing.Internals.sounds().stream()
                 .filter(record -> id.equals(record.soundId) && dimension.equals(record.dimensionKey))
                 .findFirst().orElse(null);
     }

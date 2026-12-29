@@ -40,7 +40,7 @@ public final class OverheadAlertGameTests {
         ServerLevel level = helper.getLevel();
         Zombie mob = helper.spawn(EntityType.ZOMBIE, 2, 181, 2);
         mob.setNoAi(true);
-        ((MobAccessor) mob).getGoalSelector().addGoal(3, new AttractionGoal(mob, 1.0));
+        mob.goalSelector.addGoal(3, new AttractionGoal(mob, 1.0));
         ServerPlayer viewer = helper.makeMockServerPlayerInLevel();
         viewer.setPos(mob.position().add(10, 0, 0));
         Arrow arrow = new Arrow(net.minecraft.world.entity.EntityType.ARROW, level);
@@ -49,12 +49,12 @@ public final class OverheadAlertGameTests {
         arrow.setNoGravity(true);
         arrow.setDeltaMovement(Vec3.ZERO);
         require(level.addFreshEntity(arrow), "Stationary arrow must enter the actual entity-load path");
-        var state = ArrowInvestigationEvents.getStateForTesting(level, arrow.getId());
+        var state = com.example.soundattract.testing.Internals.arrow(level, arrow.getId());
         require(state != null, "Stationary arrow must initially be tracked");
         helper.runAfterDelay(2, () -> {
             try {
                 require(state.notifiedMobIds.isEmpty(), "A stationary loaded arrow must not notify nearby mobs");
-                require(!ArrowInvestigationEvents.isTrackedForTesting(level, arrow.getId()),
+                require(com.example.soundattract.testing.Internals.arrow(level, arrow.getId()) == null,
                         "Stationary arrow must leave the active flight tracker");
                 helper.succeed();
             } finally {
@@ -74,14 +74,14 @@ public final class OverheadAlertGameTests {
             arrow.setDeltaMovement(8, 0, 0);
             require(level.addFreshEntity(arrow), "Arrow must enter the registered entity-load path");
             try {
-                var state = ArrowInvestigationEvents.getStateForTesting(level, arrow.getId());
+                var state = com.example.soundattract.testing.Internals.arrow(level, arrow.getId());
                 require(state != null, "Registered entity-load callback must track the arrow");
-                Vec3 previousInvestigationPosition = state.prevPos;
+                Vec3 previousInvestigationPosition = com.example.soundattract.testing.Internals.arrowPrevious(state);
                 arrow.setPos(arrow.position().add(8, 0, 0));
-                ArrowScentEvents.onLevelTick(level);
-                require(state.prevPos.equals(previousInvestigationPosition),
+                ArrowScentEvents.onProjectileTick(new com.example.soundattract.platform.event.tick.LevelTickEvent.Post(level));
+                require(com.example.soundattract.testing.Internals.arrowPrevious(state).equals(previousInvestigationPosition),
                         "Scent callback consumed the near-miss segment: before=" + previousInvestigationPosition
-                                + ", after=" + state.prevPos + ", arrow=" + arrow.position());
+                                + ", after=" + com.example.soundattract.testing.Internals.arrowPrevious(state) + ", arrow=" + arrow.position());
             } finally {
                 arrow.discard();
             }
@@ -117,7 +117,7 @@ public final class OverheadAlertGameTests {
             Arrow arrow = new Arrow(net.minecraft.world.entity.EntityType.ARROW, level);
         arrow.setOwner(viewer);
             try {
-                boolean enrolled = ((MobAccessor) mob).getGoalSelector().getAvailableGoals().stream()
+                boolean enrolled = mob.goalSelector.getAvailableGoals().stream()
                         .anyMatch(w -> w.getGoal() instanceof AttractionGoal || w.getGoal() instanceof LeaderAttractionGoal
                                 || w.getGoal() instanceof FollowerEdgeRelayGoal);
                 require(enrolled, "Native mob-load enrollment must install a pursuit goal before the arrow passes");
@@ -126,9 +126,9 @@ public final class OverheadAlertGameTests {
                 arrow.setPos(mob.getX() - (distant ? 2.0 : 8.0), mob.getY() + mob.getBbHeight() / 2.0,
                         mob.getZ() + 1.4);
                 arrow.setNoGravity(true);
-                arrow.setDeltaMovement(distant ? 0.7 : 16.0, 0, 0);
+                arrow.setDeltaMovement(distant ? 0.7 : 8.0, 0, 0);
                 require(level.addFreshEntity(arrow), "Flight arrow must load naturally");
-                var state = ArrowInvestigationEvents.getStateForTesting(level, arrow.getId());
+                var state = com.example.soundattract.testing.Internals.arrow(level, arrow.getId());
                 require(state != null, "Natural arrow load must create tracking state");
                 // No direct scanner calls or rewinding of prevPos: registered world callbacks own the flight.
                 helper.runAfterDelay(8, () -> {
@@ -136,7 +136,7 @@ public final class OverheadAlertGameTests {
                         require(state.notifiedMobIds.contains(mob.getUUID()),
                                 "Registered callbacks missed arrow: scent=" + scentEnabled + ", distant=" + distant
                                         + ", viewer=" + viewer.position() + ", mob=" + mob.position()
-                                        + ", arrow=" + arrow.position() + ", scannedFrom=" + state.prevPos
+                                        + ", arrow=" + arrow.position() + ", scannedFrom=" + com.example.soundattract.testing.Internals.arrowPrevious(state)
                                         + ", notified=" + state.notifiedMobIds);
                         var alert = scanAlert(level, viewer, mob);
                         require(alert != null && alert.type() == 3,
@@ -195,7 +195,8 @@ public final class OverheadAlertGameTests {
             helper.setBlock(new BlockPos(x, 180, z), Blocks.STONE);
         Zombie mob = helper.spawn(EntityType.ZOMBIE, 2, 181, 2);
         // Navigation cannot update until the naturally spawned mob has landed.
-        helper.runAfterDelay(2, () -> {
+        helper.runAfterDelay(10, () -> {
+            require(mob.onGround(), "Zombie must have landed: " + mob.position());
             try (StealthSettings ignored = new StealthSettings()) {
                 ServerPlayer viewer = survivalViewer(level, mob.position().add(22, 0, 0));
                 boolean previousScent = SoundAttractConfig.COMMON.enableScentSystem.get();
@@ -204,13 +205,15 @@ public final class OverheadAlertGameTests {
                     ScentManager scents = new ScentManager(level);
                     scents.addScentNode(new ScentNode(mob.position().add(8, 0, 0), level.getGameTime(),
                             12.0f, viewer.getUUID(), ScentSourceType.PLAYER_WALK));
-                    FollowScentGoal goal = new FollowScentGoal(mob, scents);
-                    ((MobAccessor) mob).getGoalSelector().removeAllGoals(g -> true);
-                    ((MobAccessor) mob).getGoalSelector().addGoal(0, goal);
-                    require(goal.acquireScentForTesting(), "Real scent selection must acquire the owned node");
-                    var wrapped = ((MobAccessor) mob).getGoalSelector().getAvailableGoals().iterator().next();
+                    FollowScentGoal goal = com.example.soundattract.testing.Internals.followScent(mob, scents);
+                    mob.goalSelector.removeAllGoals(g -> true);
+                    mob.goalSelector.addGoal(0, goal);
+                    require(com.example.soundattract.testing.Internals.acquireScent(goal), "Real scent selection must acquire the owned node");
+                    var wrapped = mob.goalSelector.getAvailableGoals().iterator().next();
+                    // Forget walks the zombie began on its own, which delay the next order.
+                    com.example.soundattract.pathfinding.NavLimiter.clear();
                     wrapped.start();
-                    require(goal.isFollowingScent() && !mob.getNavigation().isDone(), "Scent fixture must have active navigation");
+                    require(goal.isFollowingScent() && !mob.getNavigation().isDone(), "Scent fixture must have active navigation: following=" + goal.isFollowingScent() + ", path=" + mob.getNavigation().getPath() + ", at=" + mob.position());
                     // Keep the survival viewer behind the mob as well as outside
                     // the configured range; file-watcher reloads can restore defaults.
                     mob.setYRot(90); mob.setYHeadRot(90);
@@ -278,10 +281,10 @@ public final class OverheadAlertGameTests {
     private static AwarenessSnapshotMessage.Alert createAlert(ServerLevel level, ServerPlayer viewer, Mob mob,
                                                                double range, long now) {
         try {
-            var method = AwarenessServerEvents.class.getDeclaredMethod("createAlert", ServerLevel.class,
+            var method = AwarenessServerEvents.class.getDeclaredMethod("createAlert",
                     ServerPlayer.class, Mob.class, double.class, double.class, long.class);
             method.setAccessible(true);
-            return (AwarenessSnapshotMessage.Alert) method.invoke(null, level, viewer, mob, range, mob.distanceToSqr(viewer), now);
+            return (AwarenessSnapshotMessage.Alert) method.invoke(null, viewer, mob, range, mob.distanceToSqr(viewer), now);
         } catch (ReflectiveOperationException failure) {
             throw new IllegalStateException(failure);
         }
@@ -304,8 +307,8 @@ public final class OverheadAlertGameTests {
     private static void assertWireAndClient(AwarenessSnapshotMessage.Alert alert) {
         FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
-            AwarenessSnapshotMessage.encode(new AwarenessSnapshotMessage(0, 0, 0, false, List.of(alert)), buffer);
-            var decoded = AwarenessSnapshotMessage.decode(buffer);
+            AwarenessSnapshotMessage.STREAM_CODEC.encode(buffer, new AwarenessSnapshotMessage(0, 0, 0, false, List.of(alert)));
+            var decoded = AwarenessSnapshotMessage.STREAM_CODEC.decode(buffer);
             require(decoded.alerts().equals(List.of(alert)), "Wire format must preserve the triggered alert");
             AwarenessClientState.apply(decoded);
             var client = AwarenessClientState.alert(alert.mobId());
@@ -350,17 +353,17 @@ public final class OverheadAlertGameTests {
             buffer.writeVarInt(1); buffer.writeUUID(mobId); buffer.writeVarInt(17); buffer.writeByte(3);
             buffer.writeInt(0xFFFFB000); buffer.writeFloat(0);
             int legacyEnd = buffer.writerIndex();
-            var legacy = AwarenessSnapshotMessage.decode(buffer);
+            var legacy = AwarenessSnapshotMessage.STREAM_CODEC.decode(buffer);
             require(legacy.alerts().get(0).triggerId() == 0 && legacy.alerts().get(0).mobId().equals(mobId),
                     "Original snapshots must remain readable with default trigger identity");
             buffer.readerIndex(0); buffer.writeVarInt(99);
             boolean invalidRejected = false;
-            try { AwarenessSnapshotMessage.decode(buffer); }
+            try { AwarenessSnapshotMessage.STREAM_CODEC.decode(buffer); }
             catch (io.netty.handler.codec.DecoderException expected) { invalidRejected = true; }
             require(invalidRejected, "Unknown extension version must be rejected");
             buffer.readerIndex(0); buffer.writerIndex(legacyEnd); buffer.writeVarInt(1);
             boolean truncatedRejected = false;
-            try { AwarenessSnapshotMessage.decode(buffer); }
+            try { AwarenessSnapshotMessage.STREAM_CODEC.decode(buffer); }
             catch (IndexOutOfBoundsException expected) { truncatedRejected = true; }
             require(truncatedRejected, "Truncated trigger IDs must be rejected");
         } finally { buffer.release(); }

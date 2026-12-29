@@ -1,29 +1,33 @@
 package com.example.soundattract.los;
 
+import com.example.soundattract.config.DebugLoggingConfig;
+
 import com.example.soundattract.event.FovEvents;
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.async.AsyncManager;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.tracking.SoundTracker;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 
-import java.util.ArrayDeque;
+import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.core.registries.BuiltInRegistries;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.AABB;
@@ -32,12 +36,19 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import com.example.soundattract.platform.event.tick.ServerTickEvent;
+import com.example.soundattract.platform.event.server.ServerStoppedEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
 
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class OptimizedLOS {
 
+
+    private static final int MAX_BATCH_BUDGET_PER_TICK = 4096;
+
     private static final double TIE_EPS = 1.0e-12;
-    private static final int MAX_RUNTIME_LOS_QUEUE_SIZE = 16_384;
-    private static final int MAX_RUNTIME_PAIR_CACHE_SIZE = 65_536;
+    private static final int MAX_BATCH_QUEUE = 4096;
 
     private static final AtomicInteger DEBUG_CANSEE_CALLS = new AtomicInteger(0);
     private static final AtomicInteger DEBUG_HASLOS_CALLS = new AtomicInteger(0);
@@ -50,18 +61,45 @@ public final class OptimizedLOS {
     private record LosPairEntry(boolean result, long gameTime) {
     }
 
-    private static final ConcurrentHashMap<LosPairKey, LosPairEntry> LOS_PAIR_CACHE = new ConcurrentHashMap<>();
+    private static final Cache<LosPairKey, LosPairEntry> LOS_PAIR_CACHE = Caffeine.newBuilder()
+            .maximumSize(65536)
+            .expireAfterWrite(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build();
 
     private record LosRequest(Level level, Mob looker, Entity target, LosPairKey key) {
     }
 
-    private static final ArrayDeque<LosRequest> LOS_QUEUE = new ArrayDeque<>();
+    private static final Queue<LosRequest> LOS_QUEUE = new ConcurrentLinkedQueue<>();
     private static final ConcurrentHashMap<LosPairKey, CompletableFuture<Boolean>> LOS_IN_FLIGHT = new ConcurrentHashMap<>();
-    private static final Object LOS_QUEUE_LOCK = new Object();
-    private static int losQueueSize;
-    private static volatile boolean acceptingRequests = true;
+    private static final AtomicInteger LOS_QUEUE_SIZE = new AtomicInteger(0);
+    private static final java.util.concurrent.atomic.AtomicBoolean ACCEPTING_REQUESTS = new java.util.concurrent.atomic.AtomicBoolean(true);
+    private static volatile MinecraftServer activeServer;
+    private static volatile MinecraftServer stoppedServer;
 
     private OptimizedLOS() {
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+
+
+
+        List<CompletableFuture<Boolean>> pending;
+        synchronized (LOS_QUEUE) {
+            ACCEPTING_REQUESTS.set(false);
+            stoppedServer = event == null ? activeServer : event.getServer();
+            activeServer = null;
+            LOS_QUEUE.clear();
+            LOS_QUEUE_SIZE.set(0);
+            pending = new ArrayList<>(LOS_IN_FLIGHT.values());
+            LOS_IN_FLIGHT.clear();
+        }
+        for (CompletableFuture<Boolean> future : pending) {
+            if (future != null) {
+                future.complete(false);
+            }
+        }
+        LOS_PAIR_CACHE.invalidateAll();
     }
 
     public static boolean canSee(Mob looker, Entity target) {
@@ -88,7 +126,7 @@ public final class OptimizedLOS {
 
         boolean debug = false;
         try {
-            debug = SoundAttractConfig.COMMON.debugLogging.get();
+            debug = DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING);
         } catch (Throwable ignored) {
         }
         if (debug) {
@@ -96,13 +134,13 @@ public final class OptimizedLOS {
             long last = DEBUG_LAST_LOG_GAME_TIME.get();
             if (last < 0L || (now - last) >= 200L) {
                 if (DEBUG_LAST_LOG_GAME_TIME.compareAndSet(last, now)) {
-                    Soundattract.LOGGER.info(
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.PATHFINDING, 
                             "[OptimizedLOS] canSee active. calls={} enableOptimized={} pairCache={} pairCacheSize={} queue={} inFlight={}",
                             Integer.valueOf(DEBUG_CANSEE_CALLS.get()),
                             Boolean.valueOf(enableOptimized),
                             Boolean.valueOf(enablePairCache),
-                            Integer.valueOf(LOS_PAIR_CACHE.size()),
-                            Integer.valueOf(getQueuedRequestCount()),
+                            Integer.valueOf(LOS_PAIR_CACHE.asMap().size()),
+                            Integer.valueOf(LOS_QUEUE_SIZE.get()),
                             Integer.valueOf(LOS_IN_FLIGHT.size()));
                 }
             }
@@ -111,7 +149,7 @@ public final class OptimizedLOS {
         LosPairKey key = new LosPairKey(dim, looker.getId(), target.getId());
 
         if (enablePairCache) {
-            LosPairEntry existing = LOS_PAIR_CACHE.get(key);
+            LosPairEntry existing = LOS_PAIR_CACHE.getIfPresent(key);
             if (existing != null && (now - existing.gameTime()) <= 1L) {
                 return existing.result();
             }
@@ -135,12 +173,12 @@ public final class OptimizedLOS {
 
         if (enablePairCache) {
             LOS_PAIR_CACHE.put(key, new LosPairEntry(result, now));
-            int maxEntries = Math.min(MAX_RUNTIME_PAIR_CACHE_SIZE, Math.max(512, pairCacheMax));
-            if (LOS_PAIR_CACHE.size() > maxEntries) {
-                LOS_PAIR_CACHE.entrySet().removeIf(e -> (now - e.getValue().gameTime()) > 1L);
-                if (LOS_PAIR_CACHE.size() > maxEntries) {
-                    int toRemove = LOS_PAIR_CACHE.size() - maxEntries;
-                    java.util.Iterator<java.util.Map.Entry<LosPairKey, LosPairEntry>> it = LOS_PAIR_CACHE.entrySet().iterator();
+            int maxEntries = Math.max(512, pairCacheMax);
+            if (LOS_PAIR_CACHE.asMap().size() > maxEntries) {
+                LOS_PAIR_CACHE.asMap().entrySet().removeIf(e -> (now - e.getValue().gameTime()) > 1L);
+                if (LOS_PAIR_CACHE.asMap().size() > maxEntries) {
+                    int toRemove = LOS_PAIR_CACHE.asMap().size() - maxEntries;
+                    java.util.Iterator<java.util.Map.Entry<LosPairKey, LosPairEntry>> it = LOS_PAIR_CACHE.asMap().entrySet().iterator();
                     for (int i = 0; i < toRemove && it.hasNext(); i++) {
                         it.next();
                         it.remove();
@@ -161,12 +199,15 @@ public final class OptimizedLOS {
         if (level == null || level.isClientSide() || level != target.level()) {
             return CompletableFuture.completedFuture(false);
         }
+        if (!ACCEPTING_REQUESTS.get()) {
+            return CompletableFuture.completedFuture(false);
+        }
 
         boolean enableBatching = false;
         int queueMax = 4096;
         try {
             enableBatching = SoundAttractConfig.COMMON.enableLosBatching.get();
-            queueMax = SoundAttractConfig.COMMON.losBatchQueueMaxSize.get();
+            queueMax = Math.min(MAX_BATCH_QUEUE, SoundAttractConfig.COMMON.losBatchQueueMaxSize.get());
         } catch (Throwable ignored) {
         }
 
@@ -182,51 +223,70 @@ public final class OptimizedLOS {
             return existing;
         }
 
-        if (!acceptingRequests) {
-            return CompletableFuture.completedFuture(false);
-        }
-
-        int queueCapacity = Math.min(MAX_RUNTIME_LOS_QUEUE_SIZE, Math.max(64, queueMax));
-        if (LOS_IN_FLIGHT.size() >= queueCapacity) {
+        if (LOS_IN_FLIGHT.size() >= Math.max(64, queueMax)) {
             return AsyncManager.callOnMain(() -> Boolean.valueOf(canSee(looker, target))).thenApply(Boolean::booleanValue);
         }
 
-        CompletableFuture<Boolean> created = new CompletableFuture<>();
-        synchronized (LOS_QUEUE_LOCK) {
-            if (!acceptingRequests) return CompletableFuture.completedFuture(false);
-            CompletableFuture<Boolean> prior = LOS_IN_FLIGHT.get(key);
-            if (prior != null) return prior;
-            if (losQueueSize >= queueCapacity) {
+        if (LOS_QUEUE_SIZE.get() >= Math.max(64, queueMax)) {
+            return AsyncManager.callOnMain(() -> Boolean.valueOf(canSee(looker, target))).thenApply(Boolean::booleanValue);
+        }
+
+        synchronized (LOS_QUEUE) {
+            if (!ACCEPTING_REQUESTS.get()) {
+                return CompletableFuture.completedFuture(false);
+            }
+            int boundedMax = Math.max(64, queueMax);
+            CompletableFuture<Boolean> existingInLock = LOS_IN_FLIGHT.get(key);
+            if (existingInLock != null) {
+                return existingInLock;
+            }
+            if (LOS_QUEUE_SIZE.get() >= boundedMax || LOS_IN_FLIGHT.size() >= boundedMax) {
                 return AsyncManager.callOnMain(() -> Boolean.valueOf(canSee(looker, target))).thenApply(Boolean::booleanValue);
             }
+            CompletableFuture<Boolean> created = new CompletableFuture<>();
             LOS_IN_FLIGHT.put(key, created);
-            LOS_QUEUE.addLast(new LosRequest(level, looker, target, key));
-            losQueueSize++;
+            LOS_QUEUE.add(new LosRequest(level, looker, target, key));
+            LOS_QUEUE_SIZE.incrementAndGet();
+            return created;
         }
-        return created;
     }
 
-    public static void onServerTick(MinecraftServer server) {
-        if (server == null || !acceptingRequests) return;
+    @SubscribeEvent
+    public static void onServerTickStart(ServerTickEvent.Pre event) {
+        acceptServer(event.getServer());
+    }
+
+    private static boolean acceptServer(MinecraftServer tickServer) {
+        if (tickServer == null) return false;
+        MinecraftServer knownServer = activeServer;
+        if (stoppedServer == tickServer || (knownServer != null && knownServer != tickServer)) {
+            return false;
+        }
+        activeServer = tickServer;
+        stoppedServer = null;
+        ACCEPTING_REQUESTS.set(true);
+        return true;
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        if (!acceptServer(event.getServer())) return;
         resetMufflingBudget();
-        if (getQueuedRequestCount() == 0) return;
+        if (LOS_QUEUE.isEmpty()) return;
 
         int budget = 64;
         try {
             budget = SoundAttractConfig.COMMON.losBatchBudgetPerTick.get();
         } catch (Throwable ignored) {
         }
-        budget = Math.max(1, budget);
+        budget = Math.min(MAX_BATCH_BUDGET_PER_TICK, Math.max(1, budget));
 
         for (int i = 0; i < budget; i++) {
-            LosRequest req;
-            synchronized (LOS_QUEUE_LOCK) {
-                req = LOS_QUEUE.pollFirst();
-                if (req != null) losQueueSize--;
-            }
+            LosRequest req = LOS_QUEUE.poll();
             if (req == null) {
                 break;
             }
+            LOS_QUEUE_SIZE.decrementAndGet();
 
             CompletableFuture<Boolean> future = LOS_IN_FLIGHT.remove(req.key());
             if (future == null || future.isDone()) {
@@ -254,47 +314,14 @@ public final class OptimizedLOS {
         }
     }
 
-    public static void onServerStarting() {
-        synchronized (LOS_QUEUE_LOCK) {
-            acceptingRequests = false;
-            for (CompletableFuture<Boolean> future : LOS_IN_FLIGHT.values()) {
-                future.complete(false);
-            }
-            losQueueSize = 0;
-            LOS_QUEUE.clear();
-            LOS_PAIR_CACHE.clear();
-            LOS_IN_FLIGHT.clear();
-            acceptingRequests = true;
-        }
-    }
-
-    public static void onServerStopped() {
-        synchronized (LOS_QUEUE_LOCK) {
-            acceptingRequests = false;
-            LOS_QUEUE.clear();
-            losQueueSize = 0;
-            LOS_PAIR_CACHE.clear();
-            for (CompletableFuture<Boolean> future : LOS_IN_FLIGHT.values()) {
-                future.complete(false);
-            }
-            LOS_IN_FLIGHT.clear();
-        }
-    }
-
-    private static int getQueuedRequestCount() {
-        synchronized (LOS_QUEUE_LOCK) {
-            return losQueueSize;
-        }
-    }
-
-    public static boolean hasLineOfSight(Level level, Vec3 start, Vec3 end, LivingEntity looker) {
+    public static boolean hasLineOfSight(Level level, Vec3 start, Vec3 end, Entity looker) {
         if (level == null || start == null || end == null) {
             return false;
         }
 
         boolean debug = false;
         try {
-            debug = SoundAttractConfig.COMMON.debugLogging.get();
+            debug = DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING);
         } catch (Throwable ignored) {
         }
         if (debug) {
@@ -334,10 +361,10 @@ public final class OptimizedLOS {
         }
     }
 
-    private static boolean hasLineOfSightDda(Level level, Vec3 start, Vec3 end, LivingEntity looker) {
+    private static boolean hasLineOfSightDda(Level level, Vec3 start, Vec3 end, Entity looker) {
 
         try {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.PATHFINDING)) {
                 DEBUG_DDA_CALLS.incrementAndGet();
             }
         } catch (Throwable ignored) {
@@ -443,21 +470,7 @@ public final class OptimizedLOS {
         return hasLineOfSightVanillaIgnoringNonBlocking(level, start, end, looker);
     }
 
-    private static BlockHitResult clip(Level level, Vec3 start, Vec3 end, LivingEntity looker) {
-        if (looker != null) {
-            return level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, looker));
-        }
-        return BlockGetter.traverseBlocks(start, end, null, (ignored, pos) -> {
-            BlockState state = level.getBlockState(pos);
-            VoxelShape shape = state.getCollisionShape(level, pos, CollisionContext.empty());
-            return shape.clip(start, end, pos);
-        }, (ignored) -> {
-            Vec3 diff = start.subtract(end);
-            return BlockHitResult.miss(end, Direction.getNearest(diff.x, diff.y, diff.z), BlockPos.containing(end));
-        });
-    }
-
-    private static boolean hasLineOfSightVanillaIgnoringNonBlocking(Level level, Vec3 start, Vec3 end, LivingEntity looker) {
+    private static boolean hasLineOfSightVanillaIgnoringNonBlocking(Level level, Vec3 start, Vec3 end, Entity looker) {
         if (level == null || start == null || end == null) {
             return false;
         }
@@ -468,7 +481,8 @@ public final class OptimizedLOS {
                 return true;
             }
 
-            BlockHitResult hit = clip(level, currentStart, end, looker);
+            BlockHitResult hit = level.clip(new ClipContext(currentStart, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
+                    looker));
             if (hit.getType() == HitResult.Type.MISS) {
                 return true;
             }
@@ -577,7 +591,7 @@ public final class OptimizedLOS {
         try {
             max = SoundAttractConfig.COMMON.maxMufflingRaycastsPerTick.get();
         } catch (Throwable ignored) {}
-        if (max <= 0) return true; 
+        if (max <= 0) return true;
         return MUFFLING_RAYCASTS_THIS_TICK.incrementAndGet() <= max;
     }
 
@@ -670,11 +684,6 @@ public final class OptimizedLOS {
             if (!level.isLoaded(pos)) break;
 
             BlockState state = level.getBlockState(pos);
-            if (skipBiomassMuffle) {
-                if (x == endX && y == endY && z == endZ) break;
-                continue;
-            }
-
             if (state.isAir()) {
                 if (factorAir >= 1.0) {
                     if (x == endX && y == endY && z == endZ) break;

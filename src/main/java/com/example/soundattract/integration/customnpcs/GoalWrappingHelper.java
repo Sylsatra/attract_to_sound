@@ -81,7 +81,7 @@ public class GoalWrappingHelper {
             goalSelector.getAvailableGoals().removeIf(wg -> wg.getGoal() == oldGoal);
             goalSelector.addGoal(priority, newGoal);
         } catch (Throwable t) {
-            com.example.soundattract.Soundattract.LOGGER.warn("[CustomNPCs GoalWrapper] Failed to replace goal: {}", t.getMessage());
+            com.example.soundattract.SoundAttractMod.LOGGER.warn("[CustomNPCs GoalWrapper] Failed to replace goal: {}", t.getMessage());
         }
     }
 

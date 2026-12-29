@@ -1,38 +1,24 @@
 package com.example.soundattract.event.config;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.event.SoundAttractionEvents;
 import com.example.soundattract.worker.WorkSchedulerManager;
-import fuzs.forgeconfigapiport.fabric.api.forge.v4.ForgeModConfigEvents;
-import net.minecraftforge.fml.config.ModConfig;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
+import com.example.soundattract.platform.fml.event.config.ModConfigEvent;
 
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 public class ConfigReloadListener {
-    public static void register() {
-        ForgeModConfigEvents.loading(Soundattract.MOD_ID).register(ConfigReloadListener::onConfigLoad);
-        ForgeModConfigEvents.reloading(Soundattract.MOD_ID).register(ConfigReloadListener::onConfigReload);
+    @SubscribeEvent
+    public static void onConfigLoad(ModConfigEvent.Loading event) {
     }
-
-    public static void onConfigLoad() {
-        refreshDerivedConfig();
-    }
-
-    public static void onConfigReload() {
-        refreshDerivedConfig();
-    }
-
-    private static void onConfigLoad(ModConfig config) {
-        refreshDerivedConfig();
-    }
-
-    private static void onConfigReload(ModConfig config) {
-        refreshDerivedConfig();
-    }
-
-    private static void refreshDerivedConfig() {
-        SoundAttractConfig.bakeConfig();
-        SoundAttractConfig.parseAndCachePlayerActionConfig();
-        SoundAttractionEvents.invalidateCachedEntityTypes();
-        WorkSchedulerManager.refresh();
+    @SubscribeEvent
+    public static void onConfigReload(ModConfigEvent.Reloading event) {
+        if (event.getConfig().getModId().equals(SoundAttractMod.MOD_ID) && SoundAttractConfig.isConfigReady()) {
+            SoundAttractConfig.bakeConfig();
+            SoundAttractionEvents.invalidateCachedEntityTypes();
+            WorkSchedulerManager.refresh();
+        }
     }
 }

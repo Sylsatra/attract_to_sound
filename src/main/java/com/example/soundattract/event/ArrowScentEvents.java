@@ -1,31 +1,28 @@
 package com.example.soundattract.event;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.ai.RaidManager;
 import com.example.soundattract.scents.GlobalScentRateLimiter;
 import com.example.soundattract.scents.ScentManager;
 import com.example.soundattract.scents.ScentNode;
 import com.example.soundattract.scents.ScentSourceType;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
-
+import com.example.soundattract.platform.event.tick.LevelTickEvent;
+import com.example.soundattract.platform.event.tick.PlayerTickEvent;
+import com.example.soundattract.platform.event.tick.ServerTickEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.EventBusSubscriber;
+@EventBusSubscriber(modid = SoundAttractMod.MOD_ID)
 public class ArrowScentEvents {
 
-    public static void register() {
-        ServerTickEvents.END_WORLD_TICK.register(level -> {
-            if (level instanceof ServerLevel) {
-                onLevelTick((ServerLevel) level);
-            }
-        });
-    }
-
-    public static void onLevelTick(ServerLevel level) {
-        if (level.isClientSide()) return;
+    @SubscribeEvent
+    public static void onProjectileTick(LevelTickEvent.Post event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) return;
         if (SoundAttractConfig.COMMON == null) return;
         if (!SoundAttractConfig.COMMON.enableArrowScentTrail.get()) return;
 
@@ -39,11 +36,9 @@ public class ArrowScentEvents {
             ArrowInvestigationEvents.ArrowState state = entry.getValue();
             if (state == null) return true;
             ArrowInvestigationEvents.ArrowKey key = entry.getKey();
-            if (key == null || !level.dimension().location().equals(key.dimension())) return false;
+            if (!level.dimension().location().equals(key.dimension())) return false;
             if (now - state.spawnTick > 1200L) return true;
-
-            if (!(level.getEntity(key.entityId()) instanceof Projectile projectile)) return true;
-            if (projectile == null || !projectile.isAlive()) return true;
+            if (!(level.getEntity(key.entityId()) instanceof Projectile projectile) || !projectile.isAlive()) return true;
 
             Vec3 curr = projectile.position();
             state.distanceSinceLastScent += state.prevScentPos.distanceTo(curr);
@@ -53,10 +48,7 @@ public class ArrowScentEvents {
                     BlockPos emissionPos = snapToGround(level, curr);
                     ScentSourceType sourceType = state.isMobShooter ? ScentSourceType.MOB_PROJECTILE_PATH : ScentSourceType.ARROW_PATH;
                     ScentNode node = new ScentNode(Vec3.atCenterOf(emissionPos), now, strength, state.shooterUuid, sourceType);
-                    ScentManager manager = ScentManager.getForLevel(level);
-        if (manager != null) {
-            manager.addScentNode(node);
-        }
+                    ScentManager.get(level).ifPresent(manager -> manager.addScentNode(node));
 
                     if (SoundAttractConfig.COMMON.enableScentParticlesForArrows.get()) {
                         level.sendParticles(net.minecraft.core.particles.ParticleTypes.WITCH,
@@ -74,14 +66,13 @@ public class ArrowScentEvents {
         });
 
         ArrowInvestigationEvents.ARROWS.forEach((key, state) -> {
-            if (key == null || !level.dimension().location().equals(key.dimension())) return;
             if (state == null) return;
+            if (!level.dimension().location().equals(key.dimension())) return;
             if (!state.isMobShooter) return;
             if (now - state.spawnTick < 20 || now - state.spawnTick > 200) return;
             if (state.notifiedMobIds == null || state.notifiedMobIds.isEmpty()) return;
 
-            Projectile projectile = (Projectile) level.getEntity(key.entityId());
-            if (projectile == null) return;
+            if (!(level.getEntity(key.entityId()) instanceof Projectile projectile)) return;
             Vec3 curr = projectile.position();
             BlockPos emissionPos = snapToGround(level, curr);
 
