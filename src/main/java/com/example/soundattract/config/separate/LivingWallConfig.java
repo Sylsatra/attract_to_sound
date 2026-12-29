@@ -20,6 +20,7 @@ public final class LivingWallConfig {
     public static final ForgeConfigSpec.IntValue MAX_SAFE_HOLDING_DROP;
     public static final ForgeConfigSpec.DoubleValue CLIMB_SPEED_BLOCKS_PER_TICK;
     public static final ForgeConfigSpec.DoubleValue TILT_SPEED_RADIANS_PER_UPDATE;
+    public static final ForgeConfigSpec.BooleanValue PILE_UP_AROUND_PILLAR;
     public static final ForgeConfigSpec.DoubleValue MAX_DROP_BRIDGE_LENGTH;
     public static final ForgeConfigSpec.DoubleValue MAX_ROPE_BRIDGE_LENGTH;
     public static final ForgeConfigSpec.DoubleValue MAX_RECRUITMENT_DISTANCE;
@@ -41,7 +42,7 @@ public final class LivingWallConfig {
         ENABLE_LIVING_WALL = BUILDER.comment(
                 "Master switch for the living wall bridge system.",
                 "Build automatically when enough eligible mobs cluster near a wall or hazard.")
-            .define("enableLivingWall", true);
+            .define("enableLivingWall", false);
         ENABLE_MOTION_DIAGNOSTICS = BUILDER.comment(
                 "Enable bounded server-side diagnostics for structural members that fail to reach the bridge foundation.",
                 "Logs movement/navigation samples and push requests; observations do not prove causation.")
@@ -86,6 +87,10 @@ public final class LivingWallConfig {
                 "Angular progress per tilt update while each layer shifts toward the bridge endpoint.",
                 "Lower values make both ordinary tilts and drop bridges take longer.")
             .defineInRange("tiltSpeedRadiansPerUpdate", 0.025D, 0.001D, 0.25D);
+        PILE_UP_AROUND_PILLAR = BUILDER.comment(
+                "Mobs the bridge does not need heap up around the pillar before it tilts, lean over with it, and then cross.",
+                "For looks only: they carry nothing. Together with the pillar they never exceed maxBodies.")
+            .define("pileUpAroundPillar", true);
         MAX_DROP_BRIDGE_LENGTH = BUILDER.comment(
                 "Maximum three-dimensional length of a drop bridge when the lower side has no touching exit.",
                 "Measured in blocks and bounded by the scanner maximum gap and height.")

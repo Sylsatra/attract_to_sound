@@ -1,6 +1,6 @@
 package com.example.soundattract.mixin;
 
-import net.fabricmc.loader.api.FabricLoader;
+import com.example.soundattract.platform.fml.ModList;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -8,19 +8,21 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Mixin plugin for GeckoLib integration.
- * Only applies mixins when GeckoLib is loaded.
- */
 public class GeckoMixinPlugin implements IMixinConfigPlugin {
-
-    private static boolean geckolibLoaded = false;
 
     @Override
     public void onLoad(String mixinPackage) {
-        geckolibLoaded = FabricLoader.getInstance().isModLoaded("geckolib");
         org.apache.logging.log4j.LogManager.getLogger().info("[SoundAttract] GeckoMixinPlugin loaded! Package: " + mixinPackage);
-        org.apache.logging.log4j.LogManager.getLogger().info("[SoundAttract] Checking for 'geckolib': " + geckolibLoaded);
+        try {
+            boolean geckolibPresent = ModList.get().isLoaded("geckolib");
+            org.apache.logging.log4j.LogManager.getLogger().info("[SoundAttract] Checking for 'geckolib': " + geckolibPresent);
+
+            if (!geckolibPresent) {
+                 org.apache.logging.log4j.LogManager.getLogger().info("[SoundAttract] Available Mods: " + ModList.get().getMods().stream().map(com.example.soundattract.platform.fml.ModList.Info::getModId).collect(java.util.stream.Collectors.joining(", ")));
+            }
+        } catch (Exception e) {
+             org.apache.logging.log4j.LogManager.getLogger().error("[SoundAttract] Error checking mod list in mixin plugin", e);
+        }
     }
 
     @Override
@@ -30,10 +32,11 @@ public class GeckoMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (geckolibLoaded) {
+        boolean geckoLoaded = ModList.get().isLoaded("geckolib");
+        if (geckoLoaded) {
             org.apache.logging.log4j.LogManager.getLogger().info("[SoundAttract] GeckoLib detected! Enabling mixin: " + mixinClassName);
         }
-        return geckolibLoaded;
+        return geckoLoaded;
     }
 
     @Override

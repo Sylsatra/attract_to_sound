@@ -17,7 +17,7 @@
 	"environment": "*",
 	"entrypoints": {
 		"main": [
-			"com.example.soundattract.Soundattract"
+			"com.example.soundattract.SoundAttractMod"
 		],
 		"client": [
 			"com.example.soundattract.SoundAttractClient"
@@ -33,7 +33,11 @@
 		]
 	},
 	"mixins": [
-		"soundattract.mixins.json"
+		"soundattract.mixins.json",
+		"soundattract.platform.mixins.json",
+		"soundattract.customnpcs.mixins.json",
+		"soundattract.mixins.gecko.json",
+		"soundattract.pointblank.mixins.json"
 	],
 	"custom": {
 		"cardinal-components": [

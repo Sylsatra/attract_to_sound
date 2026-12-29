@@ -8,6 +8,7 @@ import java.util.Map;
 public final class DebugLoggingConfig {
     public enum Feature {
         SOUND_ATTRACTION("ai", "soundAttraction"),
+        SECOND_BRAIN("ai", "secondBrain"),
         MOB_GROUPS("ai", "mobGroups"),
         BLOCK_BREAKING("ai", "blockBreaking"),
         RAIDS("ai", "raids"),
@@ -29,17 +30,12 @@ public final class DebugLoggingConfig {
         CUSTOM_NPCS("integrations", "customNpcs"),
         TACZ("integrations", "tacz"),
         POINT_BLANK("integrations", "pointBlank"),
-        CS_GRENADES("integrations", "csGrenades"),
-        SPORE("integrations", "spore"),
         SMART_BRAIN_LIB("integrations", "smartBrainLib"),
-        HOT_BATH("integrations", "hotBath"),
         TOUGH_AS_NAILS("integrations", "toughAsNails"),
         VOICE_CHAT("integrations", "voiceChat"),
         IMMERSIVE_MELODIES("integrations", "immersiveMelodies"),
-        WEATHER2_WIND("integrations", "weather2Wind"),
+        WIND("perception", "wind"),
         SPOILED("integrations", "spoiled"),
-        TACZ_HOSTILES("integrations", "taczHostiles"),
-        TACZ_NPCS("integrations", "taczNpcs"),
         VANILLA("integrations", "vanilla"),
         DATAPACK_RELOAD("data", "datapackReload");
 
@@ -84,8 +80,16 @@ public final class DebugLoggingConfig {
         }
         try {
             return value.get();
-        } catch (IllegalStateException | NullPointerException ignored) {
+        } catch (IllegalStateException ignored) {
             return false;
         }
+    }
+
+    public static boolean isLivingWallDebugEnabled() {
+        return isEnabled(Feature.LIVING_WALL_ADMISSION)
+                || isEnabled(Feature.LIVING_WALL_CONSTRUCTION)
+                || isEnabled(Feature.LIVING_WALL_ROUTING)
+                || isEnabled(Feature.LIVING_WALL_FORMATION)
+                || isEnabled(Feature.LIVING_WALL_RECOVERY);
     }
 }

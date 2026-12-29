@@ -3,8 +3,10 @@ package com.example.soundattract.integration.voicechat;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.ClientSoundEvent;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
+import com.example.soundattract.platform.api.distmarker.Dist;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import com.example.soundattract.platform.fml.DistExecutor;
 
 public class VoiceChatIntegration implements VoicechatPlugin {
 
@@ -17,8 +19,10 @@ public class VoiceChatIntegration implements VoicechatPlugin {
 
     @Override
     public void registerEvents(EventRegistration registration) {
-        registration.registerEvent(ClientSoundEvent.class, event -> {
-            ClientHandler.handle(event);
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
+            registration.registerEvent(ClientSoundEvent.class, event -> {
+                ClientHandler.handle(event);
+            });
         });
     }
 

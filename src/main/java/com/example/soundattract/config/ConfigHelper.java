@@ -2,11 +2,11 @@ package com.example.soundattract.config;
 
 import com.electronwill.nightconfig.core.file.CommentedFileConfig;
 import com.electronwill.nightconfig.core.io.WritingMode;
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.separate.*;
 import fuzs.forgeconfigapiport.api.config.v2.ForgeConfigRegistry;
 import net.minecraftforge.fml.config.ModConfig;
-import net.fabricmc.loader.api.FabricLoader;
+import com.example.soundattract.platform.fml.loading.FMLPaths;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,54 +17,34 @@ public class ConfigHelper {
 
     public static void register(ForgeConfigRegistry registry) {
 
-        migrateLegacyConfigFileNames();
         migrateDebugLogging();
 
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, GeneralConfig.SPEC, "soundattract/general.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, StealthConfig.SPEC, "soundattract/stealth.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, GunsConfig.SPEC, "soundattract/guns.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, VoiceConfig.SPEC, "soundattract/voice.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, IntegrationConfig.SPEC, "soundattract/integration.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, com.example.soundattract.config.separate.ScentConfig.SPEC, "soundattract/scent.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, PerformanceConfig.SPEC, "soundattract/performance.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, RaidConfig.SPEC, "soundattract/raid.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, PathfindingConfig.SPEC, "soundattract/pathfinding.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, LivingWallConfig.SPEC, "soundattract/living_wall.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.COMMON, DebugLoggingConfig.SPEC, "soundattract/debug_logging.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.SERVER, SoundAttractConfig.SERVER_SPEC, "soundattract/server-rules.toml");
-        registry.register(Soundattract.MOD_ID, ModConfig.Type.CLIENT, ClientConfig.SPEC, "soundattract/awareness.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, GeneralConfig.SPEC, "soundattract/general.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, StealthConfig.SPEC, "soundattract/stealth.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, GunsConfig.SPEC, "soundattract/guns.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, VoiceConfig.SPEC, "soundattract/voice.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, IntegrationConfig.SPEC, "soundattract/integration.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, com.example.soundattract.config.separate.ScentConfig.SPEC, "soundattract/scent.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, PerformanceConfig.SPEC, "soundattract/performance.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, RaidConfig.SPEC, "soundattract/raid.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, LivingWallConfig.SPEC, "soundattract/living_wall.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, PathfindingConfig.SPEC, "soundattract/pathfinding.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.SERVER, SoundAttractConfig.SERVER_SPEC, "soundattract/server-rules.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, GoalArbitrationConfig.SPEC, "soundattract/goal-arbitration.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.COMMON, DebugLoggingConfig.SPEC, "soundattract/debug_logging.toml");
+        registry.register(SoundAttractMod.MOD_ID, ModConfig.Type.CLIENT, ClientConfig.SPEC, "soundattract/awareness.toml");
 
-
-        Path oldConfigPath = FabricLoader.getInstance().getConfigDir().resolve(Soundattract.MOD_ID + "-common.toml");
+        Path oldConfigPath = FMLPaths.CONFIGDIR.get().resolve(SoundAttractMod.MOD_ID + "-common.toml");
         if (Files.exists(oldConfigPath)) {
             migrateOldConfig(oldConfigPath);
         }
     }
 
-    private static void migrateLegacyConfigFileNames() {
-        Path configDirectory = FabricLoader.getInstance().getConfigDir().resolve(Soundattract.MOD_ID);
-        migrateConfigFileName(configDirectory.resolve("living-wall.toml"), configDirectory.resolve("living_wall.toml"));
-        migrateConfigFileName(configDirectory.resolve("debug-logging.toml"), configDirectory.resolve("debug_logging.toml"));
-    }
-
-    private static void migrateConfigFileName(Path oldPath, Path newPath) {
-        if (!Files.isRegularFile(oldPath) || Files.exists(newPath)) {
-            return;
-        }
-        try {
-            Files.createDirectories(newPath.getParent());
-            Files.move(oldPath, newPath);
-            Soundattract.LOGGER.info("Migrated config file {} to {}", oldPath.getFileName(), newPath.getFileName());
-        } catch (IOException e) {
-            Soundattract.LOGGER.error("Failed to migrate config file {} to {}", oldPath, newPath, e);
-        }
-    }
-
     private static void migrateDebugLogging() {
-        Path configDirectory = FabricLoader.getInstance().getConfigDir().resolve("soundattract");
+        Path configDirectory = FMLPaths.CONFIGDIR.get().resolve("soundattract");
         Path generalPath = configDirectory.resolve("general.toml");
         Path debugPath = configDirectory.resolve("debug_logging.toml");
-        Path legacyPath = FabricLoader.getInstance().getConfigDir().resolve(Soundattract.MOD_ID + "-common.toml");
+        Path legacyPath = FMLPaths.CONFIGDIR.get().resolve(SoundAttractMod.MOD_ID + "-common.toml");
         try {
             Boolean legacyValue = readLegacyDebugLogging(generalPath);
             if (!Files.exists(debugPath) && legacyValue == null) {
@@ -78,14 +58,14 @@ public class ConfigHelper {
                     DebugLoggingConfig.SPEC.correct(newConfig);
                     newConfig.save();
                 }
-                Soundattract.LOGGER.info("Migrated general.debugLogging to feature switches in debug_logging.toml; all switches remain disabled");
+                SoundAttractMod.LOGGER.info("Migrated general.debugLogging to feature switches in debug_logging.toml; all switches remain disabled");
             }
             if (Files.exists(debugPath)) {
                 removeLegacyAllSwitch(debugPath);
                 removeLegacyDebugLogging(generalPath);
             }
         } catch (IOException | RuntimeException e) {
-            Soundattract.LOGGER.error("Failed to migrate general.debugLogging to debug_logging.toml", e);
+            SoundAttractMod.LOGGER.error("Failed to migrate general.debugLogging to debug_logging.toml", e);
         }
     }
 
@@ -125,15 +105,14 @@ public class ConfigHelper {
     }
 
     private static void migrateOldConfig(Path oldPath) {
-        Soundattract.LOGGER.info("Old configuration file found at {}. Starting migration...", oldPath);
+        SoundAttractMod.LOGGER.info("Old configuration file found at {}. Starting migration...", oldPath);
 
         CommentedFileConfig oldConfig = CommentedFileConfig.builder(oldPath)
                 .sync()
                 .build();
         oldConfig.load();
 
-
-        migrateToSpec(oldConfig, GeneralConfig.SPEC, FabricLoader.getInstance().getConfigDir().resolve("soundattract/general.toml"), List.of(
+        migrateToSpec(oldConfig, GeneralConfig.SPEC, FMLPaths.CONFIGDIR.get().resolve("soundattract/general.toml"), List.of(
                 new Mapping("general.enableDataDriven", "general.enableDataDriven"),
                 new Mapping("general.datapackPriority", "general.datapackPriority"),
                 new Mapping("mobs.attractedEntities", "mobs.attractedEntities"),
@@ -171,8 +150,7 @@ public class ConfigHelper {
                 new Mapping("legacy_profiles.specialPlayerProfilesRaw", "legacy_profiles.specialPlayerProfilesRaw")
         ));
 
-
-        migrateToSpec(oldConfig, StealthConfig.SPEC, FabricLoader.getInstance().getConfigDir().resolve("soundattract/stealth.toml"), List.of(
+        migrateToSpec(oldConfig, StealthConfig.SPEC, FMLPaths.CONFIGDIR.get().resolve("soundattract/stealth.toml"), List.of(
                 new Mapping("sound_attract_stealth.fov.defaultHorizontalFov", "sound_attract_stealth.fov.defaultHorizontalFov"),
                 new Mapping("sound_attract_stealth.fov.defaultVerticalFov", "sound_attract_stealth.fov.defaultVerticalFov"),
                 new Mapping("sound_attract_stealth.fov.customFovOverrides", "sound_attract_stealth.fov.customFovOverrides"),
@@ -222,24 +200,11 @@ public class ConfigHelper {
                 new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envColorSampleRadius", "sound_attract_stealth.camouflage_system.environmental_camouflage.envColorSampleRadius"),
                 new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envColorSampleYOffsetStart", "sound_attract_stealth.camouflage_system.environmental_camouflage.envColorSampleYOffsetStart"),
                 new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envColorSampleYOffsetEnd", "sound_attract_stealth.camouflage_system.environmental_camouflage.envColorSampleYOffsetEnd"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.environmentalCamouflageSamplingMode", "sound_attract_stealth.camouflage_system.environmental_camouflage.environmentalCamouflageSamplingMode"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropMaxDistance", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropMaxDistance"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropSampleRays", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropSampleRays"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropMinSamples", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropMinSamples"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropViewerCellSize", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropViewerCellSize"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropCacheTtlTicks", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropCacheTtlTicks"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropMinTps", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropMinTps"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropRecoveryTps", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropRecoveryTps"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropUseSkyColor", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropUseSkyColor"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropDaySkyColor", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropDaySkyColor"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropNightSkyColor", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropNightSkyColor"),
-                new Mapping("sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropRainSkyColor", "sound_attract_stealth.camouflage_system.environmental_camouflage.envBackdropRainSkyColor"),
                 new Mapping("sound_attract_stealth.detection_range_limits.minStealthDetectionRange", "sound_attract_stealth.detection_range_limits.minStealthDetectionRange"),
                 new Mapping("sound_attract_stealth.detection_range_limits.maxStealthDetectionRange", "sound_attract_stealth.detection_range_limits.maxStealthDetectionRange")
         ));
 
-
-        migrateToSpec(oldConfig, GunsConfig.SPEC, FabricLoader.getInstance().getConfigDir().resolve("soundattract/guns.toml"), List.of(
+        migrateToSpec(oldConfig, GunsConfig.SPEC, FMLPaths.CONFIGDIR.get().resolve("soundattract/guns.toml"), List.of(
                 new Mapping("guns.tacz.enableTaczIntegration", "guns.tacz.enableTaczIntegration"),
                 new Mapping("guns.tacz.taczReloadRange", "guns.tacz.taczReloadRange"),
                 new Mapping("guns.tacz.taczReloadWeight", "guns.tacz.taczReloadWeight"),
@@ -263,8 +228,7 @@ public class ConfigHelper {
                 new Mapping("guns.pointblank.pointBlankMuzzleFlashReductions", "guns.pointblank.pointBlankMuzzleFlashReductions")
         ));
 
-
-        migrateToSpec(oldConfig, VoiceConfig.SPEC, FabricLoader.getInstance().getConfigDir().resolve("soundattract/voice.toml"), List.of(
+        migrateToSpec(oldConfig, VoiceConfig.SPEC, FMLPaths.CONFIGDIR.get().resolve("soundattract/voice.toml"), List.of(
                 new Mapping("voice_chat.Simple VC.enableVoiceChatIntegration", "voice_chat.Simple VC.enableVoiceChatIntegration"),
                 new Mapping("voice_chat.Simple VC.voiceChatWhisperRange", "voice_chat.Simple VC.voiceChatWhisperRange"),
                 new Mapping("voice_chat.Simple VC.voiceChatNormalRange", "voice_chat.Simple VC.voiceChatNormalRange"),
@@ -272,13 +236,13 @@ public class ConfigHelper {
                 new Mapping("voice_chat.Simple VC.voiceChatDbThresholdMap", "voice_chat.Simple VC.voiceChatDbThresholdMap")
         ));
 
-        migrateToSpec(oldConfig, IntegrationConfig.SPEC, FabricLoader.getInstance().getConfigDir().resolve("soundattract/integration.toml"), List.of(
+        migrateToSpec(oldConfig, IntegrationConfig.SPEC, FMLPaths.CONFIGDIR.get().resolve("soundattract/integration.toml"), List.of(
                 new Mapping("integration.enhanced_ai.enableBlockBreaking", "integration.enhanced_ai_inspired.enableBlockBreaking"),
                 new Mapping("integration.enhanced_ai.allowTeleportInvestigation", "integration.enhanced_ai_inspired.enableTeleportToSound"),
                 new Mapping("integration.relentless_undead.preventRelentlessUndeadTargeting", "integration.relentless_undead_inspired.enableRelentlessClimbing"),
                 new Mapping("integration.custom_npcs.enableCustomNpcsSupport", "integration.enableCustomNpcsIntegration"),
                 new Mapping("integration.quantified.enableQuantifiedIntegration", "integration.enableQuantifiedIntegration"),
-                new Mapping("integration.smartbrainlib.enableSblIntegration", "integration.enableSmartBrainLibIntegration"),                
+                new Mapping("integration.smartbrainlib.enableSblIntegration", "integration.enableSmartBrainLibIntegration"),
                 new Mapping("mob_ai.pick_up_and_throw.enablePickUpAndThrowToSound", "integration.enhanced_ai_inspired.enablePickUpAndThrowToSound"),
                 new Mapping("mob_ai.pick_up_and_throw.pickUpChance", "integration.enhanced_ai_inspired.pickUpChance"),
                 new Mapping("mob_ai.pick_up_and_throw.pickUpCooldownTicks", "integration.enhanced_ai_inspired.pickUpCooldownTicks"),
@@ -296,8 +260,7 @@ public class ConfigHelper {
                 new Mapping("mob_ai.xray_targeting.xrayChance", "integration.enhanced_ai_inspired.xrayChance")
         ));
 
-
-        migrateToSpec(oldConfig, com.example.soundattract.config.separate.ScentConfig.SPEC, FabricLoader.getInstance().getConfigDir().resolve("soundattract/scent.toml"), List.of(
+        migrateToSpec(oldConfig, com.example.soundattract.config.separate.ScentConfig.SPEC, FMLPaths.CONFIGDIR.get().resolve("soundattract/scent.toml"), List.of(
                 new Mapping("scent_system.enableScentSystem", "scent_system.enableScentSystem"),
                 new Mapping("scent_system.scentLifetimeTicks", "scent_system.scentLifetimeTicks"),
                 new Mapping("scent_system.scentDetectionRadius", "scent_system.scentDetectionRadius"),
@@ -305,9 +268,9 @@ public class ConfigHelper {
                 new Mapping("scent_system.scentUpdateInterval", "scent_system.scentUpdateInterval"),
                 new Mapping("scent_system.scentStrengthDecay", "scent_system.scentStrengthDecay")
         ));
-        
 
-        migrateToSpec(oldConfig, PerformanceConfig.SPEC, FabricLoader.getInstance().getConfigDir().resolve("soundattract/performance.toml"), List.of(
+
+        migrateToSpec(oldConfig, PerformanceConfig.SPEC, FMLPaths.CONFIGDIR.get().resolve("soundattract/performance.toml"), List.of(
                 new Mapping("performance.enableOptimizedLos", "performance.enableOptimizedLos"),
                 new Mapping("performance.enableOptimizedLosPairCache", "performance.enableOptimizedLosPairCache"),
                 new Mapping("performance.optimizedLosPairCacheMaxEntries", "performance.optimizedLosPairCacheMaxEntries"),
@@ -321,12 +284,11 @@ public class ConfigHelper {
 
         oldConfig.close();
 
-
         try {
             Files.move(oldPath, oldPath.resolveSibling(oldPath.getFileName().toString() + ".migrated"));
-            Soundattract.LOGGER.info("Successfully migrated old configuration and renamed it to .migrated");
+            SoundAttractMod.LOGGER.info("Successfully migrated old configuration and renamed it to .migrated");
         } catch (IOException e) {
-            Soundattract.LOGGER.error("Failed to rename old configuration file after migration!", e);
+            SoundAttractMod.LOGGER.error("Failed to rename old configuration file after migration!", e);
         }
     }
 
@@ -335,7 +297,7 @@ public class ConfigHelper {
         try {
             Files.createDirectories(newPath.getParent());
         } catch (IOException e) {
-            Soundattract.LOGGER.error("Failed to create config directory for migration: {}", newPath.getParent(), e);
+            SoundAttractMod.LOGGER.error("Failed to create config directory for migration: {}", newPath.getParent(), e);
             return;
         }
 
@@ -357,7 +319,7 @@ public class ConfigHelper {
         if (migratedCount > 0) {
             newSpec.correct(newConfig);
             newConfig.save();
-            Soundattract.LOGGER.info("Migrated {} values to {}", migratedCount, newPath.getFileName());
+            SoundAttractMod.LOGGER.info("Migrated {} values to {}", migratedCount, newPath.getFileName());
         }
         newConfig.close();
     }

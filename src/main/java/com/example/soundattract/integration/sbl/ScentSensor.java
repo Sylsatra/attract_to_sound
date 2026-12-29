@@ -31,14 +31,12 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
         MemoryModuleType.WALK_TARGET
     );
 
-
     private UUID targetScentOwner;
     private long lastScentTime;
 
     public ScentSensor() {
 
-
-        setScanRate(e -> 10); 
+        setScanRate(e -> 10);
     }
 
     @Override
@@ -55,33 +53,33 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
     protected void doTick(ServerLevel level, E entity) {
         if (!SoundAttractConfig.COMMON.enableScentSystem.get()) return;
 
-
         if (entity.getTarget() != null && entity.getTarget().isAlive()) {
             BrainUtils.clearMemory(entity, SCENT_TARGET);
             return;
         }
-        
+
 
         if (SoundAttractConfig.COMMON.enableStealthMechanics.get() && StealthDetectionEvents.shouldSuppressTargeting(entity)) {
             BrainUtils.clearMemory(entity, SCENT_TARGET);
             return;
         }
 
-        ScentManager scentManager = ScentManager.getForLevel(level);
+        ScentManager scentManager = ScentManager.of(level).orElse(null);
         if (scentManager == null) return;
 
         ChunkPos chunkPos = entity.chunkPosition();
-        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos);
+        double radius = com.example.soundattract.scents.MobSmell.range(entity);
+        List<ScentNode> nodes = scentManager.getNodesInArea(chunkPos, radius).stream()
+                .filter(node -> node.getPosition().distanceToSqr(entity.position()) <= radius * radius).toList();
 
         if (nodes.isEmpty()) {
-
 
              BrainUtils.clearMemory(entity, SCENT_TARGET);
              return;
         }
 
         long currentTime = level.getGameTime();
-        long maxDuration = SoundAttractConfig.COMMON.scentNodeDurationTicks.get();
+        long maxDuration = com.example.soundattract.scents.MobSmell.maxAge(entity);
         ScentNode bestNode = null;
 
         if (targetScentOwner == null) {
@@ -90,13 +88,13 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
                 .filter(n -> (currentTime - n.getTimestamp()) <= maxDuration)
                 .max(Comparator.comparingLong(ScentNode::getTimestamp))
                 .orElse(null);
-            
+
             if (freshestNode != null) {
                 targetScentOwner = freshestNode.getOwnerUUID();
-                
+
 
                 bestNode = nodes.stream()
-                    .filter(n -> n.getOwnerUUID().equals(targetScentOwner))
+                    .filter(n -> java.util.Objects.equals(n.getOwnerUUID(), targetScentOwner))
                     .filter(n -> (currentTime - n.getTimestamp()) <= maxDuration)
                     .min(Comparator.comparingDouble(n -> n.getPosition().distanceToSqr(entity.position())))
                     .orElse(freshestNode);
@@ -104,16 +102,14 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
         } else {
 
             bestNode = nodes.stream()
-                .filter(n -> n.getOwnerUUID().equals(targetScentOwner))
+                .filter(n -> java.util.Objects.equals(n.getOwnerUUID(), targetScentOwner))
                 .filter(n -> (currentTime - n.getTimestamp()) <= maxDuration)
                 .filter(n -> n.getTimestamp() > lastScentTime)
                 .min(Comparator.comparingLong(ScentNode::getTimestamp))
                 .orElse(null);
-            
+
 
             if (bestNode == null) {
-
-
 
             }
         }
@@ -123,10 +119,6 @@ public class ScentSensor<E extends PathfinderMob> extends ExtendedSensor<E> {
             BrainUtils.setMemory(entity, SCENT_TARGET, bestNode.getBlockPos());
         } else if (targetScentOwner != null) {
 
-
-
-
-            
 
 
         }

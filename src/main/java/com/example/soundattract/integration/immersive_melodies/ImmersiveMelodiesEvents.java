@@ -1,6 +1,8 @@
 package com.example.soundattract.integration.immersive_melodies;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.config.separate.IntegrationConfig;
 import com.example.soundattract.tracking.SoundTracker;
@@ -8,11 +10,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import com.example.soundattract.platform.event.TickEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.registries.ForgeRegistries;
 
 import java.util.List;
 import java.util.Optional;
@@ -23,15 +27,17 @@ public class ImmersiveMelodiesEvents {
     private static final String TAG_PLAYING = "playing";
     private static final String TAG_MELODY = "melody";
 
-    public static void onServerTick(MinecraftServer server) {
+    @SubscribeEvent
+    public static void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
         if (!IntegrationConfig.ENABLE_IMMERSIVE_MELODIES_INTEGRATION.get()) return;
 
         int interval = IntegrationConfig.IMMERSIVE_MELODIES_POLL_INTERVAL.get();
-        long gameTime = server.overworld().getGameTime();
+        long gameTime = event.getServer().overworld().getGameTime();
 
         if (gameTime % interval != 0) return;
 
-        for (ServerLevel level : server.getAllLevels()) {
+        for (ServerLevel level : event.getServer().getAllLevels()) {
             for (ServerPlayer player : level.players()) {
                 checkAndAddMusicSound(player);
             }
@@ -51,7 +57,7 @@ public class ImmersiveMelodiesEvents {
 
     private static boolean isInstrumentPlaying(ItemStack stack) {
         if (stack.isEmpty()) return false;
-        
+
         CompoundTag tag = stack.getTag();
         return tag != null && tag.getBoolean(TAG_PLAYING);
     }
@@ -61,7 +67,7 @@ public class ImmersiveMelodiesEvents {
         if (tag == null) return;
 
         String melodyId = tag.getString(TAG_MELODY);
-        ResourceLocation instrumentId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        ResourceLocation instrumentId = ForgeRegistries.ITEMS.getKey(stack.getItem());
         if (instrumentId == null) return;
 
         double range = IntegrationConfig.IMMERSIVE_MELODIES_DEFAULT_RANGE.get();
@@ -79,12 +85,12 @@ public class ImmersiveMelodiesEvents {
         String dimString = player.level().dimension().location().toString();
         int lifetime = IntegrationConfig.IMMERSIVE_MELODIES_POLL_INTERVAL.get() + 10;
 
-        ResourceLocation baseId = new ResourceLocation(Soundattract.MOD_ID, "virtual");
+        ResourceLocation baseId = new ResourceLocation(SoundAttractMod.MOD_ID, "virtual");
         String meta = player.getUUID().toString() + "/ImmersiveMelody";
         String soundIdToUse = SoundTracker.buildIntegrationSoundId(baseId, meta);
 
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[ImmersiveMelodies] addSound: player={} | melody={} | range={} | weight={} | pos={}", 
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.IMMERSIVE_MELODIES)) {
+            SoundAttractMod.LOGGER.info("[ImmersiveMelodies] addSound: player={} | melody={} | range={} | weight={} | pos={}",
                 player.getName().getString(), melodyId, range, weight, pos);
         }
 
@@ -109,7 +115,7 @@ public class ImmersiveMelodiesEvents {
 
     private static double[] getMelodyOverride(String melodyId) {
         if (melodyId == null || melodyId.isEmpty()) return null;
-        
+
         List<? extends String> list = IntegrationConfig.IMMERSIVE_MELODIES_MELODY_OVERRIDES.get();
         for (String entry : list) {
             String[] parts = entry.split(":");

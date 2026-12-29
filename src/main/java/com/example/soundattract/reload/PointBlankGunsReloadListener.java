@@ -1,25 +1,29 @@
 package com.example.soundattract.reload;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
 
 import java.util.HashMap;
 import java.util.Map;
 
-public class PointBlankGunsReloadListener extends IdentifiedJsonReloadListener {
+public class PointBlankGunsReloadListener extends SimpleJsonResourceReloadListener {
 
     public PointBlankGunsReloadListener() {
-        super("guns/pointblank", "pointblank_guns", false);
+        super(new Gson(), "guns/pointblank");
     }
 
     @Override
-    protected void applyElements(Map<ResourceLocation, JsonElement> elements, ResourceManager resourceManager, ProfilerFiller profiler) {
+    protected void apply(Map<ResourceLocation, JsonElement> elements, ResourceManager resourceManager, ProfilerFiller profiler) {
         Map<ResourceLocation, Double> guns = new HashMap<>();
         Map<ResourceLocation, Double> attachments = new HashMap<>();
         Map<ResourceLocation, Double> muzzle = new HashMap<>();
@@ -111,8 +115,8 @@ public class PointBlankGunsReloadListener extends IdentifiedJsonReloadListener {
         try {
             SoundAttractConfig.bakeConfig();
         } catch (Throwable t) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.warn("[PointBlankGunsReloadListener] Failed to re-bake config after datapack reload", t);
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.POINT_BLANK)) {
+                SoundAttractMod.LOGGER.warn("[PointBlankGunsReloadListener] Failed to re-bake config after datapack reload", t);
             }
         }
     }

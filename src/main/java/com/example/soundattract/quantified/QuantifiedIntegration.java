@@ -1,9 +1,9 @@
 package com.example.soundattract.quantified;
 
-import com.example.soundattract.Soundattract;
-import com.example.soundattract.config.SoundAttractConfig;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.quantified.bridge.QuantifiedOptionalBridge;
-import net.fabricmc.loader.api.FabricLoader;
+import org.admany.quantified.api.QuantifiedAPI;
+import com.example.soundattract.platform.fml.ModList;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -15,26 +15,20 @@ public final class QuantifiedIntegration {
 
     public static void bootstrap() {
         if (!INIT.compareAndSet(false, true)) return;
-        if (!FabricLoader.getInstance().isModLoaded("quantified")) {
-            throw new IllegalStateException("Sound Attract requires Quantified API 2.2.3 or newer");
-        }
-        try {
-            if (!SoundAttractConfig.COMMON.enableQuantifiedIntegration.get()) {
-                throw new IllegalStateException("Quantified integration cannot be disabled because Quantified is mandatory");
-            }
-        } catch (IllegalStateException e) {
-            throw e;
-        } catch (Throwable t) {
-            throw new IllegalStateException("Unable to read Quantified integration configuration", t);
+        if (!ModList.get().isLoaded("quantified")) {
+            throw new IllegalStateException("Quantified API is mandatory for SoundAttract");
         }
 
         try {
-            if (!QuantifiedOptionalBridge.registerV2(Soundattract.MOD_ID)) {
-                throw new IllegalStateException("Quantified API V2 registration failed");
+            if (!QuantifiedOptionalBridge.isAvailable()) {
+                throw new IllegalStateException("Quantified API 2.0 bridge is unavailable");
             }
-            Soundattract.LOGGER.info("[Quantified] Mandatory Quantified API V2 integration initialized");
+            if (!QuantifiedAPI.registerV2(SoundAttractMod.MOD_ID)) {
+                throw new IllegalStateException("Quantified API rejected SoundAttract registration");
+            }
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.WORKERS, "[Quantified] Quantified API V2 initialized as the mandatory worker backend");
         } catch (Throwable t) {
-            throw new IllegalStateException("Mandatory Quantified API initialization failed", t);
+            throw new IllegalStateException("Quantified API initialization failed", t);
         }
     }
 }

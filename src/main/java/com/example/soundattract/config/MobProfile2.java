@@ -1,6 +1,6 @@
 package com.example.soundattract.config;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.advancements.critereon.EntityPredicate;

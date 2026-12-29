@@ -1,81 +1,52 @@
 package com.example.soundattract.event;
 
-import com.example.soundattract.Soundattract;
-import com.example.soundattract.ai.FollowScentGoal;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
-import com.example.soundattract.mixin.MobAccessor;
 import com.example.soundattract.scents.ScentManager;
 import com.example.soundattract.scents.ScentNode;
 import com.example.soundattract.scents.ScentBiomeModifier;
-import com.example.soundattract.scents.ScentSourceType;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.core.particles.DustParticleOptions;
 import com.example.soundattract.scents.ScentParticleColorManager;
+import com.example.soundattract.scents.ScentSourceType;
+import com.example.soundattract.integration.wind.AtmosphericWindCompat;
+import com.example.soundattract.registration.ModParticles;
 import org.joml.Vector3f;
-import net.minecraft.core.registries.BuiltInRegistries;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import com.google.common.cache.CacheBuilder;
+import com.example.soundattract.platform.event.TickEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.Mod;
+
+import com.github.benmanes.caffeine.cache.Caffeine;
 import java.util.concurrent.TimeUnit;
 
+@Mod.EventBusSubscriber(modid = SoundAttractMod.MOD_ID)
 public class ScentEvents {
 
+
     private static final int MAX_RUNTIME_GLOBAL_CACHE_SIZE = 65536;
-    private static Map<UUID, Vec3> lastScentPos = newInitialCache();
-    private static Map<UUID, Long> lastScentTime = newInitialCache();
 
-    private static <V> Map<UUID, V> newInitialCache() {
-        return CacheBuilder.newBuilder().maximumSize(8192).expireAfterWrite(10, TimeUnit.MINUTES)
-                .<UUID, V>build().asMap();
-    }
+    private static volatile Map<UUID, Vec3> lastScentPos = newInitialCache();
+    private static volatile Map<UUID, Long> lastScentTime = newInitialCache();
 
-    public static void register() {
-        ServerTickEvents.END_SERVER_TICK.register(server -> {
-            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-                onPlayerTick(player);
-            }
-        });
-
-        ServerTickEvents.END_WORLD_TICK.register(level -> {
-            if (level instanceof ServerLevel) {
-                ServerLevel serverLevel = (ServerLevel) level;
-                onLevelTick(serverLevel);
-                onLevelTickCleanup(serverLevel);
-            }
-        });
-
-        ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
-            if (entity instanceof ServerPlayer player) {
-                onPlayerLoggedOut(player);
-            } else if (entity instanceof Mob mob) {
-                onEntityJoinLevel(mob, world);
-            }
-        });
-
-        ServerEntityEvents.ENTITY_UNLOAD.register((entity, world) -> {
-            if (entity instanceof Mob mob) {
-                onEntityLeaveScentCache(mob);
-            }
-        });
-
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-            onServerStopped(server);
-        });
+    private static <K, V> Map<K, V> newInitialCache() {
+        return Caffeine.newBuilder()
+                .maximumSize(8192)
+                .expireAfterWrite(10, TimeUnit.MINUTES)
+                .<K, V>build()
+                .asMap();
     }
 
     public static void reinitializeCaches() {
@@ -84,45 +55,27 @@ public class ScentEvents {
         int mins = SoundAttractConfig.COMMON.globalCacheExpireMins.get();
 
         Map<UUID, Vec3> oldObj1 = lastScentPos;
-        lastScentPos = CacheBuilder.newBuilder().expireAfterWrite(mins, TimeUnit.MINUTES).maximumSize(max).concurrencyLevel(4).<UUID, Vec3>build().asMap();
+        lastScentPos = Caffeine.newBuilder().expireAfterWrite(mins, TimeUnit.MINUTES).maximumSize(max).<UUID, Vec3>build().asMap();
         lastScentPos.putAll(oldObj1);
 
         Map<UUID, Long> oldObj2 = lastScentTime;
-        lastScentTime = CacheBuilder.newBuilder().expireAfterWrite(mins, TimeUnit.MINUTES).maximumSize(max).concurrencyLevel(4).<UUID, Long>build().asMap();
+        lastScentTime = Caffeine.newBuilder().expireAfterWrite(mins, TimeUnit.MINUTES).maximumSize(max).<UUID, Long>build().asMap();
         lastScentTime.putAll(oldObj2);
 
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[ScentEvents] Initialized Guava internal memory caches (max {}, {} mins)", max, mins);
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[ScentEvents] Initialized Caffeine memory caches (max {}, {} mins)", max, mins);
         }
     }
 
-    public static void onPlayerTick(ServerPlayer player) {
-        onPlayerTick(player, SoundAttractConfig.COMMON.enableScentSystem.get(),
-                SoundAttractConfig.COMMON.scentCreationIntervalBlocks.get());
-    }
+    @SubscribeEvent
+    public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || event.player.level().isClientSide) return;
+        if (!SoundAttractConfig.COMMON.enableScentSystem.get()) return;
 
-    /** Runs the production player scent update with explicit enable/spacing controls for GameTests. */
-    public static void onPlayerTickForTesting(ServerPlayer player, double intervalBlocks) {
-        onPlayerTick(player, true, intervalBlocks);
-    }
+        ServerPlayer player = (ServerPlayer) event.player;
 
-    /** Deterministic weather input for producer integration GameTests. */
-    public static void onPlayerTickForTesting(ServerPlayer player, double intervalBlocks,
-                                              boolean rainingAtPosition) {
-        onPlayerTick(player, true, intervalBlocks, rainingAtPosition);
-    }
-
-    private static void onPlayerTick(ServerPlayer player, boolean enabled, double intervalBlocks) {
-        onPlayerTick(player, enabled, intervalBlocks, null);
-    }
-
-    private static void onPlayerTick(ServerPlayer player, boolean enabled, double intervalBlocks,
-                                     Boolean rainingAtPositionOverride) {
-        if (player.level().isClientSide) return;
-        if (!enabled) return;
-        
         if (player.isSpectator() || player.isCreative()) return;
-        
+
         if (SoundAttractConfig.COMMON.waterStopsScent.get() && player.isInWater()) {
             return;
         }
@@ -135,42 +88,39 @@ public class ScentEvents {
         Long lastTime = lastScentTime.put(playerId, currentTime);
 
         double distSq = currentPos.distanceToSqr(lastPos);
-        double intervalSq = intervalBlocks * intervalBlocks;
+        double interval = SoundAttractConfig.COMMON.scentCreationIntervalBlocks.get();
+        double intervalSq = interval * interval;
 
         if (distSq >= intervalSq) {
-            float durationMod = rainingAtPositionOverride == null
-                    ? ScentBiomeModifier.getDurationModifier(player.level(), player.blockPosition())
-                    : ScentBiomeModifier.getDurationModifierForTesting(
-                            player.level(), player.blockPosition(), rainingAtPositionOverride);
-            float baseStrength = 1.0f * durationMod;
-            
-            double blockFactor = com.example.soundattract.camo.CamouflageCapability.getCapability(player)
+            float durationMod = ScentBiomeModifier.getDurationModifier(player.level(), player.blockPosition());
+            float baseStrength = durationMod;
+
+
+            double blockFactor = com.example.soundattract.camo.CamouflageCapability.of(player)
                     .map(com.example.soundattract.camo.CamouflageCapability::getScentBlockFactor)
                     .orElse(0.0);
-            
+
             baseStrength *= (float) (1.0 - blockFactor);
-            baseStrength *= (float) com.example.soundattract.integration.toughasnails.ToughAsNailsStateCache
-                    .scentMultiplier(player, currentTime);
+            baseStrength *= (float) com.example.soundattract.integration.toughasnails.ToughAsNailsStateCache.scentMultiplier(player, currentTime);
 
             if (baseStrength <= 0.05f) {
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.info("[ScentEvents] Scent for player {} fully blocked by camouflage.", player.getName().getString());
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
+                    com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[ScentEvents] Scent for player {} fully blocked by camouflage.", player.getName().getString());
                 }
                 lastScentPos.put(playerId, currentPos);
                 return;
             }
 
-            ScentNode node = new ScentNode(currentPos, currentTime, baseStrength, playerId, ScentSourceType.PLAYER_WALK);
-            
-            ScentManager manager = ScentManager.getForLevel((ServerLevel) player.level());
-            if (manager != null) {
+            ScentNode node = new ScentNode(currentPos, currentTime, baseStrength, playerId, com.example.soundattract.scents.ScentSourceType.PLAYER_WALK);
+
+            ScentManager.of(player.level()).ifPresent(manager -> {
                 manager.addScentNode(node);
-            }
+            });
 
             lastScentPos.put(playerId, currentPos);
 
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[ScentEvents] Created scent node for player {} at {}. Strength: {}", 
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SCENT)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SCENT, "[ScentEvents] Created scent node for player {} at {}. Strength: {}",
                     player.getName().getString(), currentPos, baseStrength);
             }
 
@@ -180,14 +130,27 @@ public class ScentEvents {
         }
     }
 
-    public static void onLevelTick(ServerLevel level) {
-        if (level.isClientSide) return;
-        if (!SoundAttractConfig.COMMON.enableScentSystem.get()) return;
-        long currentTime = level.getGameTime();
+    @SubscribeEvent
+    public static void onWorldTick(TickEvent.LevelTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || event.level.isClientSide) return;
+        if (!SoundAttractConfig.COMMON.enableScentSystem.get()) {
+            if (event.level instanceof ServerLevel level) {
+                ScentManager.of(level).ifPresent(ScentManager::clear);
+            }
+            return;
+        }
+
+
+        if (event.level.getGameTime() % 200 == 0) {
+
+        }
+
+        ServerLevel serverLevel = (ServerLevel) event.level;
+        long currentTime = serverLevel.getGameTime();
         long maxDuration = SoundAttractConfig.COMMON.scentNodeDurationTicks.get();
         if (currentTime % 200L == 0L) {
-            ScentManager manager = ScentManager.getForLevel(level);
-            if (manager != null) manager.cleanupExpired(currentTime, maxDuration);
+            ScentManager.of(serverLevel).ifPresent(manager ->
+                    manager.cleanupExpired(currentTime, maxDuration));
         }
         boolean renderExistingParticles = SoundAttractConfig.COMMON.enableGameplayScentParticles.get()
                 && currentTime % SoundAttractConfig.COMMON.scentParticleSpawnInterval.get() == 0;
@@ -196,136 +159,175 @@ public class ScentEvents {
         if (!renderExistingParticles && !renderWindParticles) return;
 
         double baseRenderDist = SoundAttractConfig.COMMON.scentParticleRenderDistance.get();
-        double renderDistSq = baseRenderDist * baseRenderDist;
-        ScentManager manager = ScentManager.getForLevel(level);
-        if (manager == null) return;
-        net.minecraft.server.MinecraftServer server = level.getServer();
-        if (server == null) return;
-        List<ScentNode> allNodes = manager.getNodesNearPlayers(level.players(), baseRenderDist);
-        Map<UUID, Boolean> particleEnabledCache = new java.util.HashMap<>();
-        Map<UUID, org.joml.Vector3f> colorCache = new java.util.HashMap<>();
-        Map<UUID, Integer> windParticleCountByViewer = new java.util.HashMap<>();
-        Map<UUID, com.example.soundattract.config.ScentVisibilityConfig> viewerVisibilityCache = new java.util.HashMap<>();
+        final double renderDistSq = baseRenderDist * baseRenderDist;
 
-        for (ScentNode node : allNodes) {
-            boolean windNode = node.getSourceType() == ScentSourceType.PLAYER_WIND;
-            if (windNode ? !renderWindParticles : !renderExistingParticles) continue;
-            long age = currentTime - node.getTimestamp();
-            if (age > maxDuration || age < 0) continue;
-            UUID ownerUUID = node.getOwnerUUID();
-            if (ownerUUID == null) continue;
-            Boolean enabled = particleEnabledCache.computeIfAbsent(ownerUUID, id -> {
-                ServerPlayer ownerPlayer = server.getPlayerList().getPlayer(id);
-                if (ownerPlayer == null) return true;
-                com.example.soundattract.config.PlayerProfile2 profile = SoundAttractConfig.getMatchingPlayerProfile(ownerPlayer);
-                return profile == null || profile.scentEmission().map(com.example.soundattract.config.ScentEmissionConfig::showScentParticles).orElse(true);
-            });
-            if (!enabled) continue;
-            Vec3 pos = node.getPosition();
+        ScentManager.of(serverLevel).ifPresent(manager -> {
 
-            if (windNode) {
-                for (ServerPlayer viewer : level.players()) {
-                    if (viewer.position().distanceToSqr(pos) > renderDistSq) continue;
-                    int sent = windParticleCountByViewer.getOrDefault(viewer.getUUID(), 0);
-                    if (sent >= SoundAttractConfig.COMMON.windScentParticleMaxPerViewer.get()) continue;
-                    com.example.soundattract.config.ScentVisibilityConfig visibility = viewerVisibilityCache.computeIfAbsent(
-                            viewer.getUUID(), ignored -> {
-                                com.example.soundattract.config.PlayerProfile2 profile = SoundAttractConfig.getMatchingPlayerProfile(viewer);
-                                return profile == null ? com.example.soundattract.config.ScentVisibilityConfig.DEFAULT
-                                        : profile.scentVisibility().orElse(com.example.soundattract.config.ScentVisibilityConfig.DEFAULT);
-                            });
-                    if (!visibility.showWindScent()) continue;
-                    level.sendParticles(viewer, com.example.soundattract.registration.ModParticles.WIND_SCENT_WISP, false,
-                            pos.x, pos.y + 0.35, pos.z, 0, -0.055, 0.008, 0.0, 1.0);
-                    windParticleCountByViewer.put(viewer.getUUID(), sent + 1);
+            net.minecraft.server.MinecraftServer server = serverLevel.getServer();
+            if (server == null) return;
+
+            List<ScentNode> allNodes = manager.getNodesNearPlayers(serverLevel.players(), baseRenderDist);
+
+            Map<UUID, Boolean> particleEnabledCache = new java.util.HashMap<>();
+            Map<UUID, org.joml.Vector3f> colorCache = new java.util.HashMap<>();
+            Map<UUID, Vec3> windDirectionCache = new java.util.HashMap<>();
+            Map<UUID, Integer> windParticleCountByViewer = new java.util.HashMap<>();
+            Map<UUID, com.example.soundattract.config.ScentVisibilityConfig> viewerVisibilityCache = new java.util.HashMap<>();
+
+            for (ScentNode node : allNodes) {
+                boolean windNode = node.getSourceType() == ScentSourceType.PLAYER_WIND;
+                if (windNode ? !renderWindParticles : !renderExistingParticles) continue;
+
+                long age = currentTime - node.getTimestamp();
+                if (age > maxDuration || age < 0) continue;
+
+                UUID ownerUUID = node.getOwnerUUID();
+                if (ownerUUID == null) continue;
+
+                Boolean enabled = particleEnabledCache.get(ownerUUID);
+                if (enabled == null) {
+                    enabled = true;
+                    net.minecraft.server.level.ServerPlayer ownerPlayer = server.getPlayerList().getPlayer(ownerUUID);
+                    if (ownerPlayer != null) {
+                        com.example.soundattract.config.PlayerProfile2 profile = SoundAttractConfig.getMatchingPlayerProfile(ownerPlayer);
+                        if (profile != null && profile.scentEmission().isPresent()) {
+                            enabled = profile.scentEmission().get().showScentParticles();
+                        }
+                    }
+                    particleEnabledCache.put(ownerUUID, enabled);
                 }
-                continue;
-            }
+                if (!enabled) continue;
 
-            org.joml.Vector3f color = colorCache.computeIfAbsent(ownerUUID, id -> {
-                ServerPlayer ownerPlayer = server.getPlayerList().getPlayer(id);
-                return ownerPlayer == null ? ScentParticleColorManager.getColorForPlayer(id)
-                        : ScentParticleColorManager.getColorForPlayer(id, ownerPlayer);
-            });
-            float lifeRatio = 1.0f - ((float) age / maxDuration);
-            float particleScale = 0.4f + (lifeRatio * 0.6f);
-            int particleCount = lifeRatio > 0.5f ? 2 : 1;
-            net.minecraft.core.particles.DustParticleOptions dustParticle =
-                    new net.minecraft.core.particles.DustParticleOptions(color, particleScale);
-            for (ServerPlayer viewer : level.players()) {
-                if (viewer.position().distanceToSqr(pos) > renderDistSq) continue;
-                com.example.soundattract.config.ScentVisibilityConfig visibility = viewerVisibilityCache.computeIfAbsent(
-                        viewer.getUUID(), ignored -> {
-                            com.example.soundattract.config.PlayerProfile2 profile = SoundAttractConfig.getMatchingPlayerProfile(viewer);
-                            return profile == null ? com.example.soundattract.config.ScentVisibilityConfig.DEFAULT
-                                    : profile.scentVisibility().orElse(com.example.soundattract.config.ScentVisibilityConfig.DEFAULT);
-                        });
-                boolean showScent = switch (node.getSourceType()) {
-                    case PLAYER_WALK -> visibility.showPlayerWalk();
-                    case PLAYER_WIND -> visibility.showWindScent();
-                    case ARROW_PATH, ARROW_ORIGIN, MOB_PROJECTILE_PATH, MOB_PROJECTILE_ORIGIN -> visibility.showArrowScent();
-                };
-                if (showScent) {
-                    level.sendParticles(viewer, dustParticle, true, pos.x, pos.y + 0.3, pos.z,
-                            particleCount, 0.1, 0.05, 0.1, 0.0);
+                Vec3 pos = node.getPosition();
+
+                if (windNode) {
+                    ServerPlayer ownerPlayer = server.getPlayerList().getPlayer(ownerUUID);
+                    if (ownerPlayer == null) continue;
+                    Vec3 windDirection = windDirectionCache.computeIfAbsent(ownerUUID, ignored -> {
+                        return AtmosphericWindCompat.direction(serverLevel, ownerPlayer.blockPosition());
+                    });
+
+                    for (ServerPlayer nearbyPlayer : serverLevel.players()) {
+                        if (nearbyPlayer.position().distanceToSqr(pos) > renderDistSq) continue;
+                        int sentToViewer = windParticleCountByViewer.getOrDefault(nearbyPlayer.getUUID(), 0);
+                        if (sentToViewer >= SoundAttractConfig.COMMON.windScentParticleMaxPerViewer.get()) continue;
+
+                        com.example.soundattract.config.ScentVisibilityConfig visibility = viewerVisibilityCache.computeIfAbsent(
+                                nearbyPlayer.getUUID(), ignored -> {
+                                    com.example.soundattract.config.PlayerProfile2 viewerProfile = SoundAttractConfig.getMatchingPlayerProfile(nearbyPlayer);
+                                    return viewerProfile == null
+                                            ? com.example.soundattract.config.ScentVisibilityConfig.DEFAULT
+                                            : viewerProfile.scentVisibility().orElse(com.example.soundattract.config.ScentVisibilityConfig.DEFAULT);
+                                });
+                        if (!visibility.showWindScent()) continue;
+
+                        serverLevel.sendParticles(nearbyPlayer, ModParticles.WIND_SCENT_WISP.get(), false,
+                                pos.x, pos.y + 0.35, pos.z, 0,
+                                windDirection.x * 0.055, 0.008, windDirection.z * 0.055, 1.0);
+                        windParticleCountByViewer.put(nearbyPlayer.getUUID(), sentToViewer + 1);
+                    }
+                    continue;
+                }
+
+                org.joml.Vector3f color = colorCache.get(ownerUUID);
+                if (color == null) {
+                    net.minecraft.server.level.ServerPlayer ownerPlayer = server.getPlayerList().getPlayer(ownerUUID);
+                    if (ownerPlayer != null) {
+                        color = ScentParticleColorManager.getColorForPlayer(ownerUUID, ownerPlayer);
+                    } else {
+                        color = ScentParticleColorManager.getColorForPlayer(ownerUUID);
+                    }
+                    colorCache.put(ownerUUID, color);
+                }
+
+                float lifeRatio = 1.0f - ((float) age / maxDuration);
+                float particleScale = 0.4f + (lifeRatio * 0.6f);
+                int particleCount = lifeRatio > 0.5f ? 2 : 1;
+
+                net.minecraft.core.particles.DustParticleOptions dustParticle =
+                        new net.minecraft.core.particles.DustParticleOptions(color, particleScale);
+
+                for (ServerPlayer nearbyPlayer : serverLevel.players()) {
+                    if (nearbyPlayer.position().distanceToSqr(pos) <= renderDistSq) {
+                        com.example.soundattract.config.ScentVisibilityConfig vis = viewerVisibilityCache.computeIfAbsent(
+                                nearbyPlayer.getUUID(), ignored -> {
+                                    com.example.soundattract.config.PlayerProfile2 viewerProfile = SoundAttractConfig.getMatchingPlayerProfile(nearbyPlayer);
+                                    return viewerProfile == null
+                                            ? com.example.soundattract.config.ScentVisibilityConfig.DEFAULT
+                                            : viewerProfile.scentVisibility().orElse(com.example.soundattract.config.ScentVisibilityConfig.DEFAULT);
+                                });
+                        boolean showScent = switch (node.getSourceType()) {
+                            case PLAYER_WALK -> vis.showPlayerWalk();
+                            case PLAYER_WIND -> vis.showWindScent();
+                            case ARROW_PATH, ARROW_ORIGIN, MOB_PROJECTILE_PATH, MOB_PROJECTILE_ORIGIN -> vis.showArrowScent();
+                        };
+                        if (!showScent) continue;
+                        serverLevel.sendParticles(nearbyPlayer, dustParticle, true,
+                                pos.x, pos.y + 0.3, pos.z,
+                                particleCount, 0.1, 0.05, 0.1, 0.0);
+                    }
                 }
             }
-        }
+        });
+
     }
 
-    public static void onPlayerLoggedOut(ServerPlayer player) {
-        UUID playerId = player.getUUID();
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(com.example.soundattract.platform.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) {
+        UUID playerId = event.getEntity().getUUID();
         lastScentPos.remove(playerId);
         lastScentTime.remove(playerId);
     }
 
-    public static void onEntityJoinLevel(Mob mob, Level level) {
-        if (level.isClientSide) return;
+    @SubscribeEvent
+    public static void onEntityJoinLevel(com.example.soundattract.platform.event.entity.EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide) return;
         if (!SoundAttractConfig.COMMON.enableScentSystem.get()) return;
-        
-        if (mob instanceof PathfinderMob pathfinderMob) {
-            String id = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
+
+        if (event.getEntity() instanceof net.minecraft.world.entity.PathfinderMob mob) {
+            String id = com.example.soundattract.platform.registries.ForgeRegistries.ENTITY_TYPES.getKey(mob.getType()).toString();
             java.util.List<? extends String> whitelist = SoundAttractConfig.COMMON.scentEligibleMobs.get();
-            
+
             if (whitelist.contains(id)) {
+
                 if (SoundAttractConfig.COMMON.enableSmartBrainLibIntegration.get()) {
-                    if (com.example.soundattract.integration.smartbrainlib.SmartBrainLibCompat.tryAttachSoundAttractBrain(pathfinderMob)) {
+                    if (com.example.soundattract.integration.smartbrainlib.SmartBrainLibCompat.tryAttachSoundAttractBrain(mob)) {
                         return;
                     }
                 }
-                
-                MobAccessor accessor = (MobAccessor) mob;
-                accessor.getGoalSelector().addGoal(5, new FollowScentGoal(pathfinderMob));
+
+                mob.goalSelector.addGoal(5, new com.example.soundattract.ai.FollowScentGoal(mob));
             }
         }
     }
 
-    public static void onLevelTickCleanup(ServerLevel level) {
+    @SubscribeEvent
+    public static void onServerTickScentCacheCleanup(TickEvent.LevelTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        if (!(event.level instanceof ServerLevel level)) return;
         if (SoundAttractConfig.COMMON == null) return;
         long now = level.getGameTime();
         if (now % 200L != 0L) return;
         com.example.soundattract.util.ScentQueryCache.cleanup(
-            level.dimension().location(),
             now,
             SoundAttractConfig.COMMON.scentQueryCacheTtlTicks.get(),
             SoundAttractConfig.COMMON.scentQueryCacheMaxEntries.get()
         );
     }
 
-    public static void onEntityLeaveScentCache(Mob mob) {
-        com.example.soundattract.util.ScentQueryCache.invalidate(mob.getUUID(), mob.level().dimension().location());
+    @SubscribeEvent
+    public static void onEntityLeaveScentCache(com.example.soundattract.platform.event.entity.EntityLeaveLevelEvent event) {
+        if (event.getEntity() instanceof net.minecraft.world.entity.Mob m) {
+            com.example.soundattract.util.ScentQueryCache.invalidate(m.getUUID());
+        }
     }
 
-    public static void onLevelUnload(ServerLevel level) {
-        ScentManager manager = ScentManager.getForLevel(level);
-        if (manager != null) manager.clear();
-    }
-
-    public static void onServerStopped(MinecraftServer server) {
+    @SubscribeEvent
+    public static void onServerStoppedScentCache(com.example.soundattract.platform.event.server.ServerStoppedEvent event) {
         lastScentPos.clear();
         lastScentTime.clear();
         com.example.soundattract.util.ScentQueryCache.clear();
         com.example.soundattract.scents.GlobalScentRateLimiter.clear();
-        ScentParticleColorManager.clearCache();
+        com.example.soundattract.scents.ScentParticleColorManager.clearCache();
     }
 }

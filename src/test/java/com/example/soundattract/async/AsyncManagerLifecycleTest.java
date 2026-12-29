@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 class AsyncManagerLifecycleTest {
     @Test
     void mainThreadCallFailsPromptlyWithoutAnActiveServer() {
-        AsyncManager.onServerStopped();
+        AsyncManager.onServerStopped(null);
 
         var future = AsyncManager.callOnMain(() -> "unreachable");
 

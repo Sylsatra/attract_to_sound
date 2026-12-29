@@ -1,7 +1,5 @@
 package com.example.soundattract.client;
 
-import com.example.soundattract.SoundAttractClient;
-import com.example.soundattract.config.DebugLoggingConfig;
 import com.example.soundattract.network.AwarenessSnapshotMessage;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -19,8 +17,6 @@ public final class AwarenessClientState {
     private static int scent;
     private static boolean windshielded;
     private static long lastUpdate;
-    private static long lastAlertDiagnosticAt;
-    private static Set<Integer> lastDetectedSnapshotEntityIds = Set.of();
 
 
 
@@ -44,7 +40,7 @@ public final class AwarenessClientState {
         applyAt(message, System.currentTimeMillis());
     }
 
-    static synchronized void applyAt(AwarenessSnapshotMessage message, long now) {
+    public static synchronized void applyAt(AwarenessSnapshotMessage message, long now) {
         if (message == null || message.alerts() == null) return;
         visibility = message.visibility();
         noise = message.noise();
@@ -52,48 +48,19 @@ public final class AwarenessClientState {
         windshielded = message.windshielded();
         lastUpdate = now;
         Set<UUID> received = new HashSet<>();
-        Set<Integer> detectedEntityIds = new HashSet<>();
         for (AwarenessSnapshotMessage.Alert alert : message.alerts()) {
             if (alert == null || alert.mobId() == null) continue;
             received.add(alert.mobId());
-            if (alert.type() == 2) {
-                detectedEntityIds.add(alert.entityId());
-            }
             MobAlert previous = ALERTS.getIfPresent(alert.mobId());
-            boolean sameAnimation = previous != null && previous.type() == alert.type()
+            boolean sameEvent = previous != null && previous.type() == alert.type()
                     && previous.triggerId() == alert.triggerId();
-            long startedAt = sameAnimation ? previous.startedAt() : lastUpdate;
-            ALERTS.put(alert.mobId(), new MobAlert(alert.entityId(), alert.type(), alert.color(), alert.progress(), startedAt, lastUpdate, alert.triggerId()));
+            long startedAt = sameEvent ? previous.startedAt() : lastUpdate;
+            ALERTS.put(alert.mobId(), new MobAlert(alert.entityId(), alert.type(), alert.color(), alert.progress(),
+                    startedAt, lastUpdate, alert.triggerId()));
         }
         ALERTS.asMap().entrySet().removeIf(entry -> !received.contains(entry.getKey())
-                && !shouldRetainMissingAlert(entry.getValue().lastSeenAt(), lastUpdate));
+                && now - entry.getValue().lastSeenAt() > MISSING_ALERT_GRACE_MS);
         refreshAlertSnapshot();
-        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)
-                && !lastDetectedSnapshotEntityIds.equals(detectedEntityIds)) {
-            lastDetectedSnapshotEntityIds = Set.copyOf(detectedEntityIds);
-            String detectedEntities = detectedEntityIds.stream().sorted()
-                    .map(String::valueOf)
-                    .collect(java.util.stream.Collectors.joining(","));
-            SoundAttractClient.LOGGER.info(
-                    "[MobAlertDebug] Detected snapshot changed: count={}, entityIds={}, retainedClientAlerts={}",
-                    detectedEntityIds.size(), detectedEntities, ALERTS.asMap().size());
-        }
-        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)
-                && now - lastAlertDiagnosticAt >= 2500L) {
-            lastAlertDiagnosticAt = now;
-            long detectedCount = message.alerts().stream().filter(alert -> alert != null && alert.type() == 2).count();
-            String detectedEntities = message.alerts().stream()
-                    .filter(alert -> alert != null && alert.type() == 2)
-                    .map(alert -> Integer.toString(alert.entityId()))
-                    .collect(java.util.stream.Collectors.joining(","));
-            SoundAttractClient.LOGGER.info(
-                    "[MobAlertDebug] Snapshot received: total={}, detected={}, detectedEntityIds={}, retainedClientAlerts={}",
-                    message.alerts().size(), detectedCount, detectedEntities, ALERTS.asMap().size());
-        }
-    }
-
-    static boolean shouldRetainMissingAlert(long lastSeenAt, long now) {
-        return now - lastSeenAt <= MISSING_ALERT_GRACE_MS;
     }
 
     public static synchronized float visibility() {
@@ -118,8 +85,6 @@ public final class AwarenessClientState {
         scent = 0;
         windshielded = false;
         lastUpdate = 0L;
-        lastAlertDiagnosticAt = 0L;
-        lastDetectedSnapshotEntityIds = Set.of();
         ALERTS.invalidateAll();
         alertSnapshot = Set.of();
     }
@@ -130,11 +95,8 @@ public final class AwarenessClientState {
 
     public static synchronized Set<Map.Entry<UUID, MobAlert>> alerts() {
         ALERTS.cleanUp();
-
-
-        if (alertSnapshot.size() != ALERTS.asMap().size()) {
-            refreshAlertSnapshot();
-        }
+        // The cache reports removals from another thread, which may not have run yet.
+        if (alertSnapshot.size() != ALERTS.asMap().size()) refreshAlertSnapshot();
         return alertSnapshot;
     }
 

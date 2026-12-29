@@ -33,8 +33,8 @@ class AwarenessSnapshotStabilityTest {
         AwarenessClientState.MobAlert retained = AwarenessClientState.alert(mobId);
         assertNotNull(retained, "An alert should survive a single full-snapshot scan gap");
         assertEquals(originalStartedAt, retained.startedAt(), "A brief gap must not restart the animation");
-        assertTrue(AwarenessClientState.shouldRetainMissingAlert(retained.lastSeenAt(), retained.lastSeenAt() + 750L));
-        assertFalse(AwarenessClientState.shouldRetainMissingAlert(retained.lastSeenAt(), retained.lastSeenAt() + 751L));
+        AwarenessClientState.applyAt(snapshot(), retained.lastSeenAt() + 750L);
+        assertNotNull(AwarenessClientState.alert(mobId), "The marker stays for 750 ms");
 
         AwarenessClientState.applyAt(snapshot(), retained.lastSeenAt() + 751L);
         assertNull(AwarenessClientState.alert(mobId), "A sustained missing alert should eventually be removed");

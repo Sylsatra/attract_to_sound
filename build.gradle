@@ -41,6 +41,10 @@ repositories {
     maven { url = "https://maven.maxhenkel.de/repository/public" }
 }
 
+configurations {
+	createJar
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
@@ -90,12 +94,23 @@ dependencies {
 	include implementation('com.github.ben-manes.caffeine:caffeine:3.1.8')
 	modCompileOnly files('libs/TACZ-Refabricated-1.20.1-0.5.1-forge1.1.7-hotfix2.jar')
 
+	// Create: mobs cling to its trains and minecart contraptions.
+	modCompileOnly "maven.modrinth:Xbc0uyRg:HAqwA6X1" // Create Fabric 6.0.8.1
+	// Its entities implement interfaces of the libraries inside its jar.
+	createJar("maven.modrinth:Xbc0uyRg:HAqwA6X1") { transitive = false }
+	compileOnly(zipTree(provider { configurations.createJar.singleFile }).matching { include 'META-INF/jars/*.jar' })
+
 	// Cardinal Components API for capability translation
 	include(modImplementation("dev.onyxstudios.cardinal-components-api:cardinal-components-base:${project.cca_version}"))
 	include(modImplementation("dev.onyxstudios.cardinal-components-api:cardinal-components-entity:${project.cca_version}"))
 	include(modImplementation("dev.onyxstudios.cardinal-components-api:cardinal-components-world:${project.cca_version}"))
 	testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
-	testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+	testImplementation 'org.junit.platform:junit-platform-launcher:1.10.2'
+}
+
+def gameTestRunId = providers.gradleProperty('gameTestRunId').orNull
+if (gameTestRunId != null && !(gameTestRunId ==~ /[A-Za-z0-9_-]+/)) {
+	throw new GradleException('gameTestRunId must contain only letters, digits, underscores and hyphens')
 }
 
 fabricApi {
@@ -105,6 +120,13 @@ fabricApi {
 		enableGameTests = true
 		enableClientGameTests = true
 		eula = true
+		clearRunDirectory = gameTestRunId == null
+	}
+}
+
+if (gameTestRunId != null) {
+	loom.runs.named('gameTest') {
+		runDir "build/run/gameTest-${gameTestRunId}"
 	}
 }
 
@@ -137,6 +159,22 @@ tasks.named('runTextureProbe').configure {
 	}
 }
 
+def gameTestJar = tasks.register('gameTestJar', Jar) {
+	archiveClassifier = 'gametest-dev'
+	from sourceSets.gametest.output
+}
+
+tasks.register('remapGameTestJar', net.fabricmc.loom.task.RemapJarTask) {
+	inputFile.set(gameTestJar.flatMap { it.archiveFile })
+	archiveClassifier = 'gametest'
+	addNestedDependencies = false
+	classpath.from(sourceSets.gametest.compileClasspath)
+}
+
+tasks.named('runGameTest').configure {
+	if (project.hasProperty('gameTestGroup')) systemProperty 'soundattract.gameTestGroup', project.property('gameTestGroup')
+}
+
 tasks.named('processGametestResources', ProcessResources).configure {
 	def includeSmartBrainLibTests = !project.hasProperty('excludeSmartBrainLibRuntime')
 	def includeSpoiledTests = !project.hasProperty('excludeSpoiledRuntime')
@@ -148,15 +186,29 @@ tasks.named('processGametestResources', ProcessResources).configure {
 	if (!overheadOnly) {
 		testEntrypoints.addAll([
 			'com.example.soundattract.gametest.SoundAttractGameTests',
-			'com.example.soundattract.event.AwarenessServerGameTests',
 			'com.example.soundattract.tracking.SoundTrackerGameTests',
 			'com.example.soundattract.ai.MobGroupGameTests',
 			'com.example.soundattract.scents.ScentBiomeGameTests',
 			'com.example.soundattract.raid.RaidReinforcementGameTests',
-			'com.example.soundattract.raid.RaidDimensionGameTests'
+			'com.example.soundattract.raid.RaidDimensionGameTests',
+			'com.example.soundattract.platform.PlatformEventGameTests'
 		])
 		if (includeSmartBrainLibTests) testEntrypoints.add('com.example.soundattract.gametest.SmartBrainLibGameTests')
 		if (includeSpoiledTests) testEntrypoints.add('com.example.soundattract.integration.spoiled.SpoiledScentGameTests')
+	}
+	// The tests shared with the Forge version run one group at a time: -PgameTestGroup=soundattract_pile
+	def gameTestGroup = project.findProperty('gameTestGroup')
+	inputs.property('gameTestGroup', gameTestGroup ?: '')
+	if (gameTestGroup) testEntrypoints = ['com.example.soundattract.testing.SharedGameTests']
+	def sharedTestRoot = file('src/gametest/java')
+	inputs.dir(sharedTestRoot)
+	def sharedTestList = new File(destinationDir, 'shared-game-tests.txt')
+	doLast {
+		sharedTestList.text = sharedTestRoot.absoluteFile.toPath().with { root ->
+			fileTree(sharedTestRoot).matching { include '**/*.java' }.files
+				.findAll { it.text =~ /(?m)^@GameTestHolder/ }
+				.collect { root.relativize(it.toPath()).toString().replace('\\', '/').replace('.java', '').replace('/', '.') }.sort().join('\n')
+		}
 	}
 	filesMatching('fabric.mod.json') {
 		expand 'gameTestEntrypoints': testEntrypoints.collect { '"' + it + '"' }.join(',\n      ')

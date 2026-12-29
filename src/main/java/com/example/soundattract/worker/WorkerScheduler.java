@@ -1,6 +1,8 @@
 package com.example.soundattract.worker;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.async.AsyncManager;
 import com.example.soundattract.async.AsyncManager.Priority;
 import com.example.soundattract.config.SoundAttractConfig;
@@ -28,22 +30,13 @@ public final class WorkerScheduler {
         List<MobSnapshot> snapshot = mobs == null
                 ? Collections.emptyList()
                 : Collections.unmodifiableList(new ArrayList<>(mobs));
-        long computedDeadline = System.currentTimeMillis() + 10L;
-        try {
-            Integer budget = SoundAttractConfig.COMMON.workerTaskBudgetMs.get();
-            if (budget != null) {
-                long cfgBudget = budget.longValue();
-                computedDeadline = System.currentTimeMillis() + Math.max(5L, cfgBudget);
-            }
-        } catch (Throwable ignored) {}
-        final long deadlineMs = computedDeadline;
         return AsyncManager.submit("soundattract_group_compute", () -> {
             try {
-                GroupComputeResult result = computeGroups(snapshot, cfg, deadlineMs, dimension);
+                GroupComputeResult result = computeGroups(snapshot, cfg, Long.MAX_VALUE, dimension);
                 if (result != null) GROUP_RESULTS.offer(result);
             } catch (Throwable t) {
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.error("[WorkerScheduler] Group compute failed", t);
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.WORKERS)) {
+                    SoundAttractMod.LOGGER.error("[WorkerScheduler] Group compute failed", t);
                 }
             }
         }, Priority.LOW, true);
@@ -69,10 +62,13 @@ public final class WorkerScheduler {
         final long deadlineMs = computedDeadline;
         return AsyncManager.submit("soundattract_sound_score", () -> {
             try {
-                computeSoundScores(snapshot, deadlineMs);
+                List<SoundScoreResult> results = computeSoundScores(snapshot, deadlineMs);
+                for (SoundScoreResult result : results) {
+                    SOUND_RESULTS.offer(result);
+                }
             } catch (Throwable t) {
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.error("[WorkerScheduler] Sound scoring failed", t);
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.WORKERS)) {
+                    SoundAttractMod.LOGGER.error("[WorkerScheduler] Sound scoring failed", t);
                 }
             }
         }, Priority.LOW, true);
@@ -93,15 +89,19 @@ public final class WorkerScheduler {
         return WorkerComputations.computeGroups(mobs, cfg, deadlineMs, dimension);
     }
 
-    private static void computeSoundScores(List<SoundScoreRequest> batch, long deadlineMs) {
-        List<SoundScoreResult> results = WorkerComputations.computeSoundScores(batch, deadlineMs);
-        if (results.isEmpty()) return;
-        for (SoundScoreResult r : results) {
-            SOUND_RESULTS.offer(r);
-        }
+    private static List<SoundScoreResult> computeSoundScores(List<SoundScoreRequest> batch, long deadlineMs) {
+        return WorkerComputations.computeSoundScores(batch, deadlineMs);
     }
 
-    public record MobSnapshot(UUID uuid, double x, double y, double z, double health, boolean alive) {}
+    public record MobSnapshot(UUID uuid, double x, double y, double z, double health, boolean alive, boolean preferredLeader, boolean flying) {
+        public MobSnapshot(UUID uuid, double x, double y, double z, double health, boolean alive, boolean preferredLeader) {
+            this(uuid, x, y, z, health, alive, preferredLeader, false);
+        }
+
+        public MobSnapshot(UUID uuid, double x, double y, double z, double health, boolean alive) {
+            this(uuid, x, y, z, health, alive, false, false);
+        }
+    }
 
     public record ConfigSnapshot(double leaderGroupRadius,
                                  int maxLeaders,
@@ -138,12 +138,13 @@ public final class WorkerScheduler {
         public final UUID mobUuid;
         public final double mobX, mobY, mobZ;
         public final long gameTime;
-        public final String currentTargetSoundId; 
+        public final String currentTargetSoundId;
         public final String dimensionKey;
         public final List<SoundCandidate> candidates;
         public final double switchRatio;
         public final double noveltyBonus;
         public final int noveltyTicks;
+        public final long soundRevision;
 
         public SoundScoreRequest(UUID mobUuid, double mobX, double mobY, double mobZ,
                                  long gameTime, String currentTargetSoundId,
@@ -157,6 +158,14 @@ public final class WorkerScheduler {
                                  long gameTime, String currentTargetSoundId, String dimensionKey,
                                  List<SoundCandidate> candidates,
                                  double switchRatio, double noveltyBonus, int noveltyTicks) {
+            this(mobUuid, mobX, mobY, mobZ, gameTime, currentTargetSoundId, dimensionKey,
+                    candidates, switchRatio, noveltyBonus, noveltyTicks, -1L);
+        }
+
+        public SoundScoreRequest(UUID mobUuid, double mobX, double mobY, double mobZ,
+                                 long gameTime, String currentTargetSoundId, String dimensionKey,
+                                 List<SoundCandidate> candidates, double switchRatio,
+                                 double noveltyBonus, int noveltyTicks, long soundRevision) {
             this.mobUuid = mobUuid;
             this.mobX = mobX; this.mobY = mobY; this.mobZ = mobZ;
             this.gameTime = gameTime;
@@ -168,16 +177,17 @@ public final class WorkerScheduler {
             this.switchRatio = switchRatio;
             this.noveltyBonus = noveltyBonus;
             this.noveltyTicks = noveltyTicks;
+            this.soundRevision = soundRevision;
         }
     }
 
     public static final class SoundCandidate {
         public final String soundId;
         public final double x, y, z;
-        public final long gameTime; 
-        public final double range;  
-        public final double weight; 
-        public final double mufflingFactor; 
+        public final long gameTime;
+        public final double range;
+        public final double weight;
+        public final double mufflingFactor;
 
         public SoundCandidate(String soundId, double x, double y, double z, long gameTime,
                               double range, double weight, double mufflingFactor) {
@@ -190,9 +200,14 @@ public final class WorkerScheduler {
         }
     }
 
-    public record SoundScoreResult(UUID mobUuid, String soundId, double score, String dimensionKey) {
+    public record SoundScoreResult(UUID mobUuid, String soundId, double score, String dimensionKey,
+                                   long soundRevision) {
+        public SoundScoreResult(UUID mobUuid, String soundId, double score, String dimensionKey) {
+            this(mobUuid, soundId, score, dimensionKey, -1L);
+        }
+
         public SoundScoreResult(UUID mobUuid, String soundId, double score) {
-            this(mobUuid, soundId, score, null);
+            this(mobUuid, soundId, score, null, -1L);
         }
     }
 }

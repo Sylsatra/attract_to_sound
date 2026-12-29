@@ -124,8 +124,7 @@ public final class SmartBrainLibGameTests {
         sblBrainMob.setPersistenceRequired();
         // Isolate SBL behavior from vanilla zombie target goals, which can lock
         // onto the GameTest server's mock player and suppress sound sensing.
-        ((com.example.soundattract.mixin.MobAccessor) (Object) sblBrainMob)
-                .getTargetSelector().removeAllGoals(goal -> true);
+        sblBrainMob.targetSelector.removeAllGoals(goal -> true);
         Object smartBrain;
         try {
             Class<?> smartBrainType = Class.forName("net.tslat.smartbrainlib.api.core.SmartBrain");
@@ -166,10 +165,9 @@ public final class SmartBrainLibGameTests {
 
             // The production entity-load callback has run. Remove vanilla goal
             // selector work now so it cannot overwrite the SBL memory targets.
-            com.example.soundattract.mixin.MobAccessor mobAccessor =
-                    (com.example.soundattract.mixin.MobAccessor) (Object) sblBrainMob;
-            mobAccessor.getGoalSelector().removeAllGoals(goal -> true);
-            mobAccessor.getTargetSelector().removeAllGoals(goal -> true);
+            var mobAccessor = sblBrainMob;
+            mobAccessor.goalSelector.removeAllGoals(goal -> true);
+            mobAccessor.targetSelector.removeAllGoals(goal -> true);
 
             // Adding an eligible mob to the real GameTest level invokes the same
             // ServerEntityEvents.ENTITY_LOAD callback used for production entities.

@@ -1,67 +1,63 @@
 package com.example.soundattract.camo;
 
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.event.StealthDetectionEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import net.fabricmc.fabric.api.event.player.UseItemCallback;
-import net.fabricmc.fabric.api.event.player.UseEntityCallback;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.InteractionResult;
-import net.minecraft.world.InteractionResultHolder;
-import net.minecraft.world.entity.LivingEntity;
+import com.example.soundattract.platform.event.entity.player.PlayerEvent;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.LivingEntity;
+import com.example.soundattract.platform.event.TickEvent;
+import com.example.soundattract.platform.event.entity.living.LivingDamageEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.Mod;
 
+@Mod.EventBusSubscriber(modid = SoundAttractMod.MOD_ID)
 public class CamoEvents {
 
-    public static void register() {
-        ServerTickEvents.END_SERVER_TICK.register(server -> {
-            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-                CamouflageCapability.getCapability(player).ifPresent(camo -> {
-                    StealthDetectionEvents.StealthPerfTier tier = StealthDetectionEvents.getPerfTier(player.level());
-                    camo.tickDegradation(player, player.level(), tier);
-                });
-            }
-        });
+    @SubscribeEvent
+    public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || event.player.level().isClientSide) return;
 
-        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
-            if (entity instanceof LivingEntity) {
-                LivingEntity living = (LivingEntity) entity;
-                CamouflageCapability.getCapability(living).ifPresent(camo -> {
-                    camo.onDamage(living, amount);
-                });
-            }
-            return true;
-        });
+        Player player = event.player;
+        CamouflageCapability.of(player).ifPresent(camo -> {
 
-        ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
-            if (entity instanceof ServerPlayer player) {
-                CamouflageCapability.getCapability(player).ifPresent(camo -> {
-                    camo.sync(player);
-                });
-            } else if (entity instanceof LivingEntity living) {
-                CamouflageCapability.getCapability(living).ifPresent(camo -> {
-                    camo.sync(living);
-                });
-            }
+            StealthDetectionEvents.StealthPerfTier tier = StealthDetectionEvents.getPerfTier(player.level());
+            camo.tickDegradation(player, player.level(), tier);
         });
+    }
 
-        UseItemCallback.EVENT.register((player, world, hand) -> {
-            ItemStack stack = player.getItemInHand(hand);
-            if (CamoApplyHandler.onRightClickItem(player, stack)) {
-                return InteractionResultHolder.success(stack);
-            }
-            return InteractionResultHolder.pass(stack);
-        });
+    @SubscribeEvent
+    public static void onLivingDamage(LivingDamageEvent event) {
+        if (!event.getEntity().level().isClientSide) {
+            CamouflageCapability.of(event.getEntity()).ifPresent(camo -> {
+                camo.onDamage(event.getEntity(), event.getAmount());
+            });
+        }
+    }
 
-        UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
-            ItemStack stack = player.getItemInHand(hand);
-            if (entity instanceof LivingEntity living && CamoApplyHandler.onEntityInteract(player, living, stack)) {
-                return InteractionResult.sidedSuccess(world.isClientSide);
-            }
-            return InteractionResult.PASS;
-        });
+    /** Leaving the End makes a new player object; camouflage is only lost on death. */
+    @SubscribeEvent
+    public static void onPlayerClone(PlayerEvent.Clone event) {
+        if (event.isWasDeath()) return;
+        Player original = event.getOriginal();
+        CamouflageCapability.of(original).ifPresent(old ->
+                CamouflageCapability.of(event.getEntity()).ifPresent(camo -> camo.setLayers(old.getLayers())));
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!event.getEntity().level().isClientSide) {
+            CamouflageCapability.of(event.getEntity()).ifPresent(camo -> {
+                camo.sync(event.getEntity());
+            });
+        }
+    }
+
+    @SubscribeEvent
+    public static void onStartTracking(PlayerEvent.StartTracking event) {
+        if (!event.getEntity().level().isClientSide) {
+            CamouflageCapability.of(event.getTarget()).ifPresent(camo -> {
+                camo.sync(event.getTarget() instanceof LivingEntity le ? le : null);
+            });
+        }
     }
 }

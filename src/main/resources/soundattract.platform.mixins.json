@@ -1,0 +1,38 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.example.soundattract.mixin.platform",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "soundattract.refmap.json",
+  "mixins": [
+    "BreakDoorMixin",
+    "DragonBreakMixin",
+    "EntityJoinMixin",
+    "EntityMountMixin",
+    "ExplosionMixin",
+    "LivingEntityEventsMixin",
+    "MobTargetMixin",
+    "MoveToBlockGoalAccessor",
+    "PistonMixin",
+    "PlayerEventsMixin",
+    "PlayerListMixin",
+    "ProjectileImpactMixin",
+    "ReloadListenersMixin",
+    "RemoveBlockMixin",
+    "ServerEntityTrackingMixin",
+    "ServerLevelEventsMixin",
+    "ServerPlayerDeathMixin",
+    "StartAttackingMixin",
+    "WitherBreakMixin"
+  ],
+  "client": [
+    "AddLayersMixin",
+    "ClientLevelEventsMixin",
+    "LivingRenderMixin",
+    "MinecraftLevelMixin",
+    "SoundEngineMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import com.example.soundattract.tracking.SoundTracker;
 import com.example.soundattract.config.SoundAttractConfig;
+import com.example.soundattract.integration.enhancedai.EnhancedAICompat;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -36,14 +37,6 @@ public class TeleportToSoundGoal extends Goal {
     private int unreachableTime;
     private int cooldown;
     private int teleportTick;
-    private boolean mobWasNoGravity;
-    private boolean mobWasInvisible;
-    private boolean targetWasNoGravity;
-    private boolean targetWasInvisible;
-    private boolean mobSpeedFreezeApplied;
-    private boolean targetSpeedFreezeApplied;
-    private boolean mobHidden;
-    private boolean targetHidden;
 
     private SoundTracker.SoundRecord targetSound;
 
@@ -61,12 +54,10 @@ public class TeleportToSoundGoal extends Goal {
 
         String teleporterTagStr = SoundAttractConfig.COMMON.teleportCanTeleportTag.get();
         if (teleporterTagStr == null || teleporterTagStr.isBlank()) return false;
-        ResourceLocation teleporterTagLoc = ResourceLocation.tryParse(teleporterTagStr);
-        if (teleporterTagLoc == null) return false;
-        TagKey<EntityType<?>> teleporterTag = TagKey.create(Registries.ENTITY_TYPE, teleporterTagLoc);
+        TagKey<EntityType<?>> teleporterTag = TagKey.create(Registries.ENTITY_TYPE, new ResourceLocation(teleporterTagStr));
         if (!this.mob.getType().is(teleporterTag)) return false;
 
-        double chance = SoundAttractConfig.COMMON.teleportChance.get();
+        double chance = EnhancedAICompat.getTeleportToTargetChance(this.mob.level());
         if (this.mob.getRandom().nextDouble() >= chance) return false;
 
         this.targetSound = SoundTracker.findNearestSound(this.mob, this.mob.level(), this.mob.blockPosition(), this.mob.getEyePosition());
@@ -74,9 +65,7 @@ public class TeleportToSoundGoal extends Goal {
 
         String targetTagStr = SoundAttractConfig.COMMON.teleportCanBeTeleportedTag.get();
         if (targetTagStr == null || targetTagStr.isBlank()) return false;
-        ResourceLocation targetTagLoc = ResourceLocation.tryParse(targetTagStr);
-        if (targetTagLoc == null) return false;
-        TagKey<EntityType<?>> targetTag = TagKey.create(Registries.ENTITY_TYPE, targetTagLoc);
+        TagKey<EntityType<?>> targetTag = TagKey.create(Registries.ENTITY_TYPE, new ResourceLocation(targetTagStr));
         this.targetingConditions.range(this.getFollowDistance());
         this.toTeleport = this.mob.level().getNearestEntity(
             this.mob.level().getEntitiesOfClass(Mob.class,
@@ -101,13 +90,15 @@ public class TeleportToSoundGoal extends Goal {
     public void start() {
         this.mob.getLookControl().setLookAt(this.toTeleport);
         this.mob.getNavigation().stop();
-        this.mob.getNavigation().moveTo(this.toTeleport, 1.5f);
+        if (com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                this.mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) {
+            this.mob.getNavigation().moveTo(this.toTeleport, 1.5f);
+        }
         this.toTeleport.getNavigation().stop();
     }
 
     @Override
     public void stop() {
-        restoreHiddenEntities(false);
         this.toTeleport = null;
         this.unreachableTime = 0;
         this.targetSound = null;
@@ -129,44 +120,34 @@ public class TeleportToSoundGoal extends Goal {
             this.mob.getLookControl().setLookAt(this.toTeleport);
             this.toTeleport.getNavigation().stop();
             if (this.mob.getNavigation().isDone())
-                this.mob.getNavigation().moveTo(this.toTeleport, 1.5f);
+                if (com.example.soundattract.pathfinding.PathTaskScheduler.tryConsumePathAttempt(
+                        this.mob.level(), com.example.soundattract.pathfinding.PathTaskScheduler.Priority.OPTIONAL)) {
+                    this.mob.getNavigation().moveTo(this.toTeleport, 1.5f);
+                }
             if (this.mob.distanceToSqr(this.toTeleport) <= 4f) {
-                hide(this.mob, true);
-                hide(this.toTeleport, false);
+                hide(this.mob);
+                hide(this.toTeleport);
                 this.teleportTick = this.adjustedTickDelay(30);
             }
         }
         else {
             if (--this.teleportTick <= 0) {
-                restoreMob(true);
-                try {
-                    teleportSafely(this.toTeleport, soundPos.getX() + 0.5, soundPos.getY(), soundPos.getZ() + 0.5);
-                } finally {
-                    restoreTarget(true);
-                }
-                this.cooldown = this.adjustedTickDelay(SoundAttractConfig.COMMON.teleportCooldownTicks.get());
+                show(this.mob);
+                teleportSafely(this.toTeleport, soundPos.getX() + 0.5, soundPos.getY(), soundPos.getZ() + 0.5);
+                show(this.toTeleport);
+                this.cooldown = this.adjustedTickDelay(EnhancedAICompat.getTeleportCooldownTicks());
                 this.stop();
                 return;
             }
         }
         if (++this.unreachableTime > this.adjustedTickDelay(120)) {
-            this.cooldown = this.adjustedTickDelay(SoundAttractConfig.COMMON.teleportCooldownTicks.get());
+            this.cooldown = this.adjustedTickDelay(EnhancedAICompat.getTeleportCooldownTicks());
             this.stop();
         }
     }
 
-    private void hide(LivingEntity entity, boolean isMob) {
-        if (isMob) {
-            mobHidden = true;
-            mobWasNoGravity = entity.isNoGravity();
-            mobWasInvisible = entity.isInvisible();
-            mobSpeedFreezeApplied = applySpeedFreeze(entity);
-        } else {
-            targetHidden = true;
-            targetWasNoGravity = entity.isNoGravity();
-            targetWasInvisible = entity.isInvisible();
-            targetSpeedFreezeApplied = applySpeedFreeze(entity);
-        }
+    private void hide(LivingEntity entity) {
+        applySpeedFreeze(entity);
         if (entity.level() instanceof ServerLevel serverLevel) {
             serverLevel.sendParticles(ParticleTypes.PORTAL, entity.getX(), entity.getEyeY(), entity.getZ(), 200, 0.5, 0.5, 0.5, 0.5);
         }
@@ -175,44 +156,18 @@ public class TeleportToSoundGoal extends Goal {
         entity.setInvisible(true);
     }
 
-    private void restoreHiddenEntities(boolean playSound) {
-        restoreMob(playSound);
-        restoreTarget(playSound);
+    private void show(LivingEntity entity) {
+        removeSpeedFreeze(entity);
+        entity.setNoGravity(false);
+        entity.setInvisible(false);
+        entity.playSound(SoundEvents.ENDERMAN_TELEPORT, 1f, 2f);
     }
 
-    private void restoreMob(boolean playSound) {
-        if (mobHidden) restoreEntity(this.mob, mobWasNoGravity, mobWasInvisible, mobSpeedFreezeApplied, playSound);
-        mobSpeedFreezeApplied = false;
-        mobWasNoGravity = false;
-        mobWasInvisible = false;
-        mobHidden = false;
-    }
-
-    private void restoreTarget(boolean playSound) {
-        if (toTeleport != null && targetHidden) {
-            restoreEntity(this.toTeleport, targetWasNoGravity, targetWasInvisible, targetSpeedFreezeApplied, playSound);
-        }
-        targetSpeedFreezeApplied = false;
-        targetWasNoGravity = false;
-        targetWasInvisible = false;
-        targetHidden = false;
-    }
-
-    private void restoreEntity(LivingEntity entity, boolean wasNoGravity, boolean wasInvisible,
-                               boolean removeFreeze, boolean playSound) {
-        if (removeFreeze) removeSpeedFreeze(entity);
-        entity.setNoGravity(wasNoGravity);
-        entity.setInvisible(wasInvisible);
-        if (playSound) entity.playSound(SoundEvents.ENDERMAN_TELEPORT, 1f, 2f);
-    }
-
-    private boolean applySpeedFreeze(LivingEntity entity) {
+    private void applySpeedFreeze(LivingEntity entity) {
         AttributeInstance inst = entity.getAttribute(Attributes.MOVEMENT_SPEED);
         if (inst != null && inst.getModifier(MOVEMENT_SPEED_MODIFIER_UUID) == null) {
             inst.addTransientModifier(new AttributeModifier(MOVEMENT_SPEED_MODIFIER_UUID, "TeleportToSound freeze", -1.0, AttributeModifier.Operation.MULTIPLY_TOTAL));
-            return true;
         }
-        return false;
     }
 
     private void removeSpeedFreeze(LivingEntity entity) {

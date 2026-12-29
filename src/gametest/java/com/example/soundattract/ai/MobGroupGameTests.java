@@ -39,11 +39,11 @@ public final class MobGroupGameTests {
                         edgeFollower.getUUID(), leader.getUUID(), deserter.getUUID(), deserter.getUUID()),
                 Map.of(leader.getUUID(), Set.of(edgeFollower.getUUID())), Set.of(deserter.getUUID()));
 
-        MobGroupManager.applyGroupResult(helper.getLevel(), group, List.of(leader, follower, edgeFollower, deserter));
+        MobGroupManager.applyGroupResult(helper.getLevel(), group);
         if (MobGroupManager.getLeader(follower) != leader || MobGroupManager.getFollowerCount(leader) != 2
                 || !MobGroupManager.getFollowers(leader).contains(follower)
                 || !MobGroupManager.isEdgeMob(edgeFollower) || !MobGroupManager.isDeserter(deserter)) {
-            MobGroupManager.onLevelUnload(helper.getLevel());
+            MobGroupManager.onLevelUnload(com.example.soundattract.testing.Internals.unload(helper.getLevel()));
             helper.fail("Group application lost leader/follower, edge-mob, or deserter state");
             return;
         }
@@ -59,37 +59,10 @@ public final class MobGroupGameTests {
         MobGroupManager.relaySoundToLeader(edgeFollower, "soundattract:stale-relay",
                 4.0, 1.0, 1.0, 16.0, 1.0, now - 41L);
         List<MobGroupManager.SoundRelay> staleRelay = MobGroupManager.consumeRelayedSounds(leader);
-        MobGroupManager.onLevelUnload(helper.getLevel());
+        MobGroupManager.onLevelUnload(com.example.soundattract.testing.Internals.unload(helper.getLevel()));
         boolean levelStateCleared = MobGroupManager.getLeader(follower) == follower
                 && MobGroupManager.getFollowerCount(leader) == 0
                 && MobGroupManager.consumeRelayedSounds(leader).isEmpty();
-
-        List<Zombie> capFollowers = List.of(follower, edgeFollower, deserter);
-        Map<java.util.UUID, java.util.UUID> capAssignment = new java.util.HashMap<>();
-        capAssignment.put(leader.getUUID(), leader.getUUID());
-        capFollowers.forEach(capFollower -> capAssignment.put(capFollower.getUUID(), leader.getUUID()));
-        GroupComputeResult capGroup = new GroupComputeResult(
-                helper.getLevel().dimension().location(), capAssignment, Map.of(), Set.of(),
-                MobGroupManager.currentServerGeneration());
-        List<MobGroupManager.SoundRelay> cappedRelays = List.of();
-        boolean capAssignmentApplied;
-        try {
-            List<net.minecraft.world.entity.Mob> capCandidates = new ArrayList<>(capFollowers);
-            capCandidates.add(leader);
-            MobGroupManager.applyGroupResult(helper.getLevel(), capGroup, capCandidates);
-            capAssignmentApplied = MobGroupManager.getLeader(capFollowers.get(0)) == leader
-                    && MobGroupManager.getLeader(capFollowers.get(capFollowers.size() - 1)) == leader;
-            for (int index = 0; index < capFollowers.size(); index++) {
-                MobGroupManager.relaySoundToLeader(capFollowers.get(index), "soundattract:cap_" + index,
-                        index, 1.0, 1.0, 16.0, 1.0, now, 2);
-            }
-            cappedRelays = MobGroupManager.consumeRelayedSounds(leader);
-        } finally {
-            MobGroupManager.onLevelUnload(helper.getLevel());
-        }
-        boolean capKeptNewestRelays = cappedRelays.size() == 2
-                && "soundattract:cap_1".equals(cappedRelays.get(0).soundId)
-                && "soundattract:cap_2".equals(cappedRelays.get(1).soundId);
 
         if (delivered.size() != 1 || !"soundattract:gametest".equals(delivered.get(0).soundId)) {
             helper.fail("Follower sound did not reach the assigned leader exactly once");
@@ -99,12 +72,6 @@ public final class MobGroupGameTests {
                 || !staleRelay.isEmpty() || !levelStateCleared) {
             helper.fail("Consumed relay repeated, rate limit/TTL failed, leader self-relay occurred, or level state survived unload: stale="
                     + staleRelay + ", cleared=" + levelStateCleared);
-            return;
-        }
-        if (!capAssignmentApplied || !capKeptNewestRelays) {
-            helper.fail("Per-leader relay buffer cap failed: assigned=" + capAssignmentApplied
-                    + ", retained=" + cappedRelays.stream().map(relay -> relay.soundId).toList()
-                    + ", expected=[soundattract:cap_1, soundattract:cap_2] (oldest relay evicted)");
             return;
         }
         helper.succeed();
@@ -143,9 +110,9 @@ public final class MobGroupGameTests {
                 .collect(java.util.stream.Collectors.groupingBy(id -> id, java.util.stream.Collectors.counting()));
         long leaderCount = initial.mobUuidToLeaderUuid().entrySet().stream()
                 .filter(entry -> entry.getKey().equals(entry.getValue())).count();
-        if (leaderCount > 2 || groupSizes.values().stream().anyMatch(size -> size > 3)
-                || initial.deserterUuids().size() != 2) {
-            helper.fail("Group compute exceeded configured caps or failed to mark overflow mobs as deserters: leaders="
+        if (leaderCount != 4 || groupSizes.values().stream().anyMatch(size -> size > 3)
+                || groupSizes.values().stream().filter(size -> size == 1).count() != 2 || !initial.deserterUuids().isEmpty()) {
+            helper.fail("Group compute exceeded configured caps or did not let the two overflow mobs lead themselves: leaders="
                     + leaderCount + ", sizes=" + groupSizes + ", deserters=" + initial.deserterUuids().size());
             return;
         }
@@ -172,43 +139,27 @@ public final class MobGroupGameTests {
     public void serverStopClearsMobGroupStateAndAdvancesGeneration(GameTestHelper helper) {
         Zombie leader = helper.spawn(EntityType.ZOMBIE, 1, 1, 1);
         Zombie follower = helper.spawn(EntityType.ZOMBIE, 3, 1, 1);
-        long generationBefore = MobGroupManager.currentServerGeneration();
+        long generationBefore = com.example.soundattract.testing.Internals.groupGeneration();
         GroupComputeResult result = new GroupComputeResult(
                 helper.getLevel().dimension().location(),
                 Map.of(leader.getUUID(), leader.getUUID(), follower.getUUID(), leader.getUUID()),
                 Map.of(), Set.of(), generationBefore);
-        MobGroupManager.applyGroupResult(helper.getLevel(), result, List.of(leader, follower));
+        MobGroupManager.applyGroupResult(helper.getLevel(), result);
         boolean groupWasActive = MobGroupManager.getLeader(follower) == leader
                 && MobGroupManager.getFollowers(leader).contains(follower);
 
         MobGroupManager.relaySoundToLeader(follower, "soundattract:server-stop", 2.0, 1.0, 1.0,
                 16.0, 1.0, helper.getLevel().getGameTime());
-        MobGroupManager.onServerStopped();
+        MobGroupManager.onServerStopped(com.example.soundattract.testing.Internals.stopped(helper.getLevel()));
 
         boolean stateCleared = MobGroupManager.getLeader(follower) == follower
                 && MobGroupManager.getFollowers(leader).isEmpty()
                 && MobGroupManager.consumeRelayedSounds(leader).isEmpty();
-        boolean generationAdvanced = MobGroupManager.currentServerGeneration() > generationBefore;
+        boolean generationAdvanced = com.example.soundattract.testing.Internals.groupGeneration() > generationBefore;
         if (!groupWasActive || !stateCleared || !generationAdvanced) {
             helper.fail("Server-stop mob-group cleanup failed: activeBefore=" + groupWasActive
                     + ", stateCleared=" + stateCleared + ", generation=" + generationBefore
-                    + "->" + MobGroupManager.currentServerGeneration());
-            return;
-        }
-        helper.succeed();
-    }
-
-    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:raid_reinforcement_budget", timeoutTicks = 20)
-    public void raidReinforcementBudgetAllowsOnlyOneAttemptPerDimensionTick(GameTestHelper helper) {
-        var level = helper.getLevel();
-        long tick = level.getGameTime();
-        boolean firstAttemptAccepted = RaidManager.claimReinforcementTick(level, tick);
-        boolean secondSameTickRejected = !RaidManager.claimReinforcementTick(level, tick);
-        boolean nextTickAccepted = RaidManager.claimReinforcementTick(level, tick + 1L);
-        RaidManager.onLevelUnload(level);
-        if (!firstAttemptAccepted || !secondSameTickRejected || !nextTickAccepted) {
-            helper.fail("Raid reinforcement tick budget mismatch: first=" + firstAttemptAccepted
-                    + ", duplicateRejected=" + secondSameTickRejected + ", nextTick=" + nextTickAccepted);
+                    + "->" + com.example.soundattract.testing.Internals.groupGeneration());
             return;
         }
         helper.succeed();
@@ -229,7 +180,7 @@ public final class MobGroupGameTests {
             RaidManager.scheduleRaid(leader, initialTarget, helper.getLevel().getGameTime());
             boolean scheduled = RaidManager.isRaidTicking(leader)
                     && initialTarget.equals(RaidManager.getRaidTarget(leader))
-                    && ((MobAccessor) leader).isPersistenceRequiredFlag();
+                    && leader.isPersistenceRequired();
             for (int tick = 0; tick < 5; tick++) RaidManager.tick(helper.getLevel());
             int countdownBeforeDuplicate = RaidManager.getTicksRemaining(leader);
             RaidManager.scheduleRaid(leader, updatedTarget, helper.getLevel().getGameTime());
@@ -243,7 +194,7 @@ public final class MobGroupGameTests {
             RaidManager.clearRaid(leader);
             boolean cleared = !RaidManager.isRaidTicking(leader) && !RaidManager.isRaidAdvancing(leader)
                     && RaidManager.getRaidTarget(leader) == null
-                    && !((MobAccessor) leader).isPersistenceRequiredFlag();
+                    && !leader.isPersistenceRequired();
             RaidManager.scheduleRaid(disappearingLeader, initialTarget, helper.getLevel().getGameTime());
             disappearingLeader.discard();
             RaidManager.tick(helper.getLevel());

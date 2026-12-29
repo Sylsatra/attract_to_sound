@@ -1,6 +1,8 @@
 package com.example.soundattract.integration.voicechat;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.network.SoundMessage;
 import com.example.soundattract.tracking.SoundTracker;
 import com.example.soundattract.config.SoundAttractConfig;
@@ -23,14 +25,14 @@ public class PlasmoIntegration implements AddonInitializer {
 
     @Override
     public void onAddonInitialize() {
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[PlasmoIntegration] onAddonInitialize: registering voice listener");
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.VOICE_CHAT)) {
+            SoundAttractMod.LOGGER.info("[PlasmoIntegration] onAddonInitialize: registering voice listener");
         }
 
         try {
             server.getEventBus().register(this, new VoiceListener());
         } catch (Throwable t) {
-            Soundattract.LOGGER.warn("[PlasmoIntegration] register(this, listener) failed: {}", t.toString());
+            SoundAttractMod.LOGGER.warn("[PlasmoIntegration] register(this, listener) failed: {}", t.toString());
         }
     }
 
@@ -48,7 +50,7 @@ public class PlasmoIntegration implements AddonInitializer {
 
             var voicePlayer = event.getPlayer();
             ServerPlayer mcPlayer = resolveMinecraftPlayer(voicePlayer == null ? null : voicePlayer.getInstance());
-            if (mcPlayer == null) {
+            if (mcPlayer == null || mcPlayer.getServer() == null) {
                 return;
             }
 
@@ -58,11 +60,8 @@ public class PlasmoIntegration implements AddonInitializer {
             net.minecraft.core.BlockPos pos = mcPlayer.blockPosition();
             String dimString = mcPlayer.serverLevel().dimension().location().toString();
 
-            var minecraftServer = mcPlayer.getServer();
-            if (minecraftServer != null) {
-                minecraftServer.execute(() -> SoundTracker.addSound(null, pos, dimString,
-                        range, weight, lifetime, SoundMessage.VOICE_CHAT_SOUND_ID.toString()));
-            }
+            mcPlayer.getServer().execute(() -> SoundTracker.addSound(null, pos, dimString,
+                    range, weight, lifetime, SoundMessage.VOICE_CHAT_SOUND_ID.toString()));
         }
 
         @EventSubscribe
@@ -93,8 +92,8 @@ public class PlasmoIntegration implements AddonInitializer {
                 net.minecraft.core.BlockPos pos = mcPlayer.blockPosition();
                 String dimString = mcPlayer.serverLevel().dimension().location().toString();
 
-                if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.info("[PlasmoIntegration] VOICE_CHAT forwarded via Plasmo: player={} range={} dim={}",
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.VOICE_CHAT)) {
+                    SoundAttractMod.LOGGER.info("[PlasmoIntegration] VOICE_CHAT forwarded via Plasmo: player={} range={} dim={}",
                             mcPlayer.getGameProfile().getName(), range, mcPlayer.serverLevel().dimension().location());
                 }
 
@@ -105,7 +104,7 @@ public class PlasmoIntegration implements AddonInitializer {
                 server.execute(() -> SoundTracker.addSound(null, pos, dimString,
                         range, weight, lifetime, SoundMessage.VOICE_CHAT_SOUND_ID.toString()));
             } catch (Throwable t) {
-                Soundattract.LOGGER.error("[PlasmoIntegration] Exception in onServerSourceAudio", t);
+                SoundAttractMod.LOGGER.error("[PlasmoIntegration] Exception in onServerSourceAudio", t);
             }
         }
 

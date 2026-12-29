@@ -1,6 +1,6 @@
 package com.example.soundattract.data;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -12,37 +12,37 @@ import net.minecraft.sounds.SoundEvent;
 public final class DataDrivenTags {
 
     public static final TagKey<EntityType<?>> ATTRACTED_MOBS = TagKey.create(Registries.ENTITY_TYPE,
-            new ResourceLocation(Soundattract.MOD_ID, "attracted"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "attracted"));
 
     public static final TagKey<EntityType<?>> BLACKLISTED_MOBS = TagKey.create(Registries.ENTITY_TYPE,
-            new ResourceLocation(Soundattract.MOD_ID, "blacklist"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "blacklist"));
 
     public static final TagKey<SoundEvent> SOUND_WHITELIST = TagKey.create(Registries.SOUND_EVENT,
-            new ResourceLocation(Soundattract.MOD_ID, "whitelist"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "whitelist"));
 
     public static final TagKey<Block> MUFFLING_WOOL = TagKey.create(Registries.BLOCK,
-            new ResourceLocation(Soundattract.MOD_ID, "muffling/wool"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "muffling/wool"));
 
     public static final TagKey<Block> MUFFLING_SOLID = TagKey.create(Registries.BLOCK,
-            new ResourceLocation(Soundattract.MOD_ID, "muffling/solid"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "muffling/solid"));
 
     public static final TagKey<Block> MUFFLING_NON_SOLID = TagKey.create(Registries.BLOCK,
-            new ResourceLocation(Soundattract.MOD_ID, "muffling/non_solid"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "muffling/non_solid"));
 
     public static final TagKey<Block> MUFFLING_THIN = TagKey.create(Registries.BLOCK,
-            new ResourceLocation(Soundattract.MOD_ID, "muffling/thin"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "muffling/thin"));
 
     public static final TagKey<Block> MUFFLING_LIQUID = TagKey.create(Registries.BLOCK,
-            new ResourceLocation(Soundattract.MOD_ID, "muffling/liquid"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "muffling/liquid"));
 
     public static final TagKey<Block> MUFFLING_AIR = TagKey.create(Registries.BLOCK,
-            new ResourceLocation(Soundattract.MOD_ID, "muffling/air"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "muffling/air"));
 
     public static final TagKey<Block> NON_BLOCKING_VISION = TagKey.create(Registries.BLOCK,
-            new ResourceLocation(Soundattract.MOD_ID, "vision/non_blocking"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "vision/non_blocking"));
 
     public static final TagKey<Item> CAMOUFLAGE_ARMOR = TagKey.create(Registries.ITEM,
-            new ResourceLocation(Soundattract.MOD_ID, "camouflage_armor"));
+            new ResourceLocation(SoundAttractMod.MOD_ID, "camouflage_armor"));
 
     private DataDrivenTags() {
     }

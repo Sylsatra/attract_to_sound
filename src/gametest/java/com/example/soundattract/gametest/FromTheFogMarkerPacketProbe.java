@@ -33,11 +33,12 @@ public final class FromTheFogMarkerPacketProbe {
 
     public static void capture(Packet<?> packet) {
         if (!enabled || !(packet instanceof ClientboundCustomPayloadPacket customPayload)
-                || !SoundAttractNetwork.FROM_THE_FOG_MARKER_ID.equals(customPayload.getIdentifier())) {
+                || !SoundAttractNetwork.INSTANCE.id().equals(customPayload.getIdentifier())) {
             return;
         }
         FriendlyByteBuf copy = new FriendlyByteBuf(Unpooled.copiedBuffer(customPayload.getData()));
         try {
+            copy.readUnsignedByte(); // which of the mod's messages
             FromTheFogEquipmentMarkerMessage message = FromTheFogEquipmentMarkerMessage.decode(copy);
             CAPTURED.add(new MarkerPacket(message.entityId(), message.keepEquipmentVisible()));
         } finally {

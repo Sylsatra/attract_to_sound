@@ -1,7 +1,8 @@
 package com.example.soundattract.reload;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
+import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.core.Holder;
@@ -10,20 +11,21 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.item.Item;
 
 import java.util.HashMap;
 import java.util.Map;
 
-public class ArmorColorsReloadListener extends IdentifiedJsonReloadListener {
+public class ArmorColorsReloadListener extends SimpleJsonResourceReloadListener {
 
     public ArmorColorsReloadListener() {
-        super("camo/armor_colors", "armor_colors", true);
+        super(new Gson(), "camo/armor_colors");
     }
 
     @Override
-    protected void applyElements(Map<ResourceLocation, JsonElement> elements, ResourceManager resourceManager, ProfilerFiller profiler) {
+    protected void apply(Map<ResourceLocation, JsonElement> elements, ResourceManager resourceManager, ProfilerFiller profiler) {
         Map<ResourceLocation, Integer> colors = new HashMap<>();
 
         for (Map.Entry<ResourceLocation, JsonElement> entry : elements.entrySet()) {
@@ -71,7 +73,7 @@ public class ArmorColorsReloadListener extends IdentifiedJsonReloadListener {
         try {
             SoundAttractConfig.bakeConfig();
         } catch (Throwable t) {
-            Soundattract.LOGGER.warn("[ArmorColorsReloadListener] Failed to re-bake config after datapack reload", t);
+            SoundAttractMod.LOGGER.warn("[ArmorColorsReloadListener] Failed to re-bake config after datapack reload", t);
         }
     }
 
@@ -92,7 +94,7 @@ public class ArmorColorsReloadListener extends IdentifiedJsonReloadListener {
     }
 
     private void expandItemTagWithColor(ResourceLocation tagId, int color, Map<ResourceLocation, Integer> target) {
-        MinecraftServer server = com.example.soundattract.Soundattract.getServer();
+        MinecraftServer server = com.example.soundattract.platform.server.ServerLifecycleHooks.getCurrentServer();
         if (server == null) return;
         HolderLookup<Item> lookup = server.registryAccess().lookupOrThrow(Registries.ITEM);
         net.minecraft.tags.TagKey<Item> tagKey = net.minecraft.tags.TagKey.create(Registries.ITEM, tagId);

@@ -1,6 +1,8 @@
 package com.example.soundattract.integration.tacz;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.tracking.SoundTracker;
 import com.example.soundattract.event.StealthDetectionEvents;
 import com.example.soundattract.config.SoundAttractConfig;
@@ -12,6 +14,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import cn.sh1rocu.tacz.api.LogicalSide;
 import org.apache.commons.lang3.tuple.Pair;
 import java.util.Optional;
 
@@ -19,10 +22,10 @@ public class TaczIntegration {
     private static final ResourceLocation TACZ_SOUND_ID = new ResourceLocation("tacz", "gun");
 
     public static void onGunShoot(GunShootEvent event) {
-        if (event.getLogicalSide() != cn.sh1rocu.tacz.api.LogicalSide.SERVER) {
+        if (event.getLogicalSide() != LogicalSide.SERVER) {
             return;
         }
-        if (!SoundAttractConfig.serverReady() || !SoundAttractConfig.COMMON.enableTaczIntegration.get()) {
+        if (!SoundAttractConfig.serverReady() || !SoundAttractConfig.SERVER.enableTaczIntegration.get()) {
             return;
         }
 
@@ -43,8 +46,8 @@ public class TaczIntegration {
             }
             double finalDetectionRange = Math.max(0, flashRange - reduction);
             StealthDetectionEvents.recordPlayerGunshot(player, finalDetectionRange);
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info(
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.TACZ, 
                         "[TaczIntegration] Gunshot Flash: BaseRange={}, Muzzle='{}', Reduction={}, FinalRange={}",
                         String.format("%.2f", flashRange),
                         muzzleId != null ? muzzleId.toString() : "None",
@@ -68,10 +71,10 @@ public class TaczIntegration {
     }
 
     public static void onGunReload(GunReloadEvent event) {
-        if (event.getLogicalSide() != cn.sh1rocu.tacz.api.LogicalSide.SERVER) {
+        if (event.getLogicalSide() != LogicalSide.SERVER) {
             return;
         }
-        if (!SoundAttractConfig.serverReady() || !SoundAttractConfig.COMMON.enableTaczIntegration.get()) {
+        if (!SoundAttractConfig.serverReady() || !SoundAttractConfig.SERVER.enableTaczIntegration.get()) {
             return;
         }
 
@@ -79,7 +82,7 @@ public class TaczIntegration {
         if (!(reloader instanceof Player player)) {
             return;
         }
-        
+
         double[] rangeAndWeight = calculateReloadRangeWeight(event.getGunItemStack());
         double range = rangeAndWeight[0];
         double weight = rangeAndWeight[1];
@@ -105,8 +108,8 @@ public class TaczIntegration {
 
             Pair<Double, Double> gunStats = SoundAttractConfig.TACZ_GUN_SHOOT_DB_CACHE.get(gunId);
 
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[TaczIntegration][DEBUG] gunId={}, statsInCache={}", gunId, gunStats);
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.TACZ, "[TaczIntegration][DEBUG] gunId={}, statsInCache={}", gunId, gunStats);
             }
 
             double gunRange;
@@ -130,8 +133,8 @@ public class TaczIntegration {
 
         double weight = finalRange / 10.0;
 
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[TaczIntegration] Shot: range={}, weight={}", finalRange, weight);
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.TACZ, "[TaczIntegration] Shot: range={}, weight={}", finalRange, weight);
         }
 
         return new double[]{finalRange, weight};
@@ -141,8 +144,8 @@ public class TaczIntegration {
         double range = SoundAttractConfig.TACZ_RELOAD_RANGE_CACHE;
         double weight = SoundAttractConfig.TACZ_RELOAD_WEIGHT_CACHE;
 
-        if (SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[TaczIntegration] Reload: range={}, weight={}", range, weight);
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.TACZ, "[TaczIntegration] Reload: range={}, weight={}", range, weight);
         }
 
         return new double[]{range, weight};

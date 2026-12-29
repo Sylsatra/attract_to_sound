@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.example.soundattract.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "plugin": "com.example.soundattract.mixin.pointblank.PointBlankMixinPlugin",
+  "mixins": [
+    "PointBlankGunItemMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

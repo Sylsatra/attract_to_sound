@@ -39,7 +39,7 @@ public final class LootModifierTables {
     public static boolean isEligibleArmor(ItemStack stack) {
         return stack != null && !stack.isEmpty() && !stack.isEnchanted()
                 && stack.getItem() instanceof ArmorItem
-                && ModEnchantments.CONCEAL.canEnchant(stack);
+                && ModEnchantments.CONCEAL.get().canEnchant(stack);
     }
 
     public static boolean isEligibleTool(ItemStack stack) {
@@ -51,7 +51,7 @@ public final class LootModifierTables {
                 || item instanceof CrossbowItem || item instanceof TridentItem
                 || item instanceof ShieldItem || item instanceof ShearsItem
                 || item instanceof FishingRodItem;
-        return supportedType && ModEnchantments.CONCEAL.canEnchant(stack);
+        return supportedType && ModEnchantments.CONCEAL.get().canEnchant(stack);
     }
 
     private static Set<ResourceLocation> createMarkerTables() {

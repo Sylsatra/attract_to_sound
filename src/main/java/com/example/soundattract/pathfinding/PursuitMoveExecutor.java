@@ -11,15 +11,23 @@ public final class PursuitMoveExecutor {
     }
 
     public static boolean issueVanillaMove(Mob mob, Vec3 destination, double speed) {
+        return issueVanillaMove(mob, destination, speed, PathTaskScheduler.Priority.OPTIONAL);
+    }
+
+    public static boolean issueVanillaMove(Mob mob, Vec3 destination, double speed, PathTaskScheduler.Priority priority) {
         if (mob == null || destination == null || mob.level() == null) {
             return false;
         }
         if (!isFinite(destination)) {
             return false;
         }
-        HazardClassifier.markPursuer(mob);
 
         PathNavigation navigation = mob.getNavigation();
+        if (!PathTaskScheduler.tryConsumePathAttempt(mob.level(), priority)) {
+            return false;
+        }
+        if (com.example.soundattract.integration.GoalRouteAdapter.tryMove(mob, BlockPos.containing(destination), speed,
+            path -> isPathSafe(mob, path))) return true;
         Path path = navigation.createPath(BlockPos.containing(destination), 0);
         if (path == null || !isPathSafe(mob, path)) {
             navigation.stop();
@@ -33,7 +41,6 @@ public final class PursuitMoveExecutor {
         if (mob == null || path == null || mob.level() == null) {
             return false;
         }
-        HazardClassifier.markPursuer(mob);
         if (!isPathSafe(mob, path)) {
             mob.getNavigation().stop();
             return false;
@@ -41,7 +48,7 @@ public final class PursuitMoveExecutor {
         return mob.getNavigation().moveTo(path, speed);
     }
 
-    private static boolean isPathSafe(Mob mob, Path path) {
+    public static boolean isPathSafe(Mob mob, Path path) {
         if (mob == null || path == null || mob.level() == null) {
             return false;
         }

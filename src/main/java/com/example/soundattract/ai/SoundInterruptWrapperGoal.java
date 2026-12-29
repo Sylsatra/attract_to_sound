@@ -83,8 +83,8 @@ public class SoundInterruptWrapperGoal extends Goal {
                 mob.blockPosition(),
                 mob.getEyePosition()
             );
-            if (sr != null && SoundAttractConfig.COMMON.debugLogging.get()) {
-                com.example.soundattract.Soundattract.LOGGER.info("[CustomNPCs GoalWrapper] Interrupting {} due to sound at {}", 
+            if (sr != null && com.example.soundattract.config.DebugLoggingConfig.isEnabled(com.example.soundattract.config.DebugLoggingConfig.Feature.CUSTOM_NPCS)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[CustomNPCs GoalWrapper] Interrupting {} due to sound at {}", 
                     mob.getName().getString(), sr.pos);
             }
             return sr != null;

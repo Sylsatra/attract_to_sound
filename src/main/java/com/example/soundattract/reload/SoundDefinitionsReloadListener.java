@@ -1,13 +1,17 @@
 package com.example.soundattract.reload;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLoggingConfig;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.config.SoundAttractConfig.SoundDefaultEntry;
 import com.example.soundattract.event.SoundAttractionEvents;
+import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.core.Holder;
@@ -20,14 +24,14 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-public class SoundDefinitionsReloadListener extends IdentifiedJsonReloadListener {
+public class SoundDefinitionsReloadListener extends SimpleJsonResourceReloadListener {
 
     public SoundDefinitionsReloadListener() {
-        super("sounds", "sound_definitions", true);
+        super(new Gson(), "sounds");
     }
 
     @Override
-    protected void applyElements(Map<ResourceLocation, JsonElement> elements, ResourceManager resourceManager, ProfilerFiller profiler) {
+    protected void apply(Map<ResourceLocation, JsonElement> elements, ResourceManager resourceManager, ProfilerFiller profiler) {
         Set<ResourceLocation> whitelist = new HashSet<>();
         Map<ResourceLocation, SoundDefaultEntry> defaults = new HashMap<>();
 
@@ -108,14 +112,14 @@ public class SoundDefinitionsReloadListener extends IdentifiedJsonReloadListener
             SoundAttractConfig.bakeConfig();
             SoundAttractionEvents.invalidateCachedEntityTypes();
         } catch (Throwable t) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.warn("[SoundDefinitionsReloadListener] Failed to re-bake config after datapack reload", t);
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_TRACKING)) {
+                SoundAttractMod.LOGGER.warn("[SoundDefinitionsReloadListener] Failed to re-bake config after datapack reload", t);
             }
         }
     }
 
     private void expandSoundTag(ResourceLocation tagId, Set<ResourceLocation> whitelist) {
-        MinecraftServer server = com.example.soundattract.Soundattract.getServer();
+        MinecraftServer server = com.example.soundattract.platform.server.ServerLifecycleHooks.getCurrentServer();
         if (server == null) return;
         HolderLookup<SoundEvent> lookup = server.registryAccess().lookupOrThrow(Registries.SOUND_EVENT);
         net.minecraft.tags.TagKey<SoundEvent> tagKey = net.minecraft.tags.TagKey.create(Registries.SOUND_EVENT, tagId);
@@ -125,7 +129,7 @@ public class SoundDefinitionsReloadListener extends IdentifiedJsonReloadListener
     }
 
     private void expandSoundTagWithDefault(ResourceLocation tagId, double range, double weight, Map<ResourceLocation, SoundDefaultEntry> defaults) {
-        MinecraftServer server = com.example.soundattract.Soundattract.getServer();
+        MinecraftServer server = com.example.soundattract.platform.server.ServerLifecycleHooks.getCurrentServer();
         if (server == null) return;
         HolderLookup<SoundEvent> lookup = server.registryAccess().lookupOrThrow(Registries.SOUND_EVENT);
         net.minecraft.tags.TagKey<SoundEvent> tagKey = net.minecraft.tags.TagKey.create(Registries.SOUND_EVENT, tagId);

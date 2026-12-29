@@ -1,32 +1,32 @@
 package com.example.soundattract.integration.vanilla;
 
+import com.example.soundattract.config.DebugLoggingConfig;
+
 import java.util.Optional;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.world.entity.player.Player;
+import com.example.soundattract.platform.event.TickEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
 
 public class VanillaIntegrationEvents {
     private static boolean wasOnGround = true;
     private static int tickCounter = 0;
     private static boolean didLogInit = false;
 
-    public static void register() {
-        ServerTickEvents.START_SERVER_TICK.register(server -> {
-            server.getPlayerList().getPlayers().forEach(VanillaIntegrationEvents::onPlayerTick);
-        });
-    }
+    @SubscribeEvent
+    public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || event.player.level().isClientSide) return;
 
-    public static void onPlayerTick(ServerPlayer player) {
-        if (player.level().isClientSide) return;
-
-        if (!didLogInit && com.example.soundattract.config.SoundAttractConfig.COMMON.debugLogging.get()) {
+        if (!didLogInit && DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.VANILLA)) {
             didLogInit = true;
-            com.example.soundattract.Soundattract.LOGGER.info("[VanillaIntegration] PlayerTick handler active on server");
+            com.example.soundattract.SoundAttractMod.LOGGER.info("[VanillaIntegration] PlayerTick handler active on server");
         }
 
         tickCounter++;
         int cooldown = Math.max(1, com.example.soundattract.runtime.DynamicScanCooldownManager.currentScanCooldownTicks);
         if (tickCounter % cooldown != 0) return;
+        Player player = event.player;
         ResourceLocation dim = player.level().dimension().location();
         double x = player.getX();
         double y = player.getY();
@@ -66,11 +66,11 @@ public class VanillaIntegrationEvents {
     }
 
     private static void sendVanillaSound(String animatorClass, String soundId, double x, double y, double z, ResourceLocation dim, Optional<java.util.UUID> uuid, int range, double weight, double volume, double pitch) {
-        net.minecraft.resources.ResourceLocation baseId = new net.minecraft.resources.ResourceLocation(com.example.soundattract.Soundattract.MOD_ID, "virtual");
+        net.minecraft.resources.ResourceLocation baseId = new net.minecraft.resources.ResourceLocation(com.example.soundattract.SoundAttractMod.MOD_ID, "virtual");
         if (!com.example.soundattract.config.SoundAttractConfig.SOUND_ID_WHITELIST_CACHE.isEmpty()
             && (baseId == null || !com.example.soundattract.config.SoundAttractConfig.SOUND_ID_WHITELIST_CACHE.contains(baseId))) {
-            if (com.example.soundattract.config.SoundAttractConfig.COMMON.debugLogging.get()) {
-                com.example.soundattract.Soundattract.LOGGER.info(
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.VANILLA)) {
+                com.example.soundattract.SoundAttractMod.LOGGER.info(
                     "[VanillaIntegration] Skipping virtual sound because {} is not in whitelist (whitelistSize={})",
                     baseId,
                     com.example.soundattract.config.SoundAttractConfig.SOUND_ID_WHITELIST_CACHE.size()
@@ -84,8 +84,8 @@ public class VanillaIntegrationEvents {
         String meta = (uuid != null && uuid.isPresent() ? uuid.get().toString() : "unknown")
             + "/" + (animatorClass != null && !animatorClass.isEmpty() ? animatorClass : "unknown");
         String soundIdToUse = com.example.soundattract.tracking.SoundTracker.buildIntegrationSoundId(baseId, meta);
-        if (com.example.soundattract.config.SoundAttractConfig.COMMON.debugLogging.get()) {
-            com.example.soundattract.Soundattract.LOGGER.info("[VanillaIntegration] addSound: soundId={} | range={} | weight={} | pos=({}, {}, {}) | dim={}", soundIdToUse, range, weight, x, y, z, dim);
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.VANILLA)) {
+            com.example.soundattract.SoundAttractMod.LOGGER.info("[VanillaIntegration] addSound: soundId={} | range={} | weight={} | pos=({}, {}, {}) | dim={}", soundIdToUse, range, weight, x, y, z, dim);
         }
         com.example.soundattract.tracking.SoundTracker.addSound(null, pos, dimString, range, weight, lifetime, soundIdToUse);
     }

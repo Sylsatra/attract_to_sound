@@ -1,31 +1,47 @@
 package com.example.soundattract.util;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.config.DebugLogLimiter;
+
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.quantified.QuantifiedCacheCompat;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import com.example.soundattract.platform.server.ServerLifecycleHooks;
+import com.example.soundattract.platform.event.server.ServerStoppedEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.Mod;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
+@Mod.EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class EnvironmentalCamoColor {
+    private record CacheEntry(Optional<Integer> color, long gameTime) {}
+    private static final int NO_COLOR = -1;
+
+    private static final Cache<String, CacheEntry> LOCAL_CACHE = Caffeine.newBuilder()
+            .maximumSize(8192)
+            .expireAfterWrite(10, TimeUnit.MINUTES)
+            .build();
     private static volatile boolean viewerBackdropHealthy = true;
 
-    static {
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> viewerBackdropHealthy = true);
-    }
+    private EnvironmentalCamoColor() {}
 
-    private EnvironmentalCamoColor() {
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        LOCAL_CACHE.invalidateAll();
+        viewerBackdropHealthy = true;
     }
 
     public static EnvironmentalCamoSettings.SamplingMode parseMode(String raw) {
@@ -40,22 +56,17 @@ public final class EnvironmentalCamoColor {
         return EnvironmentalCamoSettings.parseHexColor(raw, fallback);
     }
 
-    public static Optional<Integer> getEnvironmentalColor(
-            LivingEntity target,
-            Mob looker,
-            Level level,
-            Supplier<Optional<Integer>> averageFallback) {
+    public static Optional<Integer> getEnvironmentalColor(LivingEntity target, Mob looker, Level level, Supplier<Optional<Integer>> averageFallback) {
         if (target == null || level == null) {
             return fallback(averageFallback);
         }
 
-        EnvironmentalCamoSettings.SamplingMode mode = parseMode(
-                SoundAttractConfig.COMMON.environmentalCamouflageSamplingMode.get());
+        EnvironmentalCamoSettings.SamplingMode mode = parseMode(SoundAttractConfig.COMMON.environmentalCamouflageSamplingMode.get());
         if (mode == EnvironmentalCamoSettings.SamplingMode.AVERAGE_AREA) {
             return fallback(averageFallback);
         }
 
-        double tps = estimateTps(level);
+        double tps = estimateTps();
         viewerBackdropHealthy = shouldUseViewerBackdrop(
                 tps,
                 viewerBackdropHealthy,
@@ -64,9 +75,7 @@ public final class EnvironmentalCamoColor {
 
         if (!viewerBackdropHealthy) {
             logFallback("low_tps", tps);
-            return mode == EnvironmentalCamoSettings.SamplingMode.HYBRID
-                    ? fallback(averageFallback)
-                    : Optional.empty();
+            return mode == EnvironmentalCamoSettings.SamplingMode.HYBRID ? fallback(averageFallback) : Optional.empty();
         }
 
         Optional<Integer> backdrop = cachedBackdropColor(target, looker, level);
@@ -74,20 +83,35 @@ public final class EnvironmentalCamoColor {
             return backdrop;
         }
 
-        return mode == EnvironmentalCamoSettings.SamplingMode.HYBRID
-                ? fallback(averageFallback)
-                : Optional.empty();
+        return mode == EnvironmentalCamoSettings.SamplingMode.HYBRID ? fallback(averageFallback) : Optional.empty();
     }
 
     private static Optional<Integer> cachedBackdropColor(LivingEntity target, Mob looker, Level level) {
         String key = cacheKey(target, looker, level);
         long ttl = Math.max(1L, SoundAttractConfig.COMMON.envBackdropCacheTtlTicks.get());
-        return QuantifiedCacheCompat.getCached(
-                "soundattract_env_backdrop_color",
-                key,
-                () -> computeBackdropColor(target, looker, level),
-                ttl,
-                8192L);
+
+        if (QuantifiedCacheCompat.isUsable()) {
+            return QuantifiedCacheCompat.getCached(
+                    "soundattract_env_backdrop_color",
+                    key,
+                    () -> computeBackdropColor(target, looker, level),
+                    ttl,
+                    8192L
+            );
+        }
+
+        long now = level.getGameTime();
+        CacheEntry existing = LOCAL_CACHE.getIfPresent(key);
+        if (existing != null && (now - existing.gameTime()) <= ttl) {
+            return existing.color();
+        }
+
+        Optional<Integer> computed = computeBackdropColor(target, looker, level);
+        LOCAL_CACHE.put(key, new CacheEntry(computed, now));
+        if (LOCAL_CACHE.asMap().size() > 8192) {
+            LOCAL_CACHE.cleanUp();
+        }
+        return computed;
     }
 
     private static Optional<Integer> computeBackdropColor(LivingEntity target, Mob looker, Level level) {
@@ -99,62 +123,61 @@ public final class EnvironmentalCamoColor {
         List<Vec3> samples = samplePoints(target, eye);
         int limit = Math.max(1, Math.min(SoundAttractConfig.COMMON.envBackdropSampleRays.get(), samples.size()));
         int maxDistance = Math.max(1, SoundAttractConfig.COMMON.envBackdropMaxDistance.get());
-        List<Integer> colors = new ArrayList<>(limit);
+        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+        int r = 0, g = 0, b = 0;
+        int sampleCount = 0;
 
         for (int i = 0; i < limit; i++) {
-            sampleRayColor(level, eye, samples.get(i), maxDistance).ifPresent(colors::add);
+            int color = sampleRayColor(level, eye, samples.get(i), maxDistance, probe);
+            if (color != NO_COLOR) {
+                r += (color >> 16) & 0xFF;
+                g += (color >> 8) & 0xFF;
+                b += color & 0xFF;
+                sampleCount++;
+            }
         }
 
         int minSamples = Math.max(1, SoundAttractConfig.COMMON.envBackdropMinSamples.get());
-        if (colors.size() < minSamples) {
-            if (SoundAttractConfig.COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("[EnvBackdrop] Found {} backdrop samples, need {}.", colors.size(), minSamples);
+        if (sampleCount < minSamples) {
+            if (DebugLogLimiter.allow(DebugLogLimiter.Channel.CAMOUFLAGE_BACKDROP)) {
+                com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CAMOUFLAGE, "[EnvBackdrop] Found {} backdrop samples, need {}.", sampleCount, minSamples);
             }
             return Optional.empty();
         }
 
-        Optional<Integer> average = average(colors);
-        if (average.isPresent() && SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[EnvBackdrop] Backdrop color: 0x{} from {} samples.",
-                    String.format("%06X", average.get()), colors.size());
+        int average = ((r / sampleCount) << 16) | ((g / sampleCount) << 8) | (b / sampleCount);
+        if (DebugLogLimiter.allow(DebugLogLimiter.Channel.CAMOUFLAGE_BACKDROP)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CAMOUFLAGE, "[EnvBackdrop] Backdrop color: 0x{} from {} samples.",
+                    Integer.toHexString(average).toUpperCase(java.util.Locale.ROOT), sampleCount);
         }
-        return average;
+        return Optional.of(average);
     }
 
-    private static Optional<Integer> sampleRayColor(Level level, Vec3 eye, Vec3 targetSample, int maxDistance) {
-        Vec3 direction = targetSample.subtract(eye);
-        if (direction.lengthSqr() < 1.0e-8D) {
-            return Optional.empty();
-        }
-        direction = direction.normalize();
+    private static int sampleRayColor(Level level, Vec3 eye, Vec3 targetSample, int maxDistance, BlockPos.MutableBlockPos probe) {
+        Vec3 dir = targetSample.subtract(eye);
+        if (dir.lengthSqr() < 1.0e-8) return NO_COLOR;
+        dir = dir.normalize();
 
-        BlockPos lastPos = null;
         for (int i = 1; i <= maxDistance; i++) {
-            Vec3 probe = targetSample.add(direction.scale(i));
-            BlockPos pos = BlockPos.containing(probe);
-            lastPos = pos;
-            if (!level.isLoaded(pos)) {
-                return Optional.empty();
+            probe.set(targetSample.x + dir.x * i, targetSample.y + dir.y * i, targetSample.z + dir.z * i);
+            if (!level.isLoaded(probe)) {
+                return NO_COLOR;
             }
-
-            BlockState state = level.getBlockState(pos);
+            BlockState state = level.getBlockState(probe);
             if (!state.isAir()) {
                 try {
-                    int color = state.getMapColor(level, pos).col;
-                    return color == 0 ? Optional.empty() : Optional.of(color & 0xFFFFFF);
+                    int color = state.getMapColor(level, probe.immutable()).col;
+                    return color == 0 ? NO_COLOR : color & 0xFFFFFF;
                 } catch (Throwable ignored) {
-                    return Optional.empty();
+                    return NO_COLOR;
                 }
             }
         }
 
-        if (SoundAttractConfig.COMMON.envBackdropUseSkyColor.get()
-                && lastPos != null
-                && level.isLoaded(lastPos)
-                && level.canSeeSky(lastPos)) {
-            return Optional.of(skyColor(level));
+        if (SoundAttractConfig.COMMON.envBackdropUseSkyColor.get() && level.isLoaded(probe) && level.canSeeSky(probe)) {
+            return skyColor(level);
         }
-        return Optional.empty();
+        return NO_COLOR;
     }
 
     private static List<Vec3> samplePoints(LivingEntity target, Vec3 eye) {
@@ -167,7 +190,7 @@ public final class EnvironmentalCamoColor {
 
         Vec3 view = torso.subtract(eye);
         Vec3 right = view.cross(new Vec3(0.0D, 1.0D, 0.0D));
-        if (right.lengthSqr() < 1.0e-8D) {
+        if (right.lengthSqr() < 1.0e-8) {
             right = new Vec3(1.0D, 0.0D, 0.0D);
         } else {
             right = right.normalize();
@@ -181,24 +204,6 @@ public final class EnvironmentalCamoColor {
         samples.add(torso.add(right.scale(side)));
         samples.add(torso.add(right.scale(-side)));
         return samples;
-    }
-
-    private static Optional<Integer> average(List<Integer> colors) {
-        if (colors == null || colors.isEmpty()) {
-            return Optional.empty();
-        }
-        long red = 0L;
-        long green = 0L;
-        long blue = 0L;
-        for (int color : colors) {
-            red += (color >> 16) & 0xFF;
-            green += (color >> 8) & 0xFF;
-            blue += color & 0xFF;
-        }
-        int size = colors.size();
-        return Optional.of(((int) (red / size) << 16)
-                | ((int) (green / size) << 8)
-                | (int) (blue / size));
     }
 
     private static Optional<Integer> fallback(Supplier<Optional<Integer>> averageFallback) {
@@ -232,18 +237,12 @@ public final class EnvironmentalCamoColor {
                 : parseHexColor(SoundAttractConfig.COMMON.envBackdropNightSkyColor.get(), 0x0B1026);
     }
 
-    private static double estimateTps(Level level) {
+    private static double estimateTps() {
         try {
-            MinecraftServer server = level instanceof ServerLevel serverLevel
-                    ? serverLevel.getServer()
-                    : Soundattract.getServer();
-            if (server == null) {
-                return 20.0D;
-            }
+            MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+            if (server == null) return 20.0D;
             float averageTickTime = server.getAverageTickTime();
-            if (!Float.isFinite(averageTickTime) || averageTickTime <= 0.0F) {
-                return 20.0D;
-            }
+            if (!Float.isFinite(averageTickTime) || averageTickTime <= 0.0F) return 20.0D;
             return Math.max(1.0D, Math.min(20.0D, 1000.0D / averageTickTime));
         } catch (Throwable ignored) {
             return 20.0D;
@@ -251,9 +250,8 @@ public final class EnvironmentalCamoColor {
     }
 
     private static void logFallback(String reason, double tps) {
-        if (SoundAttractConfig.COMMON != null && SoundAttractConfig.COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("[EnvBackdrop] Using average-area fallback: {} at {} TPS.",
-                    reason, String.format("%.2f", tps));
+        if (DebugLogLimiter.allow(DebugLogLimiter.Channel.CAMOUFLAGE_FALLBACK)) {
+            com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.CAMOUFLAGE, "[EnvBackdrop] Using average-area fallback: {} at {} TPS.", reason, tps);
         }
     }
 }

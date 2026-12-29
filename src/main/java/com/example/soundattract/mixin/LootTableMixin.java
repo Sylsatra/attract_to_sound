@@ -86,7 +86,7 @@ public abstract class LootTableMixin {
         }
         if (LootModifierTables.BOOK_TABLES.contains(tableId)
                 && context.getRandom().nextFloat() < 0.05F) {
-            generated.add(EnchantedBookItem.createForEnchantment(new EnchantmentInstance(ModEnchantments.CONCEAL, 1)));
+            generated.add(EnchantedBookItem.createForEnchantment(new EnchantmentInstance(ModEnchantments.CONCEAL.get(), 1)));
         }
     }
 
@@ -95,10 +95,10 @@ public abstract class LootTableMixin {
                                                  java.util.function.Predicate<ItemStack> itemFilter) {
         List<ItemStack> candidates = generated.stream()
                 .filter(stack -> !stack.isEmpty() && !stack.isEnchanted() && itemFilter.test(stack)
-                        && ModEnchantments.CONCEAL.canEnchant(stack))
+                        && ModEnchantments.CONCEAL.get().canEnchant(stack))
                 .toList();
         if (!candidates.isEmpty()) {
-            candidates.get(context.getRandom().nextInt(candidates.size())).enchant(ModEnchantments.CONCEAL, 1);
+            candidates.get(context.getRandom().nextInt(candidates.size())).enchant(ModEnchantments.CONCEAL.get(), 1);
         }
     }
 }

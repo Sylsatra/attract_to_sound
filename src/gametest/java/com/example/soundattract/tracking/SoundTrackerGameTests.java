@@ -34,11 +34,11 @@ public final class SoundTrackerGameTests {
             SoundTracker.addSound(null, pos, dimension, 8.0, strongerWeight, 200, id);
             boolean sameTickDuplicateSuppressed = hasSingleRecord(level, dimension, pos, id, firstWeight);
 
-            SoundTracker.advanceDedupWindow();
+            SoundTracker.tick();
             SoundTracker.addSound(null, pos, dimension, 8.0, strongerWeight, 200, id);
             boolean previousTickDuplicateSuppressed = hasSingleRecord(level, dimension, pos, id, firstWeight);
 
-            SoundTracker.advanceDedupWindow();
+            SoundTracker.tick();
             SoundTracker.addSound(null, pos, dimension, 8.0, strongerWeight, 200, id);
             boolean strongerRecordReplacedOldRecord = hasSingleRecord(level, dimension, pos, id, strongerWeight);
 

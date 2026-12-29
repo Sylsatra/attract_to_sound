@@ -64,8 +64,9 @@ final class QuantifiedGpuSoundScoreBridge {
                         return null;
                     }
                     double dx = request.mobX - candidate.x;
+                    double dy = request.mobY - candidate.y;
                     double dz = request.mobZ - candidate.z;
-                    double distance = Math.hypot(dx, dz);
+                    double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
                     boolean valid = distance <= Math.max(0.0001, candidate.range);
                     long age = Math.max(0L, request.gameTime - candidate.gameTime);
                     float weight = valid ? (float) candidate.weight : -Float.MAX_VALUE;
@@ -262,7 +263,7 @@ final class QuantifiedGpuSoundScoreBridge {
             results.add(new WorkerScheduler.SoundScoreResult(
                     request.mobUuid, bestId,
                     bestScore == Double.NEGATIVE_INFINITY ? 0.0 : bestScore,
-                    request.dimensionKey));
+                    request.dimensionKey, request.soundRevision));
         }
         return results;
     }

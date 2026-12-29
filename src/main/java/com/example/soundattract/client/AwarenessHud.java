@@ -9,7 +9,11 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import com.example.soundattract.platform.client.event.ClientPlayerNetworkEvent;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import com.example.soundattract.platform.common.MinecraftForge;
+import com.example.soundattract.platform.event.TickEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
 
 public final class AwarenessHud {
 
@@ -40,6 +44,8 @@ public final class AwarenessHud {
     private static final float[] ANGLES_4 = {14.0f, 36.0f, 58.0f, 80.0f};
     private static final int TEX_SIZE = 512;
 
+    private enum HudIcon { VISIBILITY, NOISE, SCENT, WIND_SHIELD }
+
     private static float windShieldProgress = 0.0f;
     private static float visSmooth = 0.0f;
     private static float noiseSmooth = 0.0f;
@@ -50,20 +56,30 @@ public final class AwarenessHud {
     private AwarenessHud() {}
 
     public static void register() {
-        if (registered) return;
-        HudRenderCallback.EVENT.register((graphics, tickCounter) -> {
-            Minecraft mc = Minecraft.getInstance();
-            render(graphics, mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
-        });
+        HudRenderCallback.EVENT.register((graphics, partialTick) -> render(graphics, graphics.guiWidth(), graphics.guiHeight()));
+        MinecraftForge.EVENT_BUS.register(Events.class);
         registered = true;
     }
 
-    public static void reset() {
-        windShieldProgress = 0.0f;
-        visSmooth = 0.0f;
-        noiseSmooth = 0.0f;
-        scentSmooth = 0.0f;
-        lastRenderTime = 0L;
+    public static final class Events {
+        @SubscribeEvent
+        public static void tick(TickEvent.ClientTickEvent event) {
+            if (event.phase != TickEvent.Phase.END) return;
+            if (AwarenessKeybinds.TOGGLE_HUD.consumeClick()) {
+                ClientConfig.AWARENESS_HUD_ENABLED.set(!ClientConfig.AWARENESS_HUD_ENABLED.get());
+                ClientConfig.AWARENESS_HUD_ENABLED.save();
+            }
+        }
+
+        @SubscribeEvent
+        public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+            AwarenessClientState.clear();
+            windShieldProgress = 0.0f;
+            visSmooth = 0.0f;
+            noiseSmooth = 0.0f;
+            scentSmooth = 0.0f;
+            lastRenderTime = 0L;
+        }
     }
 
     private static void render(GuiGraphics graphics, int width, int height) {
@@ -88,16 +104,22 @@ public final class AwarenessHud {
 
         float scale     = ClientConfig.HUD_SCALE.get().floatValue();
         int   opacity   = ClientConfig.HUD_OPACITY.get();
-        AwarenessHudLayout.Layout layout = AwarenessHudLayout.calculate(
-                width, height, scale,
-                ClientConfig.HUD_OFFSET_X.get(), ClientConfig.HUD_OFFSET_Y.get(),
-                ClientConfig.HUD_POSITION.get() == ClientConfig.HudPosition.BOTTOM_RIGHT);
-        int iconSize = layout.iconSize();
-        int badge = layout.badgeSize();
-        int arcRadius = layout.arcRadius();
-        int direction = layout.direction();
-        int originX = layout.originX();
-        int originY = layout.originY();
+        int   iconSize  = Math.round(20 * scale);
+        int   badge     = Math.round(24 * scale);
+        int   arcRadius = Math.round(62 * scale);
+
+        ClientConfig.HudPosition position = ClientConfig.HUD_POSITION.get();
+        int direction = position == ClientConfig.HudPosition.BOTTOM_RIGHT
+                || position == ClientConfig.HudPosition.TOP_RIGHT ? -1 : 1;
+        int verticalDirection = position == ClientConfig.HudPosition.BOTTOM_LEFT
+                || position == ClientConfig.HudPosition.BOTTOM_RIGHT ? -1 : 1;
+        int padding = Math.round(8 * scale);
+        int extentX = Math.round(arcRadius * (float) Math.cos(Math.toRadians(ANGLES_4[0]))) + badge / 2 + 2;
+        int extentY = Math.round(arcRadius * (float) Math.sin(Math.toRadians(ANGLES_4[3]))) + badge / 2 + 2;
+        int insetX = Math.min(padding + ClientConfig.HUD_OFFSET_X.get(), Math.max(padding, width - extentX));
+        int insetY = Math.min(padding + ClientConfig.HUD_OFFSET_Y.get(), Math.max(padding, height - extentY));
+        int originX = direction == 1 ? insetX : width - insetX;
+        int originY = verticalDirection < 0 ? height - insetY : insetY;
 
         boolean[] showIcon = {
             ClientConfig.SHOW_VISIBILITY.get(),
@@ -108,17 +130,24 @@ public final class AwarenessHud {
         if (!showIcon[0] && !showIcon[1] && !showIcon[2] && !showIcon[3]) {
             return;
         }
-        drawArcLine(graphics, originX, originY, arcRadius, ANGLES_4, opacity, direction);
+        drawArcLine(graphics, originX, originY, arcRadius, ANGLES_4, opacity, direction, verticalDirection);
 
-        ResourceLocation[] icons = { visIcon(), noiseIcon(), scentIcon(), WIND_SHIELD };
-
-        for (int i = 0; i < 4; i++) {
+        HudIcon[] iconOrder = iconOrder();
+        for (int slot = 0; slot < iconOrder.length; slot++) {
+            HudIcon icon = iconOrder[slot];
+            int i = icon.ordinal();
             if (!showIcon[i]) continue;
-            float rad = (float) Math.toRadians(ANGLES_4[i]);
+            float rad = (float) Math.toRadians(ANGLES_4[slot]);
             int cx = originX + direction * Math.round(arcRadius * (float) Math.cos(rad));
-            int cy = originY - Math.round(arcRadius * (float) Math.sin(rad));
+            int cy = originY + verticalDirection * Math.round(arcRadius * (float) Math.sin(rad));
+            ResourceLocation texture = switch (icon) {
+                case VISIBILITY -> visIcon();
+                case NOISE -> noiseIcon();
+                case SCENT -> scentIcon();
+                case WIND_SHIELD -> WIND_SHIELD;
+            };
 
-            if (i == 3) {
+            if (icon == HudIcon.WIND_SHIELD) {
                 float p = Math.max(0.0f, Math.min(1.0f, windShieldProgress));
                 int bgAlpha = Math.min(255, opacity);
                 int rimAlpha = Math.round(opacity * (0.85f + 0.15f * p));
@@ -136,13 +165,13 @@ public final class AwarenessHud {
                 float iconB = 0.82f + 0.18f * p;
                 float iconA = (opacity / 255.0f) * (0.75f + 0.25f * p);
 
-                drawIcon(graphics, icons[i], cx - iconSize / 2, cy - iconSize / 2, iconSize,
+                drawIcon(graphics, texture, cx - iconSize / 2, cy - iconSize / 2, iconSize,
                          iconR, iconG, iconB, iconA);
             } else {
                 float threat;
-                if (i == 0) {
+                if (icon == HudIcon.VISIBILITY) {
                     threat = visSmooth;
-                } else if (i == 1) {
+                } else if (icon == HudIcon.NOISE) {
                     threat = noiseSmooth;
                 } else {
                     threat = scentSmooth;
@@ -171,16 +200,37 @@ public final class AwarenessHud {
                 float b = 1.0f;
                 float a = opacity / 255.0f;
 
-                if (i == 0) {
+                if (icon == HudIcon.VISIBILITY) {
                     r = ((rimRgb >> 16) & 255) / 255.0f;
                     g = ((rimRgb >> 8)  & 255) / 255.0f;
                     b = (rimRgb         & 255) / 255.0f;
                 }
 
-                drawIcon(graphics, icons[i], cx - iconSize / 2, cy - iconSize / 2, iconSize,
+                drawIcon(graphics, texture, cx - iconSize / 2, cy - iconSize / 2, iconSize,
                          r, g, b, a);
             }
         }
+    }
+
+    private static HudIcon[] iconOrder() {
+        HudIcon[] order = new HudIcon[4];
+        boolean[] used = new boolean[HudIcon.values().length];
+        String[] configured = ClientConfig.HUD_ICON_ORDER.get().split(",");
+        int count = 0;
+        for (String value : configured) {
+            try {
+                HudIcon icon = HudIcon.valueOf(value.trim().toUpperCase(java.util.Locale.ROOT));
+                if (!used[icon.ordinal()]) {
+                    order[count++] = icon;
+                    used[icon.ordinal()] = true;
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        for (HudIcon icon : HudIcon.values()) {
+            if (!used[icon.ordinal()]) order[count++] = icon;
+        }
+        return order;
     }
 
     private static int getThreatColor(float t) {
@@ -221,14 +271,14 @@ public final class AwarenessHud {
     }
 
     private static void drawArcLine(GuiGraphics graphics, int ox, int oy,
-                                    int radius, float[] angles, int opacity, int direction) {
+                                    int radius, float[] angles, int opacity, int direction, int verticalDirection) {
         int lineColor = (Math.max(15, opacity / 8) << 24) | 0x4A6A50;
         float startDeg = angles[0] - 3.0f;
         float endDeg   = angles[angles.length - 1] + 3.0f;
         for (int s = 0; s <= 50; s++) {
             float t = startDeg + (endDeg - startDeg) * s / 50.0f;
             int x = ox + direction * Math.round(radius * (float) Math.cos(Math.toRadians(t)));
-            int y = oy - Math.round(radius * (float) Math.sin(Math.toRadians(t)));
+            int y = oy + verticalDirection * Math.round(radius * (float) Math.sin(Math.toRadians(t)));
             graphics.fill(x, y, x + 1, y + 1, lineColor);
         }
     }

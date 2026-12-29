@@ -1,6 +1,5 @@
 package com.example.soundattract.integration.spoiled;
 
-import com.example.soundattract.ModChecker;
 import com.example.soundattract.event.AwarenessServerEvents;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.gametest.framework.GameTest;
@@ -19,7 +18,7 @@ public final class SpoiledScentGameTests {
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:spoiled_scent", timeoutTicks = 100)
     public void spoiledFoodProgressContributesToEffectivePlayerScent(GameTestHelper helper) {
-        if (!ModChecker.isLoaded("spoiled")) {
+        if (!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("spoiled")) {
             helper.fail("Spoiled integration profile is required for this test");
             return;
         }

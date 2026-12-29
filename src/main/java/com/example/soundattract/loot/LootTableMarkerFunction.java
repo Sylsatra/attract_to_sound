@@ -1,6 +1,6 @@
 package com.example.soundattract.loot;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.google.gson.JsonObject;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -16,7 +16,7 @@ import net.minecraft.core.Registry;
 public final class LootTableMarkerFunction implements LootItemFunction {
     private static final LootItemFunctionType TYPE = Registry.register(
             BuiltInRegistries.LOOT_FUNCTION_TYPE,
-            new ResourceLocation(Soundattract.MOD_ID, "loot_table_marker"),
+            new ResourceLocation(SoundAttractMod.MOD_ID, "loot_table_marker"),
             new LootItemFunctionType(new Serializer<LootTableMarkerFunction>() {
                 @Override
                 public void serialize(JsonObject json, LootTableMarkerFunction function, com.google.gson.JsonSerializationContext context) {

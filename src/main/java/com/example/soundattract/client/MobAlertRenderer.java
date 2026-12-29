@@ -1,30 +1,30 @@
 package com.example.soundattract.client;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.example.soundattract.SoundAttractClient;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.example.soundattract.config.ClientConfig;
-import com.example.soundattract.config.DebugLoggingConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.phys.Vec3;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import com.example.soundattract.platform.api.distmarker.Dist;
+import com.example.soundattract.platform.client.event.RenderLevelEvent;
+import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
+import com.example.soundattract.platform.fml.common.Mod;
 import org.joml.Matrix4f;
 
-import java.util.Set;
-import java.util.TreeSet;
-
+@Mod.EventBusSubscriber(modid = "soundattract", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class MobAlertRenderer {
-    private static final ResourceLocation EYE       = new ResourceLocation("minecraft", "textures/item/spyglass.png");
+    private static final ResourceLocation EYE       = new ResourceLocation("textures/item/spyglass.png");
     private static final ResourceLocation DETECTED   = new ResourceLocation("soundattract", "textures/mob_alert/detected.png");
     private static final ResourceLocation PROXIMITY  = new ResourceLocation("soundattract", "textures/mob_alert/proximity.png");
     private static final ResourceLocation NEAR_MISS  = new ResourceLocation("soundattract", "textures/mob_alert/near_miss.png");
@@ -48,92 +48,42 @@ public final class MobAlertRenderer {
     private static final long SCENT_DURATION_MS = 1900L;
     private static final MultiBufferSource.BufferSource ALERT_BUFFERS =
             MultiBufferSource.immediate(new BufferBuilder(2048));
-    private static long lastDiagnosticAt;
-    private static Set<String> lastDetectedRenderState = Set.of();
 
     private MobAlertRenderer() {
     }
 
-    public static void register() {
-
-
-        WorldRenderEvents.AFTER_TRANSLUCENT.register(MobAlertRenderer::render);
-    }
-
-    private static void render(WorldRenderContext context) {
-        long now = System.currentTimeMillis();
-        boolean report = shouldReportDiagnostic(now);
+    @SubscribeEvent
+    public static void render(RenderLevelEvent event) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null) {
-            if (report) {
-                SoundAttractClient.LOGGER.info("[MobAlertDebug] Render callback skipped: levelReady={}, playerReady={}",
-                        mc.level != null, mc.player != null);
-            }
+        if (mc.level == null || mc.player == null || !ClientConfig.MOB_ALERTS_ENABLED.get()) {
             return;
         }
-        if (!ClientConfig.MOB_ALERTS_ENABLED.get()) {
-            if (report) {
-                SoundAttractClient.LOGGER.info("[MobAlertDebug] Render callback skipped: mob alerts disabled in client config");
-            }
-            return;
-        }
-        Camera camera = context.camera();
+        long now = System.currentTimeMillis();
+        Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
-        float partialTick = context.tickDelta();
-        PoseStack poseStack = context.matrixStack();
-        if (poseStack == null) {
-            if (report) {
-                SoundAttractClient.LOGGER.info("[MobAlertDebug] Render pass skipped: matrix stack unavailable");
-            }
-            return;
-        }
+        float partialTick = event.getPartialTick();
+        PoseStack poseStack = event.getPoseStack();
+        if (poseStack == null) return;
         MultiBufferSource.BufferSource buffers = ALERT_BUFFERS;
         double maxDistance = ClientConfig.MOB_ALERT_MAX_DISTANCE.get();
         double heightOffset = ClientConfig.MOB_ALERT_HEIGHT_OFFSET.get();
         float alertScale = ClientConfig.MOB_ALERT_SCALE.get().floatValue();
-        int detectedAlerts = 0;
-        int detectedDrawn = 0;
-        int detectedHiddenByConfig = 0;
-        int detectedMissingEntity = 0;
-        int detectedOutOfRange = 0;
-        int detectedTransparent = 0;
-        Set<String> detectedRenderState = new TreeSet<>();
-        var alerts = AwarenessClientState.alerts();
-        for (var entry : alerts) {
+        for (var entry : AwarenessClientState.alerts()) {
             AwarenessClientState.MobAlert mobAlert = entry.getValue();
-            boolean isDetected = mobAlert.type() == 2;
-            if (isDetected) {
-                detectedAlerts++;
-            }
             if (!isIconEnabled(mobAlert.type())) {
-                if (isDetected) {
-                    detectedHiddenByConfig++;
-                    detectedRenderState.add(mobAlert.entityId() + ":disabled");
-                }
                 continue;
             }
             Entity entity = mc.level.getEntity(mobAlert.entityId());
             if (!(entity instanceof Mob mob) || mob.isRemoved() || !mob.isAlive()
-                    || !entry.getKey().equals(mob.getUUID())) {
-                if (isDetected) {
-                    detectedMissingEntity++;
-                    detectedRenderState.add(mobAlert.entityId() + ":missing_entity");
-                }
+                    || !entry.getKey().equals(mob.getUUID()) || mob.distanceToSqr(mc.player) > maxDistance * maxDistance) {
                 continue;
             }
-            if (mob.distanceToSqr(mc.player) > maxDistance * maxDistance) {
-                if (isDetected) {
-                    detectedOutOfRange++;
-                    detectedRenderState.add(mobAlert.entityId() + ":out_of_range");
-                }
+            ResourceLocation entityTypeId = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType());
+            if (ClientConfig.isMobAlertEntityBlacklisted(entityTypeId == null ? null : entityTypeId.toString())) {
                 continue;
             }
             float alpha = alpha(mobAlert, now);
             if (alpha <= 0.01f) {
-                if (isDetected) {
-                    detectedTransparent++;
-                    detectedRenderState.add(mobAlert.entityId() + ":transparent");
-                }
                 continue;
             }
             poseStack.pushPose();
@@ -146,67 +96,24 @@ public final class MobAlertRenderer {
             poseStack.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
             float distanceScale = Mth.clamp(8.0f / Math.max(8.0f, mob.distanceTo(mc.player)), 0.65f, 1.15f);
             float size = 0.025f * distanceScale * alertScale;
-            poseStack.scale(-size, -size, size);
-            renderAlertIcon(poseStack, buffers, mobAlert, alpha, now);
-            poseStack.popPose();
-            if (isDetected) {
-                detectedDrawn++;
-                detectedRenderState.add(mobAlert.entityId() + ":drawn");
+            poseStack.scale(size, -size, size);
+            int type = mobAlert.type();
+            if (type == 1) {
+                renderAnimatedIcon(poseStack, buffers, PROXIMITY, EYE_FRAMES, EYE_DURATION_MS, mobAlert.color(), alpha, mobAlert.startedAt(), now);
+            } else if (type == 2) {
+                renderAnimatedIcon(poseStack, buffers, DETECTED,  EYE_FRAMES, EYE_DURATION_MS, mobAlert.color(), alpha, mobAlert.startedAt(), now);
+            } else if (type == 3) {
+                renderAnimatedIcon(poseStack, buffers, NEAR_MISS, NEAR_MISS_FRAMES, NEAR_MISS_DURATION_MS, mobAlert.color(), alpha, mobAlert.startedAt(), now);
+            } else if (type == 4) {
+                renderAnimatedIcon(poseStack, buffers, SCENT, SCENT_FRAMES, SCENT_DURATION_MS, mobAlert.color(), alpha, mobAlert.startedAt(), now);
+            } else if (type == 5) {
+                renderAnimatedIcon(poseStack, buffers, RAID, RAID_FRAMES, RAID_DURATION_MS, mobAlert.color(), alpha, mobAlert.startedAt(), now);
+            } else {
+                renderIcon(poseStack, buffers, EYE, mobAlert.color(), alpha);
             }
+            poseStack.popPose();
         }
         buffers.endBatch();
-        reportDetectedRenderTransition(detectedRenderState);
-        if (report) {
-            SoundAttractClient.LOGGER.info(
-                    "[MobAlertDebug] Render pass: immediateBatchFlushed=true, mobAlertsEnabled={}, detectedVisible={}, detectedDrawn={}, hiddenByTypeConfig={}, missingEntity={}, outOfRange={}, transparent={}, totalAlerts={}",
-                    ClientConfig.MOB_ALERTS_ENABLED.get(), detectedAlerts,
-                    detectedDrawn, detectedHiddenByConfig, detectedMissingEntity,
-                    detectedOutOfRange, detectedTransparent, alerts.size());
-        }
-    }
-
-    private static void renderAlertIcon(PoseStack poseStack, MultiBufferSource buffers,
-                                        AwarenessClientState.MobAlert mobAlert, float alpha, long now) {
-        int type = mobAlert.type();
-        if (type == 1) {
-            renderAnimatedIcon(poseStack, buffers, PROXIMITY, EYE_FRAMES, EYE_DURATION_MS,
-                    mobAlert.color(), alpha, mobAlert.startedAt(), now);
-        } else if (type == 2) {
-            renderAnimatedIcon(poseStack, buffers, DETECTED, EYE_FRAMES, EYE_DURATION_MS,
-                    mobAlert.color(), alpha, mobAlert.startedAt(), now);
-        } else if (type == 3) {
-            renderAnimatedIcon(poseStack, buffers, NEAR_MISS, NEAR_MISS_FRAMES, NEAR_MISS_DURATION_MS,
-                    mobAlert.color(), alpha, mobAlert.startedAt(), now);
-        } else if (type == 4) {
-            renderAnimatedIcon(poseStack, buffers, SCENT, SCENT_FRAMES, SCENT_DURATION_MS,
-                    mobAlert.color(), alpha, mobAlert.startedAt(), now);
-        } else if (type == 5) {
-            renderAnimatedIcon(poseStack, buffers, RAID, RAID_FRAMES, RAID_DURATION_MS,
-                    mobAlert.color(), alpha, mobAlert.startedAt(), now);
-        } else {
-            renderIcon(poseStack, buffers, EYE, mobAlert.color(), alpha);
-        }
-    }
-
-    private static void reportDetectedRenderTransition(Set<String> renderState) {
-        if (!DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)
-                || lastDetectedRenderState.equals(renderState)) {
-            return;
-        }
-        lastDetectedRenderState = Set.copyOf(renderState);
-        String details = renderState.stream().limit(64).collect(java.util.stream.Collectors.joining(","));
-        SoundAttractClient.LOGGER.info(
-                "[MobAlertDebug] Detected-marker render state changed: count={}, entities=[{}]{}",
-                renderState.size(), details, renderState.size() > 64 ? ",..." : "");
-    }
-
-    private static boolean shouldReportDiagnostic(long now) {
-        if (!DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)
-                || now - lastDiagnosticAt < 2500L) {
-            return false;
-        }
-        lastDiagnosticAt = now;
-        return true;
     }
 
     private static boolean isIconEnabled(int type) {
@@ -241,24 +148,10 @@ public final class MobAlertRenderer {
                                            ResourceLocation texture, int frames, long durationMs,
                                            int color, float alpha, long startedAt, long now) {
         long elapsed = now - startedAt;
-
-
-        int frame = AlertAnimationFrames.frameIndex(elapsed, durationMs, frames);
-        renderFrame(poseStack, buffers, texture, frames, frame, color, alpha);
-    }
-
-    private static void renderFrame(PoseStack poseStack, MultiBufferSource buffers,
-                                    ResourceLocation texture, int sheetFrames, int frame,
-                                    int color, float alpha) {
-        float vMin = (float) frame / sheetFrames;
-        float vMax = (float) (frame + 1) / sheetFrames;
-        renderQuad(poseStack, buffers, texture, color, alpha, -8.0f, -8.0f, 8.0f, 8.0f,
-                0.0f, vMin, 1.0f, vMax);
-    }
-
-    private static void renderQuad(PoseStack poseStack, MultiBufferSource buffers, ResourceLocation texture,
-                                   int color, float alpha, float left, float bottom, float right, float top,
-                                   float uMin, float vMin, float uMax, float vMax) {
+        long phase = Math.floorMod(elapsed, durationMs);
+        int frame = (int) (phase * frames / durationMs);
+        float vMin = (float) frame       / frames;
+        float vMax = (float) (frame + 1) / frames;
 
         VertexConsumer consumer = buffers.getBuffer(RenderType.text(texture));
         Matrix4f matrix = poseStack.last().pose();
@@ -266,10 +159,10 @@ public final class MobAlertRenderer {
         float g = ((color >>  8) & 255) / 255.0f;
         float b = (color         & 255) / 255.0f;
         float a = ((color >>> 24) & 255) / 255.0f * alpha;
-        consumer.vertex(matrix, left, bottom, 0.0f).color(r,g,b,a).uv(uMin,vMin).uv2(LightTexture.FULL_BRIGHT).endVertex();
-        consumer.vertex(matrix, left, top, 0.0f).color(r,g,b,a).uv(uMin,vMax).uv2(LightTexture.FULL_BRIGHT).endVertex();
-        consumer.vertex(matrix, right, top, 0.0f).color(r,g,b,a).uv(uMax,vMax).uv2(LightTexture.FULL_BRIGHT).endVertex();
-        consumer.vertex(matrix, right, bottom, 0.0f).color(r,g,b,a).uv(uMax,vMin).uv2(LightTexture.FULL_BRIGHT).endVertex();
+        consumer.vertex(matrix, -8.0f, -8.0f, 0.0f).color(r,g,b,a).uv(0.0f,vMin).uv2(LightTexture.FULL_BRIGHT).endVertex();
+        consumer.vertex(matrix, -8.0f,  8.0f, 0.0f).color(r,g,b,a).uv(0.0f,vMax).uv2(LightTexture.FULL_BRIGHT).endVertex();
+        consumer.vertex(matrix,  8.0f,  8.0f, 0.0f).color(r,g,b,a).uv(1.0f,vMax).uv2(LightTexture.FULL_BRIGHT).endVertex();
+        consumer.vertex(matrix,  8.0f, -8.0f, 0.0f).color(r,g,b,a).uv(1.0f,vMin).uv2(LightTexture.FULL_BRIGHT).endVertex();
     }
 
     private static void renderIcon(PoseStack poseStack, MultiBufferSource buffers, ResourceLocation texture, int color, float alpha) {

@@ -1,12 +1,14 @@
 package com.example.soundattract.quantified;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.quantified.bridge.QuantifiedOptionalBridge;
-import com.example.soundattract.worker.LocalWorkScheduler;
 import com.example.soundattract.worker.SoundAttractWorkScheduler;
 import com.example.soundattract.worker.WorkerComputations;
 import com.example.soundattract.worker.WorkerScheduler;
+import org.admany.quantified.api.compute.QuantifiedCompute;
+import org.admany.quantified.api.compute.QuantifiedCompute.Complexity;
+import org.admany.quantified.api.compute.QuantifiedCompute.WorkloadKind;
 import net.minecraft.resources.ResourceLocation;
 
 import java.io.ByteArrayInputStream;
@@ -15,24 +17,25 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
-import java.util.Set;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler {
-    private static final long MAX_SOUND_SCORE_SLICE_CACHE_ENTRIES = 65_536L;
+
+
+    private static final long MAX_SOUND_SCORE_SLICE_CACHE_ENTRIES = 65536L;
     private static final int RESULT_QUEUE_CAPACITY = 4096;
     private static final int MAX_IN_FLIGHT_TASKS = 256;
     private static final int SOUND_BATCH_QUEUE_CAPACITY = 4096;
@@ -40,48 +43,51 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
     private final BlockingQueue<WorkerScheduler.GroupComputeResult> groupResults = new ArrayBlockingQueue<>(RESULT_QUEUE_CAPACITY);
     private final BlockingQueue<WorkerScheduler.SoundScoreResult> soundResults = new ArrayBlockingQueue<>(RESULT_QUEUE_CAPACITY);
     private final BlockingQueue<PendingSoundScore> pendingSoundScores = new ArrayBlockingQueue<>(SOUND_BATCH_QUEUE_CAPACITY);
-    private final Map<SoundRequestKey, PendingSoundScore> pendingSoundByKey = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<SoundRequestKey, PendingSoundScore> pendingSoundByKey = new ConcurrentHashMap<>();
     private final Set<CompletableFuture<?>> inFlight = ConcurrentHashMap.newKeySet();
     private final AtomicInteger reservedTasks = new AtomicInteger();
     private final Object lifecycleLock = new Object();
-
-    private final LocalWorkScheduler fallback = new LocalWorkScheduler();
     private volatile boolean acceptingResults = true;
 
-    private record SoundRequestKey(UUID mobUuid, String dimensionKey) {}
+    private record SoundRequestKey(UUID mobUuid, String dimensionKey) {
+    }
+
     private record PendingSoundScore(SoundRequestKey key, WorkerScheduler.SoundScoreRequest request,
-                                     CompletableFuture<Void> completion) {}
+                                     CompletableFuture<Void> completion) {
+    }
 
     public QuantifiedWorkScheduler() {
     }
 
     @Override
     public Future<?> submitGroupCompute(List<WorkerScheduler.MobSnapshot> mobs, WorkerScheduler.ConfigSnapshot cfg, ResourceLocation dimension) {
-        if (!acceptingResults || mobs == null || mobs.isEmpty() || cfg == null || dimension == null) {
-            return CompletableFuture.completedFuture(null);
-        }
-        if (!reserveTask()) return CompletableFuture.completedFuture(null);
-        List<WorkerScheduler.MobSnapshot> snapshot = List.copyOf(mobs);
-        long deadlineMs = computeDeadlineMs();
+        if (!acceptingResults || mobs == null || mobs.isEmpty() || cfg == null || dimension == null) return null;
+        if (!reserveTask()) return null;
+        List<WorkerScheduler.MobSnapshot> snapshot = Collections.unmodifiableList(new ArrayList<>(mobs));
         Duration timeout = computeTimeout();
 
-        CompletableFuture<?> future = submitFuture(
-            "soundattract_group_compute",
-            () -> WorkerComputations.computeGroups(snapshot, cfg, deadlineMs, dimension),
-            timeout
-        );
+        CompletableFuture<?> future;
+        try {
+            future = submitFuture(
+                "soundattract_group_compute",
+                () -> WorkerComputations.computeGroups(snapshot, cfg, Long.MAX_VALUE, dimension),
+                timeout
+            );
+        } catch (Throwable ignored) {
+            releaseTask();
+            return null;
+        }
+        if (future == null) {
+            releaseTask();
+            return null;
+        }
         track(future);
-        CompletableFuture<?> handled = future.handle((result, throwable) -> {
-            if (!acceptingResults) return null;
-            if (throwable != null || result == null) {
-                return this.fallback.submitGroupCompute(snapshot, cfg, dimension);
-            }
-            if (result instanceof WorkerScheduler.GroupComputeResult r && r.dimension() != null) {
+        return future.handle((result, throwable) -> {
+            if (acceptingResults && throwable == null && result instanceof WorkerScheduler.GroupComputeResult r && r.dimension() != null) {
                 this.groupResults.offer(r);
             }
             return null;
         });
-        return handled;
     }
 
     @Override
@@ -91,107 +97,146 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
         synchronized (lifecycleLock) {
             if (!acceptingResults) return CompletableFuture.completedFuture(null);
             for (WorkerScheduler.SoundScoreRequest request : batch) {
-                if (request == null) continue;
+                if (request == null) {
+                    continue;
+                }
                 SoundRequestKey key = new SoundRequestKey(request.mobUuid, request.dimensionKey);
                 CompletableFuture<Void> completion = new CompletableFuture<>();
                 PendingSoundScore pending = new PendingSoundScore(key, request, completion);
                 PendingSoundScore existing = pendingSoundByKey.putIfAbsent(key, pending);
                 if (existing != null) {
                     completions.add(existing.completion());
-                } else if (!pendingSoundScores.offer(pending)) {
-                    pendingSoundByKey.remove(key, pending);
-                    completion.completeExceptionally(new RejectedExecutionException("SoundAttract sound-score queue is full"));
-                    completions.add(completion);
-                } else {
-                    completions.add(completion);
+                    continue;
                 }
+                if (!pendingSoundScores.offer(pending)) {
+                    pendingSoundByKey.remove(key, pending);
+                    completion.completeExceptionally(new java.util.concurrent.RejectedExecutionException(
+                            "SoundAttract sound-score queue is full"));
+                }
+                completions.add(completion);
             }
         }
-        if (completions.isEmpty()) return CompletableFuture.completedFuture(null);
+        if (completions.isEmpty()) {
+            return CompletableFuture.completedFuture(null);
+        }
         return CompletableFuture.allOf(completions.toArray(new CompletableFuture<?>[0]));
     }
 
     @Override
     public void flushPendingSoundScores() {
-        if (!acceptingResults) return;
+        if (!acceptingResults) {
+            return;
+        }
         List<PendingSoundScore> pending = new ArrayList<>(MAX_SOUND_REQUESTS_PER_FLUSH);
         pendingSoundScores.drainTo(pending, MAX_SOUND_REQUESTS_PER_FLUSH);
-        if (pending.isEmpty()) return;
+        if (pending.isEmpty()) {
+            return;
+        }
         List<WorkerScheduler.SoundScoreRequest> batch = new ArrayList<>(pending.size());
         for (PendingSoundScore item : pending) {
             pendingSoundByKey.remove(item.key(), item);
             batch.add(item.request());
         }
-        CompletableFuture<?> submitted = submitSoundScoreNow(batch);
+        Future<?> submitted = submitSoundScoreNow(batch);
         if (submitted == null) {
             requeuePendingSoundScores(pending);
             return;
         }
-        submitted.whenComplete((value, throwable) -> {
+        if (submitted instanceof CompletableFuture<?> completion) {
+            completion.whenComplete((value, throwable) -> {
+                for (PendingSoundScore item : pending) {
+                    if (throwable == null) {
+                        item.completion().complete(null);
+                    } else {
+                        item.completion().completeExceptionally(throwable);
+                    }
+                }
+            });
+        } else {
             for (PendingSoundScore item : pending) {
-                if (throwable == null) item.completion().complete(null);
-                else item.completion().completeExceptionally(throwable);
+                item.completion().complete(null);
             }
-        });
+        }
     }
 
     private void requeuePendingSoundScores(List<PendingSoundScore> pending) {
         synchronized (lifecycleLock) {
             for (PendingSoundScore item : pending) {
                 if (!acceptingResults) {
-                    item.completion().completeExceptionally(new RejectedExecutionException("SoundAttract server stopped"));
+                    item.completion().completeExceptionally(new java.util.concurrent.RejectedExecutionException(
+                            "SoundAttract server stopped"));
                     continue;
                 }
                 PendingSoundScore existing = pendingSoundByKey.putIfAbsent(item.key(), item);
                 if (existing != null || !pendingSoundScores.offer(item)) {
-                    if (existing == null) pendingSoundByKey.remove(item.key(), item);
-                    item.completion().completeExceptionally(new RejectedExecutionException("SoundAttract sound-score queue is full"));
+                    if (existing == null) {
+                        pendingSoundByKey.remove(item.key(), item);
+                    }
+                    item.completion().completeExceptionally(new java.util.concurrent.RejectedExecutionException(
+                            "SoundAttract sound-score queue is full"));
                 }
             }
         }
     }
 
-    private CompletableFuture<?> submitSoundScoreNow(List<WorkerScheduler.SoundScoreRequest> batch) {
+    private Future<?> submitSoundScoreNow(List<WorkerScheduler.SoundScoreRequest> batch) {
         if (!acceptingResults || batch == null || batch.isEmpty()) return CompletableFuture.completedFuture(null);
         if (!reserveTask()) return null;
-        List<WorkerScheduler.SoundScoreRequest> snapshot = List.copyOf(batch);
+        List<WorkerScheduler.SoundScoreRequest> snapshot = Collections.unmodifiableList(new ArrayList<>(batch));
 
         long deadlineMs = computeDeadlineMs();
         Duration timeout = computeTimeout();
 
         CompletableFuture<?> future;
-        CompletableFuture<List<WorkerScheduler.SoundScoreResult>> parallel = QuantifiedGpuSoundScoreBridge.trySubmit(snapshot, deadlineMs, timeout);
-        if (parallel == null) {
-            parallel = ParallelComputeBridge.trySubmitSoundScores(snapshot, deadlineMs, timeout);
+        try {
+            CompletableFuture<List<WorkerScheduler.SoundScoreResult>> parallel = QuantifiedGpuSoundScoreBridge.trySubmit(snapshot, deadlineMs, timeout);
+            if (parallel == null) {
+                parallel = ParallelComputeBridge.trySubmitSoundScores(snapshot, deadlineMs, timeout);
+            }
+            if (parallel != null) {
+                future = withCpuFallback(parallel, snapshot, deadlineMs, timeout);
+            } else {
+                future = submitFuture(
+                    "soundattract_sound_score",
+                    () -> WorkerComputations.computeSoundScores(snapshot, deadlineMs),
+                    timeout
+                );
+            }
+        } catch (Throwable ignored) {
+            releaseTask();
+            return CompletableFuture.failedFuture(new java.util.concurrent.RejectedExecutionException(
+                    "SoundAttract sound-score task was rejected"));
         }
-        if (parallel != null) {
-            future = parallel;
-        } else {
-            future = submitFuture(
-                "soundattract_sound_score",
-                () -> WorkerComputations.computeSoundScores(snapshot, deadlineMs),
-                timeout
-            );
+        if (future == null) {
+            releaseTask();
+            return CompletableFuture.failedFuture(new java.util.concurrent.RejectedExecutionException(
+                    "SoundAttract sound-score task returned no future"));
         }
         track(future);
-        CompletableFuture<?> handled = future.handle((result, throwable) -> {
-            if (!acceptingResults) return null;
-            if (throwable != null) {
-                return this.fallback.submitSoundScore(snapshot);
-            }
-            if (result == null) {
-                return this.fallback.submitSoundScore(snapshot);
-            }
-            if (result instanceof List<?> list) {
+        return future.handle((result, throwable) -> {
+            if (acceptingResults && throwable == null && result instanceof List<?> list) {
                 for (Object o : list) {
                     if (o instanceof WorkerScheduler.SoundScoreResult r) {
-                        this.soundResults.offer(r);
+                        String dimension = r.dimensionKey();
+                        if (dimension == null) {
+                            dimension = dimensionFor(snapshot, r.mobUuid());
+                        }
+                        long revision = r.soundRevision();
+                        if (revision == -1) {
+                            for (WorkerScheduler.SoundScoreRequest request : snapshot) {
+                                if (request.mobUuid.equals(r.mobUuid())) {
+                                    revision = request.soundRevision;
+                                    break;
+                                }
+                            }
+                        }
+                        this.soundResults.offer(new WorkerScheduler.SoundScoreResult(
+                                r.mobUuid(), r.soundId(), r.score(), dimension, revision));
                     }
                 }
             }
             return null;
         });
-        return handled;
     }
 
     @Override
@@ -214,37 +259,31 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
     public void clearResults() {
         Set<CompletableFuture<?>> toCancel;
         synchronized (lifecycleLock) {
-            this.acceptingResults = false;
+            acceptingResults = false;
             toCancel = Set.copyOf(inFlight);
             inFlight.clear();
             reservedTasks.set(0);
-            this.groupResults.clear();
-            this.soundResults.clear();
+            groupResults.clear();
+            soundResults.clear();
             PendingSoundScore pending;
             while ((pending = pendingSoundScores.poll()) != null) {
                 pendingSoundByKey.remove(pending.key(), pending);
-                pending.completion().completeExceptionally(new RejectedExecutionException("SoundAttract server stopped"));
+                pending.completion().completeExceptionally(new java.util.concurrent.RejectedExecutionException(
+                        "SoundAttract server stopped"));
             }
             pendingSoundByKey.clear();
         }
-        for (CompletableFuture<?> future : toCancel) future.cancel(false);
+        for (CompletableFuture<?> future : toCancel) {
+            future.cancel(false);
+        }
         WorkerScheduler.clearResults();
     }
 
-    private boolean reserveTask() {
-        while (acceptingResults) {
-            int current = reservedTasks.get();
-            if (current >= MAX_IN_FLIGHT_TASKS) return false;
-            if (reservedTasks.compareAndSet(current, current + 1)) return true;
+    private <T> void track(CompletableFuture<T> future) {
+        if (future == null) {
+            releaseTask();
+            return;
         }
-        return false;
-    }
-
-    private void releaseTask() {
-        reservedTasks.updateAndGet(value -> Math.max(0, value - 1));
-    }
-
-    private void track(CompletableFuture<?> future) {
         synchronized (lifecycleLock) {
             if (!acceptingResults) {
                 releaseTask();
@@ -259,22 +298,148 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
         });
     }
 
-    private CompletableFuture<?> submitFuture(String taskName, java.util.function.Supplier<?> work, Duration timeout) {
-        CompletableFuture<?> future = QuantifiedOptionalBridge.trySubmitTask(
-            Soundattract.MOD_ID,
-            taskName,
-            work,
-            true,
-            false,
-            timeout,
-            taskName
-        );
-        if (future != null) {
-            return future;
+    private CompletableFuture<List<WorkerScheduler.SoundScoreResult>> withCpuFallback(
+            CompletableFuture<List<WorkerScheduler.SoundScoreResult>> accelerated,
+            List<WorkerScheduler.SoundScoreRequest> snapshot,
+            long deadlineMs,
+            Duration timeout) {
+        CancellableSoundResults result = new CancellableSoundResults();
+        result.setSource(accelerated);
+        accelerated.whenComplete((values, throwable) -> {
+            try {
+                if (result.isCancelled()) {
+                    return;
+                }
+                if (throwable == null && values != null && values.size() == snapshot.size()) {
+                    result.complete(values);
+                    result.clearSource();
+                    return;
+                }
+                if (!acceptingResults) {
+                    result.completeExceptionally(new java.util.concurrent.RejectedExecutionException(
+                            "SoundAttract server is stopped"));
+                    result.clearSource();
+                    return;
+                }
+                CompletableFuture<List<WorkerScheduler.SoundScoreResult>> cpuFallback = submitFuture(
+                        "soundattract_sound_score_cpu_fallback",
+                        () -> WorkerComputations.computeSoundScores(snapshot, deadlineMs),
+                        timeout);
+                if (cpuFallback == null) {
+                    result.completeExceptionally(new java.util.concurrent.RejectedExecutionException(
+                            "Quantified CPU fallback returned no future"));
+                    result.clearSource();
+                    return;
+                }
+                result.setSource(cpuFallback);
+                cpuFallback.whenComplete((fallbackValues, fallbackFailure) -> {
+                    try {
+                        if (result.isCancelled()) {
+                            return;
+                        }
+                        if (fallbackFailure == null && fallbackValues != null) {
+                            result.complete(fallbackValues);
+                        } else if (fallbackFailure != null) {
+                            result.completeExceptionally(fallbackFailure);
+                        } else {
+                            result.completeExceptionally(new IllegalStateException(
+                                    "Quantified CPU fallback returned no result"));
+                        }
+                    } finally {
+                        result.clearSource();
+                    }
+                });
+            } catch (Throwable fallbackFailure) {
+                result.completeExceptionally(fallbackFailure);
+                result.clearSource();
+            } finally {
+
+
+
+                if (result.isCancelled()) {
+                    result.clearSource();
+                }
+            }
+        });
+        return result;
+    }
+
+    private static final class CancellableSoundResults extends CompletableFuture<List<WorkerScheduler.SoundScoreResult>> {
+        private volatile CompletableFuture<?> source;
+
+        private void setSource(CompletableFuture<?> source) {
+            this.source = source;
+            if (isCancelled() && source != null) {
+                source.cancel(false);
+            }
         }
-        CompletableFuture<Object> failed = new CompletableFuture<>();
-        failed.completeExceptionally(new IllegalStateException("Quantified task submission unavailable"));
-        return failed;
+
+        private void clearSource() {
+            source = null;
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            boolean cancelled = super.cancel(mayInterruptIfRunning);
+            CompletableFuture<?> current = source;
+            if (cancelled && current != null) {
+                current.cancel(mayInterruptIfRunning);
+            }
+            return cancelled;
+        }
+    }
+
+    private static String dimensionFor(List<WorkerScheduler.SoundScoreRequest> requests, UUID mobUuid) {
+        if (requests == null || mobUuid == null) {
+            return null;
+        }
+        for (WorkerScheduler.SoundScoreRequest request : requests) {
+            if (request != null && mobUuid.equals(request.mobUuid)) {
+                return request.dimensionKey;
+            }
+        }
+        return null;
+    }
+
+    private boolean reserveTask() {
+        synchronized (lifecycleLock) {
+            if (!acceptingResults || reservedTasks.get() >= MAX_IN_FLIGHT_TASKS) {
+                return false;
+            }
+            reservedTasks.incrementAndGet();
+            return true;
+        }
+    }
+
+    private void releaseTask() {
+        reservedTasks.updateAndGet(current -> current > 0 ? current - 1 : 0);
+    }
+
+    private <T> CompletableFuture<T> submitFuture(String taskName, java.util.function.Supplier<T> work, Duration timeout) {
+        QuantifiedCompute.Builder<T> builder = QuantifiedCompute.<T>builder(
+                SoundAttractMod.MOD_ID, taskName, System.nanoTime())
+            .cpuFallback(work)
+            .dataSizeBytes(4096L)
+            .parallelUnits(configuredParallelUnits())
+            .complexity(Complexity.MODERATE)
+            .kind(WorkloadKind.GENERAL)
+            .threadSafe()
+            .allowMainThreadRerouting(false);
+        if (timeout != null) {
+            builder.timeout(timeout);
+        }
+        return builder.submit();
+    }
+
+    private static int configuredParallelUnits() {
+        try {
+            Integer configured = SoundAttractConfig.COMMON.workerThreads.get();
+            if (configured != null) {
+                return Math.max(1, Math.min(64, configured));
+            }
+        } catch (Throwable ignored) {
+        }
+        return Math.max(1, Math.min(16, Runtime.getRuntime().availableProcessors()));
     }
 
     public static String soundScoreCacheKeyForTests(WorkerScheduler.SoundScoreRequest req) {
@@ -294,16 +459,17 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
             return "null";
         }
         StringBuilder builder = new StringBuilder(512);
-        builder.append(bucket(req.mobX)).append('|')
+        builder.append(req.mobUuid).append('|').append(bucket(req.mobX)).append('|')
             .append(bucket(req.mobY)).append('|')
             .append(bucket(req.mobZ)).append('|')
             .append(req.currentTargetSoundId == null ? "" : req.currentTargetSoundId).append('|')
+            .append(req.dimensionKey == null ? "" : req.dimensionKey).append('|')
             .append(req.switchRatio).append('|')
             .append(req.noveltyBonus).append('|')
             .append(req.noveltyTicks).append('|')
-            .append(req.dimensionKey == null ? "" : req.dimensionKey).append('|')
             .append(req.gameTime / 5L);
         List<WorkerScheduler.SoundCandidate> normalized = new ArrayList<>(req.candidates);
+        normalized.removeIf(candidate -> candidate == null);
         normalized.sort(Comparator
             .comparing((WorkerScheduler.SoundCandidate c) -> c.soundId == null ? "" : c.soundId)
             .thenComparingDouble(c -> c.x)
@@ -337,7 +503,6 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
             writeNullableUuid(out, result.mobUuid());
             writeNullableString(out, result.soundId());
             out.writeDouble(result.score());
-            writeNullableString(out, result.dimensionKey());
             out.flush();
             return bytes.toByteArray();
         } catch (Throwable ignored) {
@@ -354,8 +519,7 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
             UUID mobUuid = readNullableUuid(in);
             String soundId = readNullableString(in);
             double score = in.readDouble();
-            String dimensionKey = in.available() > 0 ? readNullableString(in) : null;
-            return new WorkerScheduler.SoundScoreResult(mobUuid, soundId, score, dimensionKey);
+            return new WorkerScheduler.SoundScoreResult(mobUuid, soundId, score);
         } catch (Throwable ignored) {
             return new WorkerScheduler.SoundScoreResult(null, null, 0.0);
         }
@@ -425,7 +589,7 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
             }
             try {
                 long taskKey = System.nanoTime();
-                Object builder = QuantifiedOptionalBridge.tryCreateParallelBuilder(Soundattract.MOD_ID, "soundattract_sound_score_parallel", taskKey);
+                Object builder = QuantifiedOptionalBridge.tryCreateParallelBuilder(SoundAttractMod.MOD_ID, "soundattract_sound_score_parallel", taskKey);
                 if (builder == null) {
                     return null;
                 }
@@ -439,8 +603,7 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
                     try {
                         return WorkerComputations.computeSoundScore(req, deadlineMs);
                     } catch (Throwable t) {
-                        return new WorkerScheduler.SoundScoreResult(req == null ? null : req.mobUuid, null, 0.0,
-                                req == null ? null : req.dimensionKey);
+                        return new WorkerScheduler.SoundScoreResult(req == null ? null : req.mobUuid, null, 0.0);
                     }
                 };
                 if (!QuantifiedOptionalBridge.trySetParallelSliceExecutor(builder, scorer)) {
@@ -506,7 +669,21 @@ public final class QuantifiedWorkScheduler implements SoundAttractWorkScheduler 
                 }
                 if (timeout != null) {
                     long ms = Math.max(1L, timeout.toMillis());
-                    return future.orTimeout(ms, TimeUnit.MILLISECONDS);
+
+
+
+                    CancellableSoundResults cancellable = new CancellableSoundResults();
+                    cancellable.setSource(future);
+                    future.orTimeout(ms, TimeUnit.MILLISECONDS).whenComplete((value, throwable) -> {
+                        if (throwable != null) {
+                            future.cancel(false);
+                            cancellable.completeExceptionally(throwable);
+                        } else {
+                            cancellable.complete(value);
+                        }
+                        cancellable.clearSource();
+                    });
+                    return cancellable;
                 }
                 return future;
             } catch (Throwable t) {

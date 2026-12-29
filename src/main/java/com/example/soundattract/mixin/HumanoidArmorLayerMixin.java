@@ -14,7 +14,6 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ArmorItem;
 import software.bernie.geckolib.renderer.GeoArmorRenderer;
 import com.example.soundattract.config.SoundAttractConfig;
 import net.minecraft.world.entity.player.Player;
@@ -37,30 +36,24 @@ public abstract class HumanoidArmorLayerMixin {
     private static final ThreadLocal<java.util.List<ResourceLocation>> s_CapturedTextures = ThreadLocal.withInitial(java.util.ArrayList::new);
     private static final ThreadLocal<Boolean> s_IsRecording = ThreadLocal.withInitial(() -> false);
 
-    private static ResourceLocation soundattract$buildArmorTexture(ItemStack stack, EquipmentSlot slot, String suffix) {
-        if (!(stack.getItem() instanceof ArmorItem armorItem)) return null;
-        return soundattract$buildArmorTexture(armorItem.getMaterial().getName(), slot, suffix);
-    }
-
-    private static ResourceLocation soundattract$buildArmorTexture(String materialName, EquipmentSlot slot, String suffix) {
-        boolean secondLayer = slot == EquipmentSlot.LEGS;
-        ResourceLocation material = ResourceLocation.tryParse(materialName);
-        if (material == null) return null;
-        String path = "textures/models/armor/" + material.getPath()
-            + "_layer_" + (secondLayer ? 2 : 1)
-            + (suffix == null ? "" : "_" + suffix) + ".png";
-        return material.withPath(path);
-    }
-
     @Inject(method = "renderArmorPiece", at = @At("HEAD"), cancellable = true)
     private void soundattract$startRecording(PoseStack poseStack, MultiBufferSource buffer, LivingEntity entity, EquipmentSlot slot, int packedLight, HumanoidModel<?> armorModel, CallbackInfo ci) {
-        if (entity.isInvisible() && !com.example.soundattract.client.FromTheFogVisualCompat.shouldKeepInvisibleEquipment(entity)
-                && SoundAttractConfig.shouldHideWornGearWhileInvisible()) {
+        if (entity.isInvisible() && !com.example.soundattract.client.FromTheFogVisualCompat.shouldKeepInvisibleEquipment(entity) && SoundAttractConfig.shouldHideWornGearWhileInvisible()) {
             ci.cancel();
             return;
         }
         s_CapturedTextures.get().clear();
         s_IsRecording.set(true);
+    }
+
+    @Inject(method = "getArmorLocation", at = @At("RETURN"))
+    private void soundattract$captureResource(net.minecraft.world.item.ArmorItem item, boolean legs, String type, CallbackInfoReturnable<ResourceLocation> cir) {
+        if (s_IsRecording.get()) {
+            ResourceLocation original = cir.getReturnValue();
+            if (original != null) {
+                s_CapturedTextures.get().add(original);
+            }
+        }
     }
 
     @Inject(method = "renderArmorPiece", at = @At("TAIL"))
@@ -70,17 +63,8 @@ public abstract class HumanoidArmorLayerMixin {
             int packedLight, HumanoidModel<?> armorModel,
             CallbackInfo ci) {
 
-        if (!s_IsRecording.get()) return;
-        try {
-            ItemStack stack = entity.getItemBySlot(slot);
-            ResourceLocation main = soundattract$buildArmorTexture(stack, slot, null);
-            if (main != null) s_CapturedTextures.get().add(main);
-            ResourceLocation overlay = soundattract$buildArmorTexture(stack, slot, "overlay");
-            if (overlay != null) s_CapturedTextures.get().add(overlay);
-
-            if (entity.isInvisible() && SoundAttractConfig.shouldHideWornGearWhileInvisible()) return;
-        CamoLODUtil.LODResult lod = CamoLODUtil.getLOD(entity);
-        if (!lod.shouldRender()) return;
+        s_IsRecording.set(false);
+        if (entity.isInvisible() && SoundAttractConfig.shouldHideWornGearWhileInvisible()) return;
 
         java.util.List<ResourceLocation> captured = new java.util.ArrayList<>(s_CapturedTextures.get());
 
@@ -94,6 +78,10 @@ public abstract class HumanoidArmorLayerMixin {
         }
 
         if (captured.isEmpty()) return;
+        CamoLODUtil.LODResult lod = CamoLODUtil.getLOD(entity);
+        if (!lod.shouldRender()) return;
+
+        ItemStack stack = entity.getItemBySlot(slot);
 
         if (isGeckoAnimatable(stack)) {
             return;
@@ -103,7 +91,7 @@ public abstract class HumanoidArmorLayerMixin {
 
         net.minecraft.nbt.CompoundTag tag = stack.getTag();
 
-            if (tag.contains("soundattract:CamoLayers", net.minecraft.nbt.Tag.TAG_LIST)) {
+        if (tag.contains("soundattract:CamoLayers", net.minecraft.nbt.Tag.TAG_LIST)) {
             net.minecraft.nbt.ListTag list = tag.getList("soundattract:CamoLayers", net.minecraft.nbt.Tag.TAG_COMPOUND);
             com.example.soundattract.util.CamoUtil.BlendedCamoData blended = com.example.soundattract.util.CamoUtil.getBlendedDataFromTag(list);
 
@@ -124,7 +112,8 @@ public abstract class HumanoidArmorLayerMixin {
                     armorModel.renderToBuffer(poseStack, vertexConsumer, packedLight, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
                 }
             }
-            } else if (tag.contains("soundattract:CamoStrength")) {
+        }
+        else if (tag.contains("soundattract:CamoStrength")) {
             int color = tag.getInt("soundattract:CamoColor");
             float strength = tag.getFloat("soundattract:CamoStrength");
             long seed = tag.getLong("soundattract:CamoSeed");
@@ -135,17 +124,13 @@ public abstract class HumanoidArmorLayerMixin {
                 VertexConsumer vertexConsumer = buffer.getBuffer(CamoRenderTypes.camoOverlay(smudgeTex));
                 armorModel.renderToBuffer(poseStack, vertexConsumer, packedLight, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
             }
-            }
-        } finally {
-            s_IsRecording.set(false);
-            s_CapturedTextures.get().clear();
         }
     }
 
     private boolean isGeckoAnimatable(ItemStack stack) {
         if (stack.isEmpty()) return false;
         try {
-            if (!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("geckolib")) return false;
+            if (!com.example.soundattract.platform.fml.ModList.get().isLoaded("geckolib")) return false;
             Class<?> geoAnimatableClass = Class.forName("software.bernie.geckolib.core.animatable.GeoAnimatable");
             return geoAnimatableClass.isInstance(stack.getItem());
         } catch (Throwable e) {

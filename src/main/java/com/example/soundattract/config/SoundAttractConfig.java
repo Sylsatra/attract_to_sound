@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.commons.lang3.tuple.Pair;
 
-import com.example.soundattract.Soundattract;
+import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.quantified.QuantifiedCacheCompat;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 
@@ -25,8 +25,8 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.common.ForgeConfigSpec;
 import com.example.soundattract.config.separate.*;
-import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.core.registries.BuiltInRegistries;
+import com.example.soundattract.platform.fml.ModList;
+import com.example.soundattract.platform.registries.ForgeRegistries;
 import net.minecraftforge.fml.config.ModConfig;
 
 public class SoundAttractConfig {
@@ -144,6 +144,23 @@ public class SoundAttractConfig {
         return SERVER_SPEC != null && SERVER_SPEC.isLoaded();
     }
 
+    public static boolean commonConfigsReady() {
+        return isLoaded(GeneralConfig.SPEC)
+                && isLoaded(StealthConfig.SPEC)
+                && isLoaded(GunsConfig.SPEC)
+                && isLoaded(VoiceConfig.SPEC)
+                && isLoaded(IntegrationConfig.SPEC)
+                && isLoaded(ScentConfig.SPEC)
+                && isLoaded(PerformanceConfig.SPEC)
+                && isLoaded(RaidConfig.SPEC)
+                && isLoaded(LivingWallConfig.SPEC)
+                && isLoaded(PathfindingConfig.SPEC);
+    }
+
+    private static boolean isLoaded(ForgeConfigSpec spec) {
+        return spec != null && spec.isLoaded();
+    }
+
     public static boolean shouldHideWornGearWhileInvisible() {
         try {
             if (serverReady()) {
@@ -159,7 +176,7 @@ public class SoundAttractConfig {
     public static void migrateCommonToServerIfNeeded() {
         if (serverMigrationDone) return;
         if (!serverReady()) return;
-        if (COMMON_SPEC == null || !COMMON_SPEC.isLoaded()) return;
+        if (!commonConfigsReady()) return;
 
         int migrated = 0;
         migrated += migrateBool("enablePlayerActionSounds",
@@ -189,13 +206,13 @@ public class SoundAttractConfig {
                 Arrays.asList("110:2.0", "90:1.8", "75:1.5", "50:1.0", "30:0.7", "10:0.3", "0:0.05"));
 
         if (migrated > 0) {
-            Soundattract.LOGGER.info(
+            SoundAttractMod.LOGGER.info(
                 "[SoundAttract] Migrated {} config keys from COMMON (deprecated) to SERVER spec.",
                 migrated);
             try {
                 SERVER_SPEC.save();
             } catch (Throwable t) {
-                Soundattract.LOGGER.warn("[SoundAttract] SERVER_SPEC.save() failed after migration: {}", t.toString());
+                SoundAttractMod.LOGGER.warn("[SoundAttract] SERVER_SPEC.save() failed after migration: {}", t.toString());
             }
         }
         serverMigrationDone = true;
@@ -209,7 +226,7 @@ public class SoundAttractConfig {
         boolean comCurr = src.get();
         if (comCurr == dstDefault) return 0;
         dst.set(comCurr);
-        Soundattract.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
+        SoundAttractMod.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
         return 1;
     }
 
@@ -221,7 +238,7 @@ public class SoundAttractConfig {
         double comCurr = src.get();
         if (Math.abs(comCurr - dstDefault) < 1.0e-9) return 0;
         dst.set(comCurr);
-        Soundattract.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
+        SoundAttractMod.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
         return 1;
     }
 
@@ -233,7 +250,7 @@ public class SoundAttractConfig {
         int comCurr = src.get();
         if (comCurr == dstDefault) return 0;
         dst.set(comCurr);
-        Soundattract.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
+        SoundAttractMod.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
         return 1;
     }
 
@@ -246,7 +263,7 @@ public class SoundAttractConfig {
         List<? extends String> comCurr = src.get();
         if (listsEqual(comCurr, dstDefault)) return 0;
         dst.set(new ArrayList<>(comCurr));
-        Soundattract.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
+        SoundAttractMod.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
         return 1;
     }
 
@@ -297,55 +314,54 @@ public class SoundAttractConfig {
     public static final Map<ResourceLocation, Double> DP_POINT_BLANK_ATTACHMENT_REDUCTION_CACHE = new ConcurrentHashMap<>();
     public static final Map<ResourceLocation, Double> DP_POINT_BLANK_MUZZLE_FLASH_REDUCTION_CACHE = new ConcurrentHashMap<>();
 
-
-    public static List<com.example.soundattract.config.MobProfile2> SPECIAL_MOB_PROFILES_CACHE = new ArrayList<>();
-    public static List<com.example.soundattract.config.PlayerProfile2> SPECIAL_PLAYER_PROFILES_CACHE = new ArrayList<>();
-    public static List<com.example.soundattract.config.MobProfile2> DP_MOB_PROFILES_CACHE = new ArrayList<>();
-    public static List<com.example.soundattract.config.PlayerProfile2> DP_PLAYER_PROFILES_CACHE = new ArrayList<>();
+    public static volatile List<com.example.soundattract.config.MobProfile2> SPECIAL_MOB_PROFILES_CACHE = List.of();
+    public static volatile List<com.example.soundattract.config.PlayerProfile2> SPECIAL_PLAYER_PROFILES_CACHE = List.of();
+    public static volatile List<com.example.soundattract.config.MobProfile2> DP_MOB_PROFILES_CACHE = List.of();
+    public static volatile List<com.example.soundattract.config.PlayerProfile2> DP_PLAYER_PROFILES_CACHE = List.of();
     public static final Map<ResourceLocation, Integer> customArmorColors = new ConcurrentHashMap<>();
     public static final Map<ResourceLocation, Integer> DP_CUSTOM_ARMOR_COLORS = new ConcurrentHashMap<>();
 
     public static final Set<String> ATTRACTED_ENTITY_TYPES_CACHE = ConcurrentHashMap.newKeySet();
     public static final Set<ResourceLocation> STEALTH_BYPASS_ENTITY_TYPES_CACHE = ConcurrentHashMap.newKeySet();
     public static final Set<String> STEALTH_BYPASS_MOD_NAMESPACES_CACHE = ConcurrentHashMap.newKeySet();
-    public static final Set<String> FLEE_FROM_FIRE_ELIGIBLE_SET = ConcurrentHashMap.newKeySet();
 
-    public static boolean PLAYER_ACTION_SOUNDS_ENABLED_CACHE = true;
-    public static final Map<String, Integer> PLAYER_ACTION_RANGES_CACHE = new HashMap<>();
-    public static final Map<String, Double> PLAYER_ACTION_WEIGHTS_CACHE = new HashMap<>();
-
-
+    public static volatile boolean PLAYER_ACTION_SOUNDS_ENABLED_CACHE = true;
+    public static volatile Map<String, Integer> PLAYER_ACTION_RANGES_CACHE = Map.of();
+    public static volatile Map<String, Double> PLAYER_ACTION_WEIGHTS_CACHE = Map.of();
 
     public static void parseAndCachePlayerActionConfig() {
         if (!serverReady()) return;
         PLAYER_ACTION_SOUNDS_ENABLED_CACHE = SERVER.enablePlayerActionSounds.get();
-        PLAYER_ACTION_RANGES_CACHE.clear();
-        PLAYER_ACTION_WEIGHTS_CACHE.clear();
-        
+        Map<String, Integer> rangesSnapshot = new HashMap<>();
+        Map<String, Double> weightsSnapshot = new HashMap<>();
+
         List<? extends String> ranges = SERVER.playerActionRanges.get();
         if (ranges != null) {
             for (String entry : ranges) {
                 String[] parts = entry.split(";");
                 if (parts.length == 2) {
                     try {
-                        PLAYER_ACTION_RANGES_CACHE.put(parts[0].trim(), Integer.parseInt(parts[1].trim()));
+                        rangesSnapshot.put(parts[0].trim(), Integer.parseInt(parts[1].trim()));
                     } catch (Exception e) {}
                 }
             }
         }
-        
+
         List<? extends String> weights = SERVER.playerActionWeights.get();
         if (weights != null) {
             for (String entry : weights) {
                 String[] parts = entry.split(";");
                 if (parts.length == 2) {
                     try {
-                        PLAYER_ACTION_WEIGHTS_CACHE.put(parts[0].trim(), Double.parseDouble(parts[1].trim()));
+                        weightsSnapshot.put(parts[0].trim(), Double.parseDouble(parts[1].trim()));
                     } catch (Exception e) {}
                 }
             }
         }
-        
+
+        PLAYER_ACTION_RANGES_CACHE = Map.copyOf(rangesSnapshot);
+        PLAYER_ACTION_WEIGHTS_CACHE = Map.copyOf(weightsSnapshot);
+
 
         SOUND_ID_WHITELIST_CACHE.add(ResourceLocation.tryParse("soundattract:player_action.crawling"));
         SOUND_ID_WHITELIST_CACHE.add(ResourceLocation.tryParse("soundattract:player_action.sneaking"));
@@ -358,22 +374,22 @@ public class SoundAttractConfig {
     public static void parseAndCacheCustomArmorColors() {
         customArmorColors.clear();
         if (COMMON == null || COMMON.customArmorColors == null) {
-            if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("SoundAttractConfig: COMMON or customArmorColors is null, skipping custom armor color parsing.");
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CAMOUFLAGE)) {
+                SoundAttractMod.LOGGER.info("SoundAttractConfig: COMMON or customArmorColors is null, skipping custom armor color parsing.");
             }
             return;
         }
 
         List<? extends String> configList = COMMON.customArmorColors.get();
         if (configList == null || configList.isEmpty()) {
-            if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("SoundAttractConfig: No custom armor colors defined in config.");
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CAMOUFLAGE)) {
+                SoundAttractMod.LOGGER.info("SoundAttractConfig: No custom armor colors defined in config.");
             }
             return;
         }
 
-        if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("SoundAttractConfig: Parsing {} custom armor color entries...", configList.size());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CAMOUFLAGE)) {
+            SoundAttractMod.LOGGER.info("SoundAttractConfig: Parsing {} custom armor color entries...", configList.size());
         }
 
         for (String entry : configList) {
@@ -387,25 +403,25 @@ public class SoundAttractConfig {
                 try {
                     ResourceLocation loc = ResourceLocation.tryParse(itemId);
                     if (loc == null) {
-                        Soundattract.LOGGER.warn("SoundAttractConfig: Invalid ResourceLocation for custom armor color: {}", itemId);
+                        SoundAttractMod.LOGGER.warn("SoundAttractConfig: Invalid ResourceLocation for custom armor color: {}", itemId);
                         continue;
                     }
                     if (!colorHex.startsWith("#") || colorHex.length() != 7) {
-                        Soundattract.LOGGER.warn("SoundAttractConfig: Invalid hex color format '{}' for item {}. Expected #RRGGBB.", colorHex, itemId);
+                        SoundAttractMod.LOGGER.warn("SoundAttractConfig: Invalid hex color format '{}' for item {}. Expected #RRGGBB.", colorHex, itemId);
                         continue;
                     }
                     int color = Integer.parseInt(colorHex.substring(1), 16);
                     customArmorColors.put(loc, color);
-                    if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-                        Soundattract.LOGGER.info("SoundAttractConfig: Added custom armor color: {} -> #{}", itemId, Integer.toHexString(color).toUpperCase(java.util.Locale.ROOT));
+                    if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CAMOUFLAGE)) {
+                        SoundAttractMod.LOGGER.info("SoundAttractConfig: Added custom armor color: {} -> #{}", itemId, Integer.toHexString(color).toUpperCase(java.util.Locale.ROOT));
                     }
                 } catch (NumberFormatException e) {
-                    Soundattract.LOGGER.warn("SoundAttractConfig: Could not parse color hex '{}' for item {}: {}", colorHex, itemId, e.getMessage());
+                    SoundAttractMod.LOGGER.warn("SoundAttractConfig: Could not parse color hex '{}' for item {}: {}", colorHex, itemId, e.getMessage());
                 } catch (Exception e) {
-                    Soundattract.LOGGER.error("SoundAttractConfig: Unexpected error parsing custom armor color entry '{}': {}", entry, e.getMessage());
+                    SoundAttractMod.LOGGER.error("SoundAttractConfig: Unexpected error parsing custom armor color entry '{}': {}", entry, e.getMessage());
                 }
             } else {
-                Soundattract.LOGGER.warn("SoundAttractConfig: Malformed custom armor color entry: '{}'. Expected format: 'modid:item_id;#RRGGBB'", entry);
+                SoundAttractMod.LOGGER.warn("SoundAttractConfig: Malformed custom armor color entry: '{}'. Expected format: 'modid:item_id;#RRGGBB'", entry);
             }
         }
 
@@ -413,7 +429,6 @@ public class SoundAttractConfig {
         String priority = COMMON != null && COMMON.datapackPriority != null ? COMMON.datapackPriority.get() : "datapack_over_config";
 
         boolean datapackOverConfig = "datapack_over_config".equalsIgnoreCase(priority);
-        
 
 
         if (enableDataDriven && !DP_CUSTOM_ARMOR_COLORS.isEmpty()) {
@@ -427,16 +442,16 @@ public class SoundAttractConfig {
             }
         }
 
-        if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("SoundAttractConfig: Loaded {} entries into customArmorColors (after datapack merge).", customArmorColors.size());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CAMOUFLAGE)) {
+            SoundAttractMod.LOGGER.info("SoundAttractConfig: Loaded {} entries into customArmorColors (after datapack merge).", customArmorColors.size());
         }
     }
 
     public static void parseAndCacheNonBlockingVisionAllowList() {
         NON_BLOCKING_VISION_ALLOW_CACHE.clear();
         if (COMMON == null || COMMON.nonBlockingVisionAllowList == null) {
-            if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-                Soundattract.LOGGER.info("SoundAttractConfig: COMMON or nonBlockingVisionAllowList is null, skipping parsing.");
+            if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CAMOUFLAGE)) {
+                SoundAttractMod.LOGGER.info("SoundAttractConfig: COMMON or nonBlockingVisionAllowList is null, skipping parsing.");
             }
             return;
         }
@@ -455,15 +470,15 @@ public class SoundAttractConfig {
                 if (loc != null) {
                     NON_BLOCKING_VISION_ALLOW_CACHE.add(loc);
                 } else {
-                    Soundattract.LOGGER.warn("SoundAttractConfig: Invalid ResourceLocation in nonBlockingVisionAllowList: {}", entry);
+                    SoundAttractMod.LOGGER.warn("SoundAttractConfig: Invalid ResourceLocation in nonBlockingVisionAllowList: {}", entry);
                 }
             } catch (Exception e) {
-                Soundattract.LOGGER.warn("SoundAttractConfig: Error parsing nonBlockingVisionAllowList entry '{}': {}", entry, e.getMessage());
+                SoundAttractMod.LOGGER.warn("SoundAttractConfig: Error parsing nonBlockingVisionAllowList entry '{}': {}", entry, e.getMessage());
             }
         }
 
-        if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info("SoundAttractConfig: Loaded {} entries into NON_BLOCKING_VISION_ALLOW_CACHE.", NON_BLOCKING_VISION_ALLOW_CACHE.size());
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CAMOUFLAGE)) {
+            SoundAttractMod.LOGGER.info("SoundAttractConfig: Loaded {} entries into NON_BLOCKING_VISION_ALLOW_CACHE.", NON_BLOCKING_VISION_ALLOW_CACHE.size());
         }
     }
 
@@ -471,7 +486,7 @@ public class SoundAttractConfig {
         if (entity == null) {
             return false;
         }
-        ResourceLocation typeId = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        ResourceLocation typeId = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
         if (typeId == null) {
             return false;
         }
@@ -484,7 +499,6 @@ public class SoundAttractConfig {
 
     public static class Common {
 
-        public final ForgeConfigSpec.BooleanValue debugLogging = GeneralConfig.DEBUG_LOGGING;
         public final ForgeConfigSpec.BooleanValue enableDataDriven = GeneralConfig.ENABLE_DATA_DRIVEN;
         public final ForgeConfigSpec.ConfigValue<String> datapackPriority = GeneralConfig.DATAPACK_PRIORITY;
         public final ForgeConfigSpec.BooleanValue enablePlayerActionSounds = GeneralConfig.ENABLE_PLAYER_ACTION_SOUNDS;
@@ -494,6 +508,7 @@ public class SoundAttractConfig {
 
         public final ForgeConfigSpec.BooleanValue edgeMobSmartBehavior = RaidConfig.EDGE_MOB_SMART_BEHAVIOR;
         public final ForgeConfigSpec.BooleanValue enableFleeFromUnseenAttackerGoal = GeneralConfig.ENABLE_FLEE_FROM_UNSEEN_ATTACKER_GOAL;
+        public final ForgeConfigSpec.BooleanValue enableSecondBrain = GeneralConfig.ENABLE_SECOND_BRAIN;
         public final ForgeConfigSpec.IntValue soundLifetimeTicks = GeneralConfig.SOUND_LIFETIME_TICKS;
         public final ForgeConfigSpec.DoubleValue arrivalDistance = GeneralConfig.ARRIVAL_DISTANCE;
         public final ForgeConfigSpec.DoubleValue followLeaderSpreadOutDistance = RaidConfig.FOLLOW_LEADER_SPREAD_OUT_DISTANCE;
@@ -509,10 +524,12 @@ public class SoundAttractConfig {
         public final ForgeConfigSpec.IntValue raycastCacheTtlTicks = PerformanceConfig.RAYCAST_CACHE_TTL_TICKS;
         public final ForgeConfigSpec.IntValue raycastCacheMaxEntries = PerformanceConfig.RAYCAST_CACHE_MAX_ENTRIES;
         public final ForgeConfigSpec.IntValue scanCooldownTicks = PerformanceConfig.SCAN_COOLDOWN_TICKS;
+        public final ForgeConfigSpec.IntValue cueScansPerTick = PerformanceConfig.CUE_SCANS_PER_TICK;
         public final ForgeConfigSpec.DoubleValue cooldownTicksPerMob = PerformanceConfig.COOLDOWN_TICKS_PER_MOB;
         public final ForgeConfigSpec.DoubleValue minTpsForScanCooldown = PerformanceConfig.MIN_TPS_FOR_SCAN_COOLDOWN;
         public final ForgeConfigSpec.DoubleValue maxTpsForScanCooldown = PerformanceConfig.MAX_TPS_FOR_SCAN_COOLDOWN;
         public final ForgeConfigSpec.BooleanValue enableTieredStealthPerformance = PerformanceConfig.ENABLE_TIERED_STEALTH_PERFORMANCE;
+        public final ForgeConfigSpec.BooleanValue legacyStealthVanillaFallback = PerformanceConfig.LEGACY_STEALTH_VANILLA_FALLBACK;
         public final ForgeConfigSpec.DoubleValue stealthTierSkipExpensiveChecksTps = PerformanceConfig.STEALTH_TIER_SKIP_EXPENSIVE_CHECKS_TPS;
         public final ForgeConfigSpec.DoubleValue stealthTierCurrentTargetsOnlyTps = PerformanceConfig.STEALTH_TIER_CURRENT_TARGETS_ONLY_TPS;
         public final ForgeConfigSpec.DoubleValue stealthTierSharedRangeTps = PerformanceConfig.STEALTH_TIER_SHARED_RANGE_TPS;
@@ -541,6 +558,7 @@ public class SoundAttractConfig {
         public final ForgeConfigSpec.DoubleValue moveToMinDelta = PathfindingConfig.MOVE_TO_MIN_DELTA;
         public final ForgeConfigSpec.IntValue moveToTeamBudgetPerTick = PathfindingConfig.MOVE_TO_TEAM_BUDGET_PER_TICK;
         public final ForgeConfigSpec.IntValue maxPathAttemptsPerTick = PathfindingConfig.MAX_PATH_ATTEMPTS_PER_TICK;
+        public final ForgeConfigSpec.IntValue maxPathAttemptsPerServerTick = PathfindingConfig.MAX_PATH_ATTEMPTS_PER_SERVER_TICK;
         public final ForgeConfigSpec.BooleanValue enableNodeRouter = PathfindingConfig.ENABLE_NODE_ROUTER;
         public final ForgeConfigSpec.BooleanValue enableSoundRaid = RaidConfig.ENABLE_SOUND_RAID;
         public final ForgeConfigSpec.BooleanValue enableScentRaid = RaidConfig.ENABLE_SCENT_RAID;
@@ -567,19 +585,37 @@ public class SoundAttractConfig {
         public final ForgeConfigSpec.BooleanValue quantifiedSoundScoreSliceCachePersistent = IntegrationConfig.QUANTIFIED_SOUND_SCORE_SLICE_CACHE_PERSISTENT;
         public final ForgeConfigSpec.IntValue quantifiedSoundScoreSliceCacheTtlTicks = IntegrationConfig.QUANTIFIED_SOUND_SCORE_SLICE_CACHE_TTL_TICKS;
         public final ForgeConfigSpec.IntValue quantifiedSoundScoreSliceCacheMaxEntries = IntegrationConfig.QUANTIFIED_SOUND_SCORE_SLICE_CACHE_MAX_ENTRIES;
+        public final ForgeConfigSpec.IntValue playerOdorScanIntervalTicks = ScentConfig.PLAYER_ODOR_SCAN_INTERVAL_TICKS;
+        public final ForgeConfigSpec.ConfigValue<List<? extends String>> playerOdorItemValues = ScentConfig.PLAYER_ODOR_ITEM_VALUES;
+        public final ForgeConfigSpec.BooleanValue enableWindScent = ScentConfig.ENABLE_WIND_SCENT;
+        public final ForgeConfigSpec.DoubleValue windScentActivationThreshold = ScentConfig.WIND_SCENT_ACTIVATION_THRESHOLD;
+        public final ForgeConfigSpec.DoubleValue windScentDeactivationThreshold = ScentConfig.WIND_SCENT_DEACTIVATION_THRESHOLD;
+        public final ForgeConfigSpec.IntValue windScentUpdateIntervalTicks = ScentConfig.WIND_SCENT_UPDATE_INTERVAL_TICKS;
+        public final ForgeConfigSpec.IntValue windScentMaximumDistance = ScentConfig.WIND_SCENT_MAXIMUM_DISTANCE;
+        public final ForgeConfigSpec.IntValue windScentMaximumParcels = ScentConfig.WIND_SCENT_MAXIMUM_PARCELS;
+        public final ForgeConfigSpec.DoubleValue windshieldScentReduction = ScentConfig.WINDSHIELD_SCENT_REDUCTION;
+        public final ForgeConfigSpec.DoubleValue windScentSpeedScale = ScentConfig.WIND_SCENT_SPEED_SCALE;
+        public final ForgeConfigSpec.BooleanValue windScentRainDecay = ScentConfig.WIND_SCENT_RAIN_DECAY;
+        public final ForgeConfigSpec.DoubleValue windScentSpreadFactor = ScentConfig.WIND_SCENT_SPREAD_FACTOR;
+        public final ForgeConfigSpec.DoubleValue windScentBarrierLeakage = ScentConfig.WIND_SCENT_BARRIER_LEAKAGE;
+        public final ForgeConfigSpec.IntValue windshieldScanDistance = ScentConfig.WINDSHIELD_SCAN_DISTANCE;
+        public final ForgeConfigSpec.DoubleValue windshieldMinimumWindSpeed = ScentConfig.WINDSHIELD_MINIMUM_WIND_SPEED;
+        public final ForgeConfigSpec.DoubleValue windshieldActivationThreshold = ScentConfig.WINDSHIELD_ACTIVATION_THRESHOLD;
+        public final ForgeConfigSpec.DoubleValue windshieldDeactivationThreshold = ScentConfig.WINDSHIELD_DEACTIVATION_THRESHOLD;
+        public final ForgeConfigSpec.BooleanValue enableWindScentParticles = ScentConfig.ENABLE_WIND_SCENT_PARTICLES;
+        public final ForgeConfigSpec.IntValue windScentParticleIntervalTicks = ScentConfig.WIND_SCENT_PARTICLE_INTERVAL_TICKS;
+        public final ForgeConfigSpec.IntValue windScentParticleMaxPerViewer = ScentConfig.WIND_SCENT_PARTICLE_MAX_PER_VIEWER;
 
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> attractedEntities = GeneralConfig.ATTRACTED_ENTITIES;
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> stealthBypassMobIds = GeneralConfig.STEALTH_BYPASS_MOB_IDS;
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> stealthBypassModNamespaces = GeneralConfig.STEALTH_BYPASS_MOD_NAMESPACES;
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> mobBlacklist = GeneralConfig.MOB_BLACKLIST;
 
-
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> specialMobProfilesRaw = GeneralConfig.SPECIAL_MOB_PROFILES;
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> specialPlayerProfilesRaw = GeneralConfig.SPECIAL_PLAYER_PROFILES;
 
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> soundIdWhitelist = GeneralConfig.SOUND_ID_WHITELIST;
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> rawSoundDefaults = GeneralConfig.SOUND_DEFAULTS;
-
 
         public final ForgeConfigSpec.BooleanValue enableBlockMuffling = GeneralConfig.ENABLE_BLOCK_MUFFLING;
         public final ForgeConfigSpec.IntValue maxMufflingBlocksToCheck = PerformanceConfig.MAX_MUFFLING_BLOCKS_TO_CHECK;
@@ -724,6 +760,23 @@ public class SoundAttractConfig {
         public final ForgeConfigSpec.IntValue xrayMaxRange = IntegrationConfig.XRAY_MAX_RANGE;
         public final ForgeConfigSpec.DoubleValue xrayChance = IntegrationConfig.XRAY_CHANCE;
 
+        public final ForgeConfigSpec.BooleanValue enableSpoiledFoodScent = IntegrationConfig.ENABLE_SPOILED_FOOD_SCENT;
+        public final ForgeConfigSpec.DoubleValue spoiledFoodOdorPerItem = IntegrationConfig.SPOILED_FOOD_ODOR_PER_ITEM;
+        public final ForgeConfigSpec.BooleanValue enableToughAsNailsIntegration = IntegrationConfig.ENABLE_TOUGH_AS_NAILS_INTEGRATION;
+        public final ForgeConfigSpec.IntValue toughAsNailsPollIntervalTicks = IntegrationConfig.TOUGH_AS_NAILS_POLL_INTERVAL_TICKS;
+        public final ForgeConfigSpec.ConfigValue<List<? extends String>> toughAsNailsTemperatureScentMultipliers = IntegrationConfig.TOUGH_AS_NAILS_TEMPERATURE_SCENT_MULTIPLIERS;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsHyperthermiaScentMultiplier = IntegrationConfig.TOUGH_AS_NAILS_HYPERTHERMIA_SCENT_MULTIPLIER;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsHyperthermiaSoundMultiplier = IntegrationConfig.TOUGH_AS_NAILS_HYPERTHERMIA_SOUND_MULTIPLIER;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsThirstScentMultiplierAtEmpty = IntegrationConfig.TOUGH_AS_NAILS_THIRST_SCENT_MULTIPLIER_AT_EMPTY;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsThirstSoundMultiplierAtEmpty = IntegrationConfig.TOUGH_AS_NAILS_THIRST_SOUND_MULTIPLIER_AT_EMPTY;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolArmorSoundMultiplierPerPiece = IntegrationConfig.TOUGH_AS_NAILS_WOOL_ARMOR_SOUND_MULTIPLIER_PER_PIECE;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolArmorMinimumSoundMultiplier = IntegrationConfig.TOUGH_AS_NAILS_WOOL_ARMOR_MINIMUM_SOUND_MULTIPLIER;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolWarmScentMultiplierPerPiece = IntegrationConfig.TOUGH_AS_NAILS_WOOL_WARM_SCENT_MULTIPLIER_PER_PIECE;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolHotScentMultiplierPerPiece = IntegrationConfig.TOUGH_AS_NAILS_WOOL_HOT_SCENT_MULTIPLIER_PER_PIECE;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolHeatMaximumScentMultiplier = IntegrationConfig.TOUGH_AS_NAILS_WOOL_HEAT_MAXIMUM_SCENT_MULTIPLIER;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsLeafArmorScentMultiplierPerPiece = IntegrationConfig.TOUGH_AS_NAILS_LEAF_ARMOR_SCENT_MULTIPLIER_PER_PIECE;
+        public final ForgeConfigSpec.DoubleValue toughAsNailsLeafArmorMinimumScentMultiplier = IntegrationConfig.TOUGH_AS_NAILS_LEAF_ARMOR_MINIMUM_SCENT_MULTIPLIER;
+
         public final ForgeConfigSpec.IntValue configSchemaVersion = GeneralConfig.CONFIG_SCHEMA_VERSION;
 
         public final ForgeConfigSpec.BooleanValue enableFloorCreek = GeneralConfig.ENABLE_FLOOR_CREEK;
@@ -769,22 +822,7 @@ public class SoundAttractConfig {
         public final ForgeConfigSpec.DoubleValue immersiveMelodiesDefaultWeight = IntegrationConfig.IMMERSIVE_MELODIES_DEFAULT_WEIGHT;
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> immersiveMelodiesInstrumentMultipliers = IntegrationConfig.IMMERSIVE_MELODIES_INSTRUMENT_MULTIPLIERS;
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> immersiveMelodiesMelodyOverrides = IntegrationConfig.IMMERSIVE_MELODIES_MELODY_OVERRIDES;
-        public final ForgeConfigSpec.BooleanValue enableSpoiledFoodScent = IntegrationConfig.ENABLE_SPOILED_FOOD_SCENT;
-        public final ForgeConfigSpec.DoubleValue spoiledFoodOdorPerItem = IntegrationConfig.SPOILED_FOOD_ODOR_PER_ITEM;
-        public final ForgeConfigSpec.BooleanValue enableToughAsNailsIntegration = IntegrationConfig.ENABLE_TOUGH_AS_NAILS_INTEGRATION;
-        public final ForgeConfigSpec.IntValue toughAsNailsPollIntervalTicks = IntegrationConfig.TOUGH_AS_NAILS_POLL_INTERVAL_TICKS;
-        public final ForgeConfigSpec.ConfigValue<List<? extends String>> toughAsNailsTemperatureScentMultipliers = IntegrationConfig.TOUGH_AS_NAILS_TEMPERATURE_SCENT_MULTIPLIERS;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsHyperthermiaScentMultiplier = IntegrationConfig.TOUGH_AS_NAILS_HYPERTHERMIA_SCENT_MULTIPLIER;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsHyperthermiaSoundMultiplier = IntegrationConfig.TOUGH_AS_NAILS_HYPERTHERMIA_SOUND_MULTIPLIER;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsThirstScentMultiplierAtEmpty = IntegrationConfig.TOUGH_AS_NAILS_THIRST_SCENT_MULTIPLIER_AT_EMPTY;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsThirstSoundMultiplierAtEmpty = IntegrationConfig.TOUGH_AS_NAILS_THIRST_SOUND_MULTIPLIER_AT_EMPTY;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolArmorSoundMultiplierPerPiece = IntegrationConfig.TOUGH_AS_NAILS_WOOL_ARMOR_SOUND_MULTIPLIER_PER_PIECE;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolArmorMinimumSoundMultiplier = IntegrationConfig.TOUGH_AS_NAILS_WOOL_ARMOR_MINIMUM_SOUND_MULTIPLIER;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolWarmScentMultiplierPerPiece = IntegrationConfig.TOUGH_AS_NAILS_WOOL_WARM_SCENT_MULTIPLIER_PER_PIECE;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolHotScentMultiplierPerPiece = IntegrationConfig.TOUGH_AS_NAILS_WOOL_HOT_SCENT_MULTIPLIER_PER_PIECE;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsWoolHeatMaximumScentMultiplier = IntegrationConfig.TOUGH_AS_NAILS_WOOL_HEAT_MAXIMUM_SCENT_MULTIPLIER;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsLeafArmorScentMultiplierPerPiece = IntegrationConfig.TOUGH_AS_NAILS_LEAF_ARMOR_SCENT_MULTIPLIER_PER_PIECE;
-        public final ForgeConfigSpec.DoubleValue toughAsNailsLeafArmorMinimumScentMultiplier = IntegrationConfig.TOUGH_AS_NAILS_LEAF_ARMOR_MINIMUM_SCENT_MULTIPLIER;
+
 
         public final ForgeConfigSpec.BooleanValue enableScentSystem = ScentConfig.ENABLE_SCENT_SYSTEM;
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> scentEligibleMobs = ScentConfig.SCENT_ELIGIBLE_MOBS;
@@ -794,25 +832,6 @@ public class SoundAttractConfig {
         public final ForgeConfigSpec.DoubleValue scentParticleRenderDistance = ScentConfig.SCENT_PARTICLE_RENDER_DISTANCE;
         public final ForgeConfigSpec.IntValue scentNodeDurationTicks = ScentConfig.SCENT_NODE_DURATION_TICKS;
         public final ForgeConfigSpec.DoubleValue scentCreationIntervalBlocks = ScentConfig.SCENT_CREATION_INTERVAL_BLOCKS;
-        public final ForgeConfigSpec.IntValue playerOdorScanIntervalTicks = ScentConfig.PLAYER_ODOR_SCAN_INTERVAL_TICKS;
-        public final ForgeConfigSpec.ConfigValue<List<? extends String>> playerOdorItemValues = ScentConfig.PLAYER_ODOR_ITEM_VALUES;
-        public final ForgeConfigSpec.BooleanValue enableWindScent = ScentConfig.ENABLE_WIND_SCENT;
-        public final ForgeConfigSpec.DoubleValue windScentActivationThreshold = ScentConfig.WIND_SCENT_ACTIVATION_THRESHOLD;
-        public final ForgeConfigSpec.DoubleValue windScentDeactivationThreshold = ScentConfig.WIND_SCENT_DEACTIVATION_THRESHOLD;
-        public final ForgeConfigSpec.IntValue windScentUpdateIntervalTicks = ScentConfig.WIND_SCENT_UPDATE_INTERVAL_TICKS;
-        public final ForgeConfigSpec.IntValue windScentMaximumDistance = ScentConfig.WIND_SCENT_MAXIMUM_DISTANCE;
-        public final ForgeConfigSpec.IntValue windScentMaximumParcels = ScentConfig.WIND_SCENT_MAXIMUM_PARCELS;
-        public final ForgeConfigSpec.BooleanValue windScentRainDecay = ScentConfig.WIND_SCENT_RAIN_DECAY;
-        public final ForgeConfigSpec.DoubleValue windScentSpreadFactor = ScentConfig.WIND_SCENT_SPREAD_FACTOR;
-        public final ForgeConfigSpec.DoubleValue windScentBarrierLeakage = ScentConfig.WIND_SCENT_BARRIER_LEAKAGE;
-        public final ForgeConfigSpec.BooleanValue enableWindScentParticles = ScentConfig.ENABLE_WIND_SCENT_PARTICLES;
-        public final ForgeConfigSpec.IntValue windScentParticleIntervalTicks = ScentConfig.WIND_SCENT_PARTICLE_INTERVAL_TICKS;
-        public final ForgeConfigSpec.IntValue windScentParticleMaxPerViewer = ScentConfig.WIND_SCENT_PARTICLE_MAX_PER_VIEWER;
-        public final ForgeConfigSpec.DoubleValue windshieldScentReduction = ScentConfig.WINDSHIELD_SCENT_REDUCTION;
-        public final ForgeConfigSpec.IntValue windshieldScanDistance = ScentConfig.WINDSHIELD_SCAN_DISTANCE;
-        public final ForgeConfigSpec.DoubleValue windshieldMinimumWindSpeed = ScentConfig.WINDSHIELD_MINIMUM_WIND_SPEED;
-        public final ForgeConfigSpec.DoubleValue windshieldActivationThreshold = ScentConfig.WINDSHIELD_ACTIVATION_THRESHOLD;
-        public final ForgeConfigSpec.DoubleValue windshieldDeactivationThreshold = ScentConfig.WINDSHIELD_DEACTIVATION_THRESHOLD;
         public final ForgeConfigSpec.DoubleValue tempHeavyDecayThreshold = ScentConfig.TEMP_HEAVY_DECAY_THRESHOLD;
         public final ForgeConfigSpec.DoubleValue tempFreezeThreshold = ScentConfig.TEMP_FREEZE_THRESHOLD;
         public final ForgeConfigSpec.DoubleValue humidityPreserveThreshold = ScentConfig.HUMIDITY_PRESERVE_THRESHOLD;
@@ -835,10 +854,6 @@ public class SoundAttractConfig {
 
         public Common(ForgeConfigSpec.Builder builder) {
 
-
-
-
-
         }
 
     }
@@ -849,13 +864,60 @@ public class SoundAttractConfig {
             Object oldValue = config.get(oldPath);
 
             newValue.set((T) oldValue);
-            Soundattract.LOGGER.info("Migrated config value '{}' -> '{}'", oldPath, String.join(".", newValue.getPath()));
+            SoundAttractMod.LOGGER.info("Migrated config value '{}' -> '{}'", oldPath, String.join(".", newValue.getPath()));
         }
     }
 
+    private static void saveConfigSpec(ForgeConfigSpec spec, String name) {
+        if (spec == null || !spec.isLoaded()) {
+            return;
+        }
+        try {
+            spec.save();
+        } catch (Throwable t) {
+            SoundAttractMod.LOGGER.warn("[SoundAttract] {} config save failed after migration: {}", name, t.toString());
+        }
+    }
+
+    private static int ensureToughAsNailsArmorColorConfigEntries() {
+        if (COMMON == null || COMMON.customArmorColors == null) {
+            return 0;
+        }
+
+        List<String> armorColors = new ArrayList<>(COMMON.customArmorColors.get());
+        List<String> tanArmorColors = List.of(
+                "toughasnails:leaf_helmet;#48B518",
+                "toughasnails:leaf_chestplate;#48B518",
+                "toughasnails:leaf_leggings;#48B518",
+                "toughasnails:leaf_boots;#48B518",
+                "toughasnails:wool_helmet;#FFFFFF",
+                "toughasnails:wool_chestplate;#FFFFFF",
+                "toughasnails:wool_leggings;#FFFFFF",
+                "toughasnails:wool_boots;#FFFFFF");
+        int addedArmorColors = 0;
+        for (String entry : tanArmorColors) {
+            String itemId = entry.split(";")[0];
+            boolean present = armorColors.stream().anyMatch(existing -> existing != null && existing.trim().startsWith(itemId + ";"));
+            if (!present) {
+                armorColors.add(entry);
+                addedArmorColors++;
+            }
+        }
+
+        if (addedArmorColors > 0) {
+            COMMON.customArmorColors.set(armorColors);
+            SoundAttractMod.LOGGER.info("Added {} ToughAsNails armor color defaults.", addedArmorColors);
+            saveConfigSpec(StealthConfig.SPEC, "stealth");
+        }
+        return addedArmorColors;
+    }
+
     public static void bakeConfig() {
+        if (!commonConfigsReady()) {
+            return;
+        }
         if (COMMON.configSchemaVersion.get() < 12) {
-            Soundattract.LOGGER.info("Config migration: Sound muffling factors updated to new defaults (Schema v12).");
+            SoundAttractMod.LOGGER.info("Config migration: Sound muffling factors updated to new defaults (Schema v12).");
             COMMON.mufflingFactorWool.set(0.75);
             COMMON.mufflingFactorSolid.set(0.85);
             COMMON.mufflingFactorNonSolid.set(0.93);
@@ -863,13 +925,57 @@ public class SoundAttractConfig {
             COMMON.configSchemaVersion.set(12);
         }
 
+        if (COMMON.configSchemaVersion.get() < 13) {
+            SoundAttractMod.LOGGER.info("Config migration: Updating attracted entities to include new Spore support (Schema v13).");
+
+            List<String> currentEntities = new ArrayList<>(COMMON.attractedEntities.get());
+            List<? extends String> defaultEntities = GeneralConfig.ATTRACTED_ENTITIES.getDefault();
+
+            int addedCount = 0;
+            for (String entityId : defaultEntities) {
+                if (!currentEntities.contains(entityId)) {
+                    currentEntities.add(entityId);
+                    addedCount++;
+                }
+            }
+
+            if (addedCount > 0) {
+                COMMON.attractedEntities.set(currentEntities);
+                SoundAttractMod.LOGGER.info("Added {} new default entities to the attracted list.", addedCount);
+            }
+
+            COMMON.configSchemaVersion.set(13);
+        }
+
+        if (COMMON.configSchemaVersion.get() < 14) {
+            SoundAttractMod.LOGGER.info("Config migration: Updating sound whitelist to include new Spore sounds (Schema v14).");
+
+            List<String> currentWhitelist = new ArrayList<>(COMMON.soundIdWhitelist.get());
+            List<? extends String> defaultWhitelist = GeneralConfig.SOUND_ID_WHITELIST.getDefault();
+
+            int addedCount = 0;
+            for (String soundId : defaultWhitelist) {
+                if (!currentWhitelist.contains(soundId)) {
+                    currentWhitelist.add(soundId);
+                    addedCount++;
+                }
+            }
+
+            if (addedCount > 0) {
+                COMMON.soundIdWhitelist.set(currentWhitelist);
+                SoundAttractMod.LOGGER.info("Added {} new default sounds to the whitelist.", addedCount);
+            }
+
+            COMMON.configSchemaVersion.set(14);
+        }
+
         if (COMMON.configSchemaVersion.get() < 15) {
-            Soundattract.LOGGER.info("Config migration: Adding Quantified sound score slice cache settings (Schema v15).");
+            SoundAttractMod.LOGGER.info("Config migration: Adding Quantified sound score slice cache settings (Schema v15).");
             COMMON.configSchemaVersion.set(15);
         }
 
         if (COMMON.configSchemaVersion.get() < 16) {
-            Soundattract.LOGGER.info("Config migration: Adding floor creek + arrow investigation defaults (Schema v16).");
+            SoundAttractMod.LOGGER.info("Config migration: Adding floor creek + arrow investigation defaults (Schema v16).");
 
             List<String> whitelist = new ArrayList<>(COMMON.soundIdWhitelist.get());
             List<String> toAddWhitelist = List.of(
@@ -882,7 +988,7 @@ public class SoundAttractConfig {
             }
             if (addedWhitelist > 0) {
                 COMMON.soundIdWhitelist.set(whitelist);
-                Soundattract.LOGGER.info("Added {} sound ids to whitelist (v16).", addedWhitelist);
+                SoundAttractMod.LOGGER.info("Added {} sound ids to whitelist (v16).", addedWhitelist);
             }
 
             List<String> defaults = new ArrayList<>(COMMON.rawSoundDefaults.get());
@@ -898,11 +1004,51 @@ public class SoundAttractConfig {
             }
             if (addedDefaults > 0) {
                 COMMON.rawSoundDefaults.set(defaults);
-                Soundattract.LOGGER.info("Added {} sound defaults (v16).", addedDefaults);
+                SoundAttractMod.LOGGER.info("Added {} sound defaults (v16).", addedDefaults);
             }
 
             COMMON.configSchemaVersion.set(16);
         }
+
+        if (COMMON.configSchemaVersion.get() < 17) {
+            COMMON.configSchemaVersion.set(17);
+        }
+
+        if (COMMON.configSchemaVersion.get() < 18) {
+            SoundAttractMod.LOGGER.info("Config migration: Adding ToughAsNails armor color defaults (Schema v18).");
+
+            ensureToughAsNailsArmorColorConfigEntries();
+            COMMON.configSchemaVersion.set(18);
+            saveConfigSpec(GeneralConfig.SPEC, "general");
+        }
+
+        if (COMMON.configSchemaVersion.get() < 19) {
+            List<String> previousOdorDefaults = List.of(
+                    "minecraft:rotten_flesh=1.0",
+                    "minecraft:beef=1.0",
+                    "minecraft:porkchop=1.0",
+                    "minecraft:chicken=1.0",
+                    "minecraft:mutton=1.0",
+                    "minecraft:rabbit=1.0",
+                    "minecraft:cod=0.5",
+                    "minecraft:salmon=0.5");
+            List<String> configuredOdorValues = new ArrayList<>(COMMON.playerOdorItemValues.get());
+            if (configuredOdorValues.equals(previousOdorDefaults)) {
+                COMMON.playerOdorItemValues.set(new ArrayList<>(COMMON.playerOdorItemValues.getDefault()));
+                saveConfigSpec(ScentConfig.SPEC, "scent");
+                SoundAttractMod.LOGGER.info("Config migration: Reduced default food odor values (Schema v19).");
+            }
+            COMMON.configSchemaVersion.set(19);
+            saveConfigSpec(GeneralConfig.SPEC, "general");
+        }
+
+        // Version 17 and 20 only add sounds of a mod that does not exist on Fabric.
+        if (COMMON.configSchemaVersion.get() < 20) {
+            COMMON.configSchemaVersion.set(20);
+            saveConfigSpec(GeneralConfig.SPEC, "general");
+        }
+
+        ensureToughAsNailsArmorColorConfigEntries();
 
         SOUND_ID_WHITELIST_CACHE.clear();
         COMMON.soundIdWhitelist.get().forEach(idStr -> {
@@ -910,7 +1056,7 @@ public class SoundAttractConfig {
             if (loc != null) {
                 SOUND_ID_WHITELIST_CACHE.add(loc);
             } else {
-                Soundattract.LOGGER.warn("Invalid ResourceLocation in soundIdWhitelist: {}", idStr);
+                SoundAttractMod.LOGGER.warn("Invalid ResourceLocation in soundIdWhitelist: {}", idStr);
             }
         });
         ATTRACTED_ENTITY_TYPES_CACHE.clear();
@@ -926,7 +1072,7 @@ public class SoundAttractConfig {
                 if (loc != null) {
                     STEALTH_BYPASS_ENTITY_TYPES_CACHE.add(loc);
                 } else {
-                    Soundattract.LOGGER.warn("Invalid ResourceLocation in stealthBypassMobIds: {}", entry);
+                    SoundAttractMod.LOGGER.warn("Invalid ResourceLocation in stealthBypassMobIds: {}", entry);
                 }
             }
         }
@@ -945,14 +1091,16 @@ public class SoundAttractConfig {
             for (String idStr : COMMON.investigateProjectileIds.get()) {
                 ResourceLocation loc = ResourceLocation.tryParse(idStr);
                 if (loc == null) {
-                    Soundattract.LOGGER.warn("investigateProjectileIds: invalid id '{}'", idStr);
+                    SoundAttractMod.LOGGER.warn("investigateProjectileIds: invalid id '{}'", idStr);
                     continue;
                 }
                 net.minecraft.world.entity.EntityType<?> type =
-                        net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.get(loc);
+                        com.example.soundattract.platform.registries.ForgeRegistries.ENTITY_TYPES.getValue(loc);
                 if (type == null) {
-                    if (COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-                        Soundattract.LOGGER.debug("investigateProjectileIds: unknown entity type '{}'", idStr);
+                    if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.ARROW_INVESTIGATION)) {
+                        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.ARROW_INVESTIGATION)) {
+                            SoundAttractMod.LOGGER.debug("investigateProjectileIds: unknown entity type '{}'", idStr);
+                        }
                     }
                     continue;
                 }
@@ -973,7 +1121,7 @@ public class SoundAttractConfig {
                             SOUND_DEFAULT_ENTRIES_CACHE.put(soundId, new SoundDefaultEntry(range, weight));
                         }
                     } catch (NumberFormatException e) {
-                        Soundattract.LOGGER.warn("Could not parse range/weight for sound default entry: {}", entry, e);
+                        SoundAttractMod.LOGGER.warn("Could not parse range/weight for sound default entry: {}", entry, e);
                     }
                 }
             });
@@ -1008,32 +1156,32 @@ public class SoundAttractConfig {
 
         CUSTOM_LIQUID_BLOCKS_CACHE.clear();
         if (COMMON.customLiquidBlocks != null) {
-            COMMON.customLiquidBlocks.get().forEach(id -> CUSTOM_LIQUID_BLOCKS_CACHE.add(ResourceLocation.tryParse(id)));
+            COMMON.customLiquidBlocks.get().forEach(id -> CUSTOM_LIQUID_BLOCKS_CACHE.add(new ResourceLocation(id)));
         }
         CUSTOM_WOOL_BLOCKS_CACHE.clear();
         if (COMMON.customWoolBlocks != null) {
-            COMMON.customWoolBlocks.get().forEach(id -> CUSTOM_WOOL_BLOCKS_CACHE.add(ResourceLocation.tryParse(id)));
+            COMMON.customWoolBlocks.get().forEach(id -> CUSTOM_WOOL_BLOCKS_CACHE.add(new ResourceLocation(id)));
         }
         CUSTOM_SOLID_BLOCKS_CACHE.clear();
         if (COMMON.customSolidBlocks != null) {
-            COMMON.customSolidBlocks.get().forEach(id -> CUSTOM_SOLID_BLOCKS_CACHE.add(ResourceLocation.tryParse(id)));
+            COMMON.customSolidBlocks.get().forEach(id -> CUSTOM_SOLID_BLOCKS_CACHE.add(new ResourceLocation(id)));
         }
         CUSTOM_NON_SOLID_BLOCKS_CACHE.clear();
         if (COMMON.customNonSolidBlocks != null) {
-            COMMON.customNonSolidBlocks.get().forEach(id -> CUSTOM_NON_SOLID_BLOCKS_CACHE.add(ResourceLocation.tryParse(id)));
+            COMMON.customNonSolidBlocks.get().forEach(id -> CUSTOM_NON_SOLID_BLOCKS_CACHE.add(new ResourceLocation(id)));
         }
         CUSTOM_THIN_BLOCKS_CACHE.clear();
         if (COMMON.customThinBlocks != null) {
-            COMMON.customThinBlocks.get().forEach(id -> CUSTOM_THIN_BLOCKS_CACHE.add(ResourceLocation.tryParse(id)));
+            COMMON.customThinBlocks.get().forEach(id -> CUSTOM_THIN_BLOCKS_CACHE.add(new ResourceLocation(id)));
         }
         CUSTOM_AIR_BLOCKS_CACHE.clear();
         if (COMMON.customAirBlocks != null) {
-            COMMON.customAirBlocks.get().forEach(id -> CUSTOM_AIR_BLOCKS_CACHE.add(ResourceLocation.tryParse(id)));
+            COMMON.customAirBlocks.get().forEach(id -> CUSTOM_AIR_BLOCKS_CACHE.add(new ResourceLocation(id)));
         }
 
         parseAndCacheNonBlockingVisionAllowList();
 
-        TACZ_ENABLED_CACHE = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("tacz") && (!serverReady() || SERVER.enableTaczIntegration.get());
+        TACZ_ENABLED_CACHE = ModList.get().isLoaded("tacz") && (!serverReady() || SERVER.enableTaczIntegration.get());
         TACZ_RELOAD_RANGE_CACHE = COMMON.taczReloadRange.get();
         TACZ_RELOAD_WEIGHT_CACHE = COMMON.taczReloadWeight.get();
         TACZ_SHOOT_RANGE_CACHE = COMMON.taczShootRange.get();
@@ -1080,7 +1228,7 @@ public class SoundAttractConfig {
                     TACZ_MUZZLE_FLASH_REDUCTION_CACHE.put(rl, reductionValue);
                 }
             } catch (Exception e) {
-                Soundattract.LOGGER.warn("Failed to parse muzzle flash reduction entry: {}", raw, e);
+                SoundAttractMod.LOGGER.warn("Failed to parse muzzle flash reduction entry: {}", raw, e);
             }
         }
 
@@ -1121,7 +1269,7 @@ public class SoundAttractConfig {
 
         parseAndCacheCustomArmorColors();
 
-        POINT_BLANK_ENABLED_CACHE = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("pointblank") && (!serverReady() || SERVER.enablePointBlankIntegration.get());
+        POINT_BLANK_ENABLED_CACHE = com.example.soundattract.platform.fml.ModList.get().isLoaded("pointblank") && (!serverReady() || SERVER.enablePointBlankIntegration.get());
         POINT_BLANK_RELOAD_RANGE_CACHE = COMMON.pointBlankReloadRange.get();
         POINT_BLANK_RELOAD_WEIGHT_CACHE = COMMON.pointBlankReloadWeight.get();
         POINT_BLANK_SHOOT_RANGE_CACHE = COMMON.pointBlankShootRange.get();
@@ -1138,7 +1286,7 @@ public class SoundAttractConfig {
                     POINT_BLANK_GUN_RANGE_CACHE.put(rl, range);
                 }
             } catch (Exception e) {
-                Soundattract.LOGGER.warn("Failed to parse Point Blank gun range entry: {}", raw, e);
+                SoundAttractMod.LOGGER.warn("Failed to parse Point Blank gun range entry: {}", raw, e);
             }
         }
 
@@ -1153,7 +1301,7 @@ public class SoundAttractConfig {
                     POINT_BLANK_ATTACHMENT_REDUCTION_CACHE.put(rl, reduction);
                 }
             } catch (Exception e) {
-                Soundattract.LOGGER.warn("Failed to parse Point Blank attachment reduction entry: {}", raw, e);
+                SoundAttractMod.LOGGER.warn("Failed to parse Point Blank attachment reduction entry: {}", raw, e);
             }
         }
         POINT_BLANK_ATTACHMENT_REDUCTION_DEFAULT_CACHE = COMMON.pointBlankAttachmentReductionDefault.get();
@@ -1169,7 +1317,7 @@ public class SoundAttractConfig {
                     POINT_BLANK_MUZZLE_FLASH_REDUCTION_CACHE.put(rl, reduction);
                 }
             } catch (Exception e) {
-                Soundattract.LOGGER.warn("Failed to parse Point Blank muzzle flash reduction entry: {}", raw, e);
+                SoundAttractMod.LOGGER.warn("Failed to parse Point Blank muzzle flash reduction entry: {}", raw, e);
             }
         }
 
@@ -1213,13 +1361,13 @@ public class SoundAttractConfig {
                 String[] parts = profileString.split(";", -1);
 
                 if (parts.length < 1 || parts[0].trim().isEmpty()) {
-                    Soundattract.LOGGER.warn("Skipping mob profile with empty or missing name: '{}'", profileString);
+                    SoundAttractMod.LOGGER.warn("Skipping mob profile with empty or missing name: '{}'", profileString);
                     continue;
                 }
                 String profileName = parts[0].trim();
 
                 if (parts.length < 5) {
-                    Soundattract.LOGGER.warn("Skipping malformed mob profile string for '{}' (expected 5 parts, got {}): '{}'", profileName, parts.length, profileString);
+                    SoundAttractMod.LOGGER.warn("Skipping malformed mob profile string for '{}' (expected 5 parts, got {}): '{}'", profileName, parts.length, profileString);
                     continue;
                 }
 
@@ -1230,18 +1378,18 @@ public class SoundAttractConfig {
 
                 String mobIdString = parts[1].trim();
                 net.minecraft.advancements.critereon.EntityPredicate.Builder predicateBuilder = net.minecraft.advancements.critereon.EntityPredicate.Builder.entity();
-                
+
                 if (!mobIdString.isEmpty() && !mobIdString.equals("*")) {
                     mobId = net.minecraft.resources.ResourceLocation.tryParse(mobIdString);
                     if (mobId != null) {
-                         net.minecraft.world.entity.EntityType<?> type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.get(mobId);
-                         if (type != null && type != net.minecraft.world.entity.EntityType.PIG && !mobId.equals(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(net.minecraft.world.entity.EntityType.PIG))) {
+                         net.minecraft.world.entity.EntityType<?> type = com.example.soundattract.platform.registries.ForgeRegistries.ENTITY_TYPES.getValue(mobId);
+                         if (type != null && type != net.minecraft.world.entity.EntityType.PIG && !mobId.equals(com.example.soundattract.platform.registries.ForgeRegistries.ENTITY_TYPES.getKey(net.minecraft.world.entity.EntityType.PIG))) {
                              predicateBuilder.of(type);
                          } else if (type == null) {
-                            Soundattract.LOGGER.warn("Invalid or missing mob ID '{}' for profile '{}'.", mobIdString, profileName);
+                            SoundAttractMod.LOGGER.warn("Invalid or missing mob ID '{}' for profile '{}'.", mobIdString, profileName);
                          }
                     } else {
-                        Soundattract.LOGGER.warn("Invalid mob ID format '{}' for profile '{}'. Matching will cover all mobs if allowed.", mobIdString, profileName);
+                        SoundAttractMod.LOGGER.warn("Invalid mob ID format '{}' for profile '{}'. Matching will cover all mobs if allowed.", mobIdString, profileName);
                     }
                 }
 
@@ -1251,7 +1399,7 @@ public class SoundAttractConfig {
                         nbtMatcher = net.minecraft.nbt.TagParser.parseTag(nbtMatcherString);
                         predicateBuilder.nbt(new net.minecraft.advancements.critereon.NbtPredicate(nbtMatcher));
                     } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
-                        Soundattract.LOGGER.warn("Invalid NBT matcher string '{}' for profile '{}': {}. NBT matching will be skipped for this profile.", nbtMatcherString, profileName, e.getMessage());
+                        SoundAttractMod.LOGGER.warn("Invalid NBT matcher string '{}' for profile '{}': {}. NBT matching will be skipped for this profile.", nbtMatcherString, profileName, e.getMessage());
                     }
                 }
 
@@ -1266,7 +1414,7 @@ public class SoundAttractConfig {
                             com.example.soundattract.config.SoundOverride so = com.example.soundattract.config.SoundOverride.parse(raw);
                             soundOverrides.put(so.getSoundId(), so);
                         } catch (IllegalArgumentException e) {
-                            Soundattract.LOGGER.warn(
+                            SoundAttractMod.LOGGER.warn(
                                     "Malformed sound override entry '{}' for profile '{}': {}. Skipping.",
                                     raw, profileName, e.getMessage()
                             );
@@ -1284,14 +1432,14 @@ public class SoundAttractConfig {
                                 double value = Double.parseDouble(doParts[1].trim());
                                 detectionOverrides.put(stance, value);
                             } catch (IllegalArgumentException e) {
-                                Soundattract.LOGGER.warn("Invalid player stance or value in detection override '{}' for profile '{}'. Valid stances: STANDING, SNEAKING, CRAWLING. Skipping this override.", detectionOverrideEntry.trim(), profileName, e);
+                                SoundAttractMod.LOGGER.warn("Invalid player stance or value in detection override '{}' for profile '{}'. Valid stances: STANDING, SNEAKING, CRAWLING. Skipping this override.", detectionOverrideEntry.trim(), profileName, e);
                             }
                         } else {
-                            Soundattract.LOGGER.warn("Malformed detection override entry '{}' for profile '{}'. Expected 'stanceName:value'. Skipping this override.", detectionOverrideEntry.trim(), profileName);
+                            SoundAttractMod.LOGGER.warn("Malformed detection override entry '{}' for profile '{}'. Expected 'stanceName:value'. Skipping this override.", detectionOverrideEntry.trim(), profileName);
                         }
                     }
                 }
-                
+
 
                 com.example.soundattract.config.MobProfile2 profile = new com.example.soundattract.config.MobProfile2(
                     profileName,
@@ -1302,8 +1450,8 @@ public class SoundAttractConfig {
                 );
 
                 tmpMobProfiles.add(profile);
-                if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.info("Successfully parsed and cached LEGACY mob profile: {}", profileName);
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.SOUND_ATTRACTION)) {
+                    SoundAttractMod.LOGGER.info("Successfully parsed and cached LEGACY mob profile: {}", profileName);
                 }
             }
         }
@@ -1319,9 +1467,9 @@ public class SoundAttractConfig {
                 merged.addAll(tmpMobProfiles);
                 merged.addAll(DP_MOB_PROFILES_CACHE);
             }
-            SPECIAL_MOB_PROFILES_CACHE = merged;
+            SPECIAL_MOB_PROFILES_CACHE = List.copyOf(merged);
         } else {
-            SPECIAL_MOB_PROFILES_CACHE = tmpMobProfiles;
+            SPECIAL_MOB_PROFILES_CACHE = List.copyOf(tmpMobProfiles);
         }
 
         List<com.example.soundattract.config.PlayerProfile2> tmpPlayerProfiles = new ArrayList<>();
@@ -1331,26 +1479,26 @@ public class SoundAttractConfig {
                 String[] parts = profileString.split(";", -1);
 
                 if (parts.length < 1 || parts[0].trim().isEmpty()) {
-                    Soundattract.LOGGER.warn("Skipping player profile with empty or missing name: '{}'", profileString);
+                    SoundAttractMod.LOGGER.warn("Skipping player profile with empty or missing name: '{}'", profileString);
                     continue;
                 }
                 String profileName = parts[0].trim();
 
                 if (parts.length < 3) {
-                    Soundattract.LOGGER.warn("Skipping malformed player profile string for '{}' (expected 3 parts, got {}): '{}'", profileName, parts.length, profileString);
+                    SoundAttractMod.LOGGER.warn("Skipping malformed player profile string for '{}' (expected 3 parts, got {}): '{}'", profileName, parts.length, profileString);
                     continue;
                 }
 
                 String nbtMatcherString = parts[1].trim();
                 java.util.Map<PlayerStance, Double> detectionOverrides = new java.util.HashMap<>();
                 net.minecraft.advancements.critereon.EntityPredicate.Builder predicateBuilder = net.minecraft.advancements.critereon.EntityPredicate.Builder.entity();
-                
+
                 if (!nbtMatcherString.isEmpty()) {
                      try {
                         net.minecraft.nbt.CompoundTag nbtMatcher = net.minecraft.nbt.TagParser.parseTag(nbtMatcherString);
                         predicateBuilder.nbt(new net.minecraft.advancements.critereon.NbtPredicate(nbtMatcher));
                     } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
-                        Soundattract.LOGGER.warn("Invalid NBT matcher string '{}' for player profile '{}': {}. NBT matching will be skipped for this profile.", nbtMatcherString, profileName, e.getMessage());
+                        SoundAttractMod.LOGGER.warn("Invalid NBT matcher string '{}' for player profile '{}': {}. NBT matching will be skipped for this profile.", nbtMatcherString, profileName, e.getMessage());
                     }
                 }
 
@@ -1364,10 +1512,10 @@ public class SoundAttractConfig {
                                 double value = Double.parseDouble(doParts[1].trim());
                                 detectionOverrides.put(stance, value);
                             } catch (IllegalArgumentException e) {
-                                Soundattract.LOGGER.warn("Invalid player stance or value in detection override '{}' for player profile '{}'. Valid stances: STANDING, SNEAKING, CRAWLING. Skipping this override.", detectionOverrideEntry.trim(), profileName, e);
+                                SoundAttractMod.LOGGER.warn("Invalid player stance or value in detection override '{}' for player profile '{}'. Valid stances: STANDING, SNEAKING, CRAWLING. Skipping this override.", detectionOverrideEntry.trim(), profileName, e);
                             }
                         } else {
-                            Soundattract.LOGGER.warn("Malformed detection override entry '{}' for player profile '{}'. Expected 'stanceName:value'. Skipping this override.", detectionOverrideEntry.trim(), profileName);
+                            SoundAttractMod.LOGGER.warn("Malformed detection override entry '{}' for player profile '{}'. Expected 'stanceName:value'. Skipping this override.", detectionOverrideEntry.trim(), profileName);
                         }
                     }
                 }
@@ -1380,8 +1528,8 @@ public class SoundAttractConfig {
                     java.util.Optional.of(com.example.soundattract.config.ScentVisibilityConfig.DEFAULT)
                 );
                 tmpPlayerProfiles.add(profile);
-                if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-                    Soundattract.LOGGER.info("Successfully parsed and cached LEGACY player profile: {}", profileName);
+                if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.STEALTH_DETECTION)) {
+                    SoundAttractMod.LOGGER.info("Successfully parsed and cached LEGACY player profile: {}", profileName);
                 }
             }
         }
@@ -1393,20 +1541,21 @@ public class SoundAttractConfig {
                 mergedPlayers.addAll(tmpPlayerProfiles);
                 mergedPlayers.addAll(DP_PLAYER_PROFILES_CACHE);
             }
-            SPECIAL_PLAYER_PROFILES_CACHE = mergedPlayers;
+            SPECIAL_PLAYER_PROFILES_CACHE = List.copyOf(mergedPlayers);
         } else {
-            SPECIAL_PLAYER_PROFILES_CACHE = tmpPlayerProfiles;
+            SPECIAL_PLAYER_PROFILES_CACHE = List.copyOf(tmpPlayerProfiles);
         }
 
         parseAndCachePlayerActionConfig();
         com.example.soundattract.camo.CamoMaterialRegistry.parseConfig();
 
         com.example.soundattract.event.StealthDetectionEvents.reinitializeCaches();
+        com.example.soundattract.ai.ClueDirector.invalidatePolicy();
         com.example.soundattract.event.ScentEvents.reinitializeCaches();
         com.example.soundattract.pathfinding.PathTaskScheduler.reinitializeCaches();
 
-        if (COMMON != null && COMMON.debugLogging != null && COMMON.debugLogging.get()) {
-            Soundattract.LOGGER.info(
+        if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.DATAPACK_RELOAD)) {
+            SoundAttractMod.LOGGER.info(
                     "SoundAttractConfig: Baked config. {} special mob profiles loaded. {} special player profiles loaded. {} sound defaults. {} whitelist.",
                     SPECIAL_MOB_PROFILES_CACHE.size(),
                     SPECIAL_PLAYER_PROFILES_CACHE.size(),
@@ -1414,8 +1563,6 @@ public class SoundAttractConfig {
                     SOUND_ID_WHITELIST_CACHE.size()
             );
         }
-
-        FLEE_FROM_FIRE_ELIGIBLE_SET.clear();
     }
 
     public static com.example.soundattract.config.MobProfile2 getMatchingProfile(Mob mob) {
@@ -1428,7 +1575,7 @@ public class SoundAttractConfig {
         }
 
         if (QuantifiedCacheCompat.isUsable()) {
-            long staggerTicks = Math.abs(mob.getUUID().getLeastSignificantBits() % 20); 
+            long staggerTicks = Math.abs(mob.getUUID().getLeastSignificantBits() % 20);
             String key = new StringBuilder(96)
                 .append(mob.getUUID().toString()).append('|')
                 .append(SPECIAL_MOB_PROFILES_CACHE.size())

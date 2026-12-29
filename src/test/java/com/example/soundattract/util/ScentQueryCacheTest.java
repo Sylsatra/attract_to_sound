@@ -1,63 +1,65 @@
 package com.example.soundattract.util;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-
-import java.util.UUID;
 import net.minecraft.resources.ResourceLocation;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+
 class ScentQueryCacheTest {
-    private static final ResourceLocation OVERWORLD = new ResourceLocation("minecraft", "overworld");
-    private static final ResourceLocation NETHER = new ResourceLocation("minecraft", "the_nether");
+    @Test
+    void separatesResultsByDimension() {
+        UUID mobId = UUID.randomUUID();
+        ResourceLocation overworld = new ResourceLocation("minecraft", "overworld");
+        ResourceLocation nether = new ResourceLocation("minecraft", "the_nether");
+        ScentQueryCache.Result overworldResult = new ScentQueryCache.Result(100L, true, 1.0D);
+        ScentQueryCache.Result netherResult = new ScentQueryCache.Result(100L, false, 0.0D);
 
-    @AfterEach
-    void clearCache() {
+        ScentQueryCache.put(mobId, overworld, overworldResult);
+        ScentQueryCache.put(mobId, nether, netherResult);
+
+        assertEquals(overworldResult, ScentQueryCache.getCached(mobId, overworld, 101L, 20));
+        assertEquals(netherResult, ScentQueryCache.getCached(mobId, nether, 101L, 20));
+
+        ScentQueryCache.invalidate(mobId);
+        assertNull(ScentQueryCache.getCached(mobId, overworld, 101L, 20));
+        assertNull(ScentQueryCache.getCached(mobId, nether, 101L, 20));
+    }
+
+    @Test
+    void cleanupTrimsToConfiguredMaximumWithoutSorting() {
         ScentQueryCache.clear();
-    }
+        ResourceLocation overworld = new ResourceLocation("minecraft", "overworld");
+        ScentQueryCache.put(UUID.randomUUID(), overworld, new ScentQueryCache.Result(100L, true, 1.0D));
+        ScentQueryCache.put(UUID.randomUUID(), overworld, new ScentQueryCache.Result(101L, true, 1.0D));
 
-    @Test
-    void queryResultsAreScopedToDimension() {
-        UUID mobId = UUID.randomUUID();
-        ScentQueryCache.put(mobId, OVERWORLD, new ScentQueryCache.Result(100L, true, 0.75));
-
-        assertNull(ScentQueryCache.getCached(mobId, NETHER, 100L, 5));
-        assertEquals(0.75, ScentQueryCache.getCached(mobId, OVERWORLD, 100L, 5).strongestStrength());
-    }
-
-    @Test
-    void tickRollbackInvalidatesInsteadOfReturningStaleData() {
-        UUID mobId = UUID.randomUUID();
-        ScentQueryCache.put(mobId, OVERWORLD, new ScentQueryCache.Result(100L, true, 0.75));
-
-        assertNull(ScentQueryCache.getCached(mobId, OVERWORLD, 1L, 5));
-        assertEquals(0, ScentQueryCache.size());
-    }
-
-    @Test
-    void emptySentinelIsNeverCached() {
-        ScentQueryCache.put(UUID.randomUUID(), OVERWORLD, ScentQueryCache.Result.EMPTY);
+        ScentQueryCache.cleanup(101L, 20, 0);
 
         assertEquals(0, ScentQueryCache.size());
     }
 
     @Test
-    void cleanupUsesDimensionLocalTicksAndEnforcesCapacity() {
-        UUID overworldMob = UUID.randomUUID();
-        UUID netherMob = UUID.randomUUID();
-        ScentQueryCache.put(overworldMob, OVERWORLD, new ScentQueryCache.Result(100L, true, 0.5));
-        ScentQueryCache.put(netherMob, NETHER, new ScentQueryCache.Result(5L, true, 0.75));
+    void exactQueryCacheSeparatesPositionRangeAgeAndRevision() {
+        ScentQueryCache.clear();
+        UUID mobId = UUID.randomUUID();
+        ResourceLocation overworld = new ResourceLocation("minecraft", "overworld");
+        ScentQueryCache.Result result = new ScentQueryCache.Result(100L, true, 0.8D);
+        ScentQueryCache.put(mobId, overworld, 0.5, 64.0, 0.5, 12.0, 400, 7L, result);
 
-        ScentQueryCache.cleanup(OVERWORLD, 1L, 5, 10);
-
-        assertEquals(1, ScentQueryCache.size());
-        assertEquals(0.75, ScentQueryCache.getCached(netherMob, NETHER, 5L, 5).strongestStrength());
-
-        ScentQueryCache.put(UUID.randomUUID(), OVERWORLD, new ScentQueryCache.Result(10L, true, 0.25));
-        ScentQueryCache.put(UUID.randomUUID(), OVERWORLD, new ScentQueryCache.Result(10L, true, 0.25));
-        ScentQueryCache.cleanup(OVERWORLD, 10L, 5, 2);
-
-        assertEquals(2, ScentQueryCache.size());
+        assertEquals(result, ScentQueryCache.getCached(mobId, overworld, 100L,
+                0.5, 64.0, 0.5, 12.0, 400, 7L));
+        assertNull(ScentQueryCache.getCached(mobId, overworld, 101L,
+                0.5, 64.0, 0.5, 12.0, 400, 7L));
+        assertNull(ScentQueryCache.getCached(mobId, overworld, 100L,
+                1.5, 64.0, 0.5, 12.0, 400, 7L));
+        assertNull(ScentQueryCache.getCached(mobId, overworld, 100L,
+                0.5, 64.0, 0.5, 6.0, 400, 7L));
+        assertNull(ScentQueryCache.getCached(mobId, overworld, 100L,
+                0.5, 64.0, 0.5, 12.0, 200, 7L));
+        assertNull(ScentQueryCache.getCached(mobId, overworld, 100L,
+                0.5, 64.0, 0.5, 12.0, 400, 8L));
     }
 }

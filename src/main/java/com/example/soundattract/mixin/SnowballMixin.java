@@ -15,7 +15,7 @@ public abstract class SnowballMixin {
     @Inject(method = "onHitEntity", at = @At("HEAD"))
     private void soundattract$onSnowballHit(EntityHitResult result, CallbackInfo ci) {
         if (result.getEntity() instanceof net.minecraft.world.entity.LivingEntity entity) {
-            CamouflageCapability.getCapability(entity).ifPresent(camo -> {
+            CamouflageCapability.of(entity).ifPresent(camo -> {
                 camo.onSnowballed(entity);
             });
         }

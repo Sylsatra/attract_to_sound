@@ -27,7 +27,12 @@ final class TraversalCorridorWitness {
         }
     }
 
-    private record WitnessCell(BlockPos pos, String fingerprint) {
+    /** The look is only there to recognise an unchanged block quickly; the fingerprint decides. */
+    private record WitnessCell(BlockPos pos, String fingerprint, WallProfileScanner.CellLook look) {
+        WitnessCell(BlockPos pos, String fingerprint) {
+            this(pos, fingerprint, null);
+        }
+
         WitnessCell {
             pos = pos == null ? null : pos.immutable();
             fingerprint = fingerprint == null ? "" : fingerprint;
@@ -111,7 +116,7 @@ final class TraversalCorridorWitness {
                                             int ceilWidthUnits, int ceilHeightUnits) {
         List<WitnessMember> roster = new ArrayList<>();
         for (UUID id : rosterIds) {
-            roster.add(new WitnessMember(id, new ResourceLocation("minecraft", "zombie"), ceilWidthUnits, ceilHeightUnits));
+            roster.add(new WitnessMember(id, new ResourceLocation("minecraft:zombie"), ceilWidthUnits, ceilHeightUnits));
         }
         roster.sort(Comparator.comparing(WitnessMember::id).thenComparing(member -> Objects.toString(member.type())));
         EnvelopeBounds bounds = EnvelopeBounds.from(maxEnvelope);
@@ -275,16 +280,19 @@ final class TraversalCorridorWitness {
         if (level == null || pos == null) return false;
         long key = pos.asLong();
         WitnessCell existing = sink.get(key);
+        WallProfileScanner.CellLook look = WallProfileScanner.CellLook.at(level, pos);
+        if (existing != null && look != null && look.equals(existing.look())) return true;
         String fingerprint = WallProfileScanner.stateFingerprint(level, pos);
         if (fingerprint == null || fingerprint.isEmpty() || "unloaded".equals(fingerprint)) return false;
         if (existing != null) return Objects.equals(existing.fingerprint(), fingerprint);
         if (sink.size() >= budget) return false;
-        sink.put(key, new WitnessCell(pos, fingerprint));
+        sink.put(key, new WitnessCell(pos, fingerprint, look));
         return true;
     }
 
     private static boolean matches(ServerLevel level, WitnessCell cell) {
         if (cell == null || cell.pos() == null) return false;
+        if (cell.look() != null && cell.look().equals(WallProfileScanner.CellLook.at(level, cell.pos()))) return true;
         return Objects.equals(cell.fingerprint(), WallProfileScanner.stateFingerprint(level, cell.pos()));
     }
 
