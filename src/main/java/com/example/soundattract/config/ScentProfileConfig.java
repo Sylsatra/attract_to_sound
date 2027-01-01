@@ -5,7 +5,6 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import java.util.Optional;
 
-/** Scent settings of a mob profile. What it leaves out follows the scent config. */
 public record ScentProfileConfig(
     boolean enabled,
     Optional<Double> detectionRange,

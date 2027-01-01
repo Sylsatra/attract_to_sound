@@ -9,11 +9,12 @@ import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
 import com.example.soundattract.platform.fml.ModList;
 import com.example.soundattract.platform.common.MinecraftForge;
 import com.example.soundattract.platform.event.entity.EntityJoinLevelEvent;
+import com.example.soundattract.platform.event.entity.living.LivingAttackEvent;
 import com.example.soundattract.platform.event.entity.living.LivingDamageEvent;
 import com.example.soundattract.platform.event.server.ServerStoppingEvent;
 import com.example.soundattract.platform.event.TickEvent;
 
-/** Entry point for mobs that cling to vehicles. Safe to call without Create or Sable, which must never be imported here. */
+/** Safe to call without Create or Sable. Must not reference their classes. */
 public final class VehicleCompat {
     private static volatile boolean create;
     private static boolean listening;
@@ -26,20 +27,17 @@ public final class VehicleCompat {
             CreateVehicles.register();
             create = true;
             listen();
-            SoundAttractMod.LOGGER.info("Create detected. Mobs can cling to trains and minecart contraptions.");
         } catch (LinkageError e) {
             disableCreate(e);
         }
     }
 
-    /** Called by every mod support that adds vehicles. */
     public static void listen() {
         if (listening) return;
         listening = true;
         MinecraftForge.EVENT_BUS.register(VehicleCompat.class);
     }
 
-    /** Where a place on a contraption is in the world now, on either side; null when it cannot be told. */
     public static Vec3 toWorld(Entity vehicle, Vec3 local) {
         if (!create) return null;
         try {
@@ -76,21 +74,25 @@ public final class VehicleCompat {
     }
 
     @SubscribeEvent
+    public static void onAttacked(LivingAttackEvent event) {
+        if (event.getSource().getDirectEntity() instanceof Mob mob && VehicleSwarms.isShielded(event.getEntity(), mob)) event.setCanceled(true);
+    }
+
+    @SubscribeEvent
     public static void onDamaged(LivingDamageEvent event) {
         if (event.getEntity() instanceof Mob mob && CraftGripEntity.isClinging(mob)) VehicleSwarms.onHurt(mob, event.getAmount());
     }
 
-    /** The goal costs next to nothing while there is no vehicle. */
     @SubscribeEvent
     public static void onJoin(EntityJoinLevelEvent event) {
         if (event.getLevel().isClientSide || !(event.getEntity() instanceof Mob mob)) return;
         if (!IntegrationConfig.SPEC.isLoaded() || !SwarmMobs.isSwarmType(mob)) return;
         if (mob.goalSelector.getAvailableGoals().stream().noneMatch(goal -> goal.getGoal() instanceof ChaseVehicleGoal)) {
+            mob.goalSelector.addGoal(0, new ThrowAtVehicleGoal(mob));
             mob.goalSelector.addGoal(1, new ChaseVehicleGoal(mob));
         }
     }
 
-    /** Before the world is saved: a mob riding an unsaved grip would otherwise be lost. */
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
         VehicleSwarms.clear();

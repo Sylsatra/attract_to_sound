@@ -7,7 +7,7 @@ public final class DistExecutor {
     private DistExecutor() {
     }
 
-    /** Runs client-only (or server-only) code. The double supplier keeps its classes unloaded on the other side. */
+    /** The double supplier prevents class loading on the other side. */
     public static void unsafeRunWhenOn(Dist dist, Supplier<Runnable> code) {
         if (Dist.current() == dist) code.get().run();
     }

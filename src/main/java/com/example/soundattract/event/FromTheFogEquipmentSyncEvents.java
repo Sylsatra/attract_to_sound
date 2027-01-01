@@ -10,7 +10,6 @@ import com.example.soundattract.platform.fml.ModList;
 import com.example.soundattract.platform.fml.common.Mod;
 import com.example.soundattract.platform.network.PacketDistributor;
 
-/** Optional, tag-based bridge for From The Fog's equipment-rendered invisible model entities. */
 @Mod.EventBusSubscriber(modid = "soundattract")
 public final class FromTheFogEquipmentSyncEvents {
     private static final String FROM_THE_FOG_MOD_ID = "watching";

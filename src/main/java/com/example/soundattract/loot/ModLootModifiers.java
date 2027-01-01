@@ -21,18 +21,15 @@ public class ModLootModifiers {
         });
     }
 
-    /** Test/diagnostic evidence that Fabric's real table-load callback handled this ID. */
     public static boolean wasMarkerTableModified(ResourceLocation id) {
         return id != null && MODIFIED_MARKER_TABLES.contains(id);
     }
 
-    /** Number of times Fabric's real loot reload callback has marked a table. */
     public static long markerCallbackCount(ResourceLocation id) {
         AtomicLong count = id == null ? null : MARKER_CALLBACK_COUNTS.get(id);
         return count == null ? 0L : count.get();
     }
 
-    /** Shared by the reload callback and GameTests to exercise the production marker decision. */
     public static boolean applyMarker(ResourceLocation id, LootTable.Builder tableBuilder) {
         if (LootModifierTables.isMarkerTable(id)) {
             tableBuilder.apply(LootTableMarkerFunction.builder(id));

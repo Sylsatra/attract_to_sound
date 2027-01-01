@@ -51,13 +51,10 @@ public final class GroupTargetSharingManager {
     private static final int OBSERVATION_INTERVAL = 20;
     private static final int RESCAN_INTERVAL = 10;
     private static final int COALESCE_TICKS = 10;
-    /** A report this old was not renewed by its source; anyone else in the group who sees the target may renew it. */
     private static final int STALE_REPORT_TICKS = OBSERVATION_INTERVAL + 2;
     private static final int RENEWAL_INTERVAL = 10;
     private static final int MAX_RENEWAL_SIGHT_CHECKS = 8;
-    /** How long members keep a shared target after their group got another leader, until that one has a report. */
     private static final int REGROUP_TICKS = 20;
-    /** A member's own perception is checked again after this time, or once it or the target moved a block. */
     private static final int PERCEPTION_TICKS = 5;
 
     private static final Map<MemberKey, PendingSighting> pending = new LinkedHashMap<>();
@@ -321,10 +318,6 @@ public final class GroupTargetSharingManager {
         advanceReports(event.getServer());
     }
 
-    /**
-     * Mobs only report a target when they find it. Without this, a group would forget its target as soon as the one that
-     * reported it died or lost sight of it, or the group got another leader, even while others still see the target.
-     */
     private static void renewReports(MinecraftServer server) {
         if (!SoundAttractConfig.COMMON.enableStealthMechanics.get()) return;
         for (ServerLevel level : server.getAllLevels()) {

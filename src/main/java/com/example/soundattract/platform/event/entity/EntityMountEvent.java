@@ -4,7 +4,6 @@ import com.example.soundattract.platform.eventbus.api.CancelableEvent;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 
-/** An entity is about to get on another one. */
 public class EntityMountEvent extends CancelableEvent {
     private final Entity entityMounting;
     private final Entity entityBeingMounted;

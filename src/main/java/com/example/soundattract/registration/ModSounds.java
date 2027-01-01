@@ -16,6 +16,11 @@ public final class ModSounds {
                     () -> SoundEvent.createVariableRangeEvent(
                             new ResourceLocation(SoundAttractMod.MOD_ID, "wooden_floor_creek")));
 
+    public static final RegistryObject<SoundEvent> FIST_THUMP =
+            SOUND_EVENTS.register("fist_thump",
+                    () -> SoundEvent.createVariableRangeEvent(
+                            new ResourceLocation(SoundAttractMod.MOD_ID, "fist_thump")));
+
     public static void register() {
         SOUND_EVENTS.register();
     }

@@ -7,7 +7,6 @@ public final class NetworkEvent {
     private NetworkEvent() {
     }
 
-    /** Where a message came from. Handlers already run on the game thread. */
     public static final class Context {
         private final ServerPlayer sender;
 
@@ -15,7 +14,6 @@ public final class NetworkEvent {
             this.sender = sender;
         }
 
-        /** The player who sent it, or null for a message from the server. */
         @Nullable
         public ServerPlayer getSender() {
             return sender;

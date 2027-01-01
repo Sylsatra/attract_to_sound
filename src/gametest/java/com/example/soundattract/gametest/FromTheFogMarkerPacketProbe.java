@@ -10,7 +10,6 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 
-/** Captures real outbound From The Fog marker payloads only during its focused GameTest. */
 public final class FromTheFogMarkerPacketProbe {
     public record MarkerPacket(UUID entityId, boolean keepEquipmentVisible) {}
 
@@ -38,7 +37,7 @@ public final class FromTheFogMarkerPacketProbe {
         }
         FriendlyByteBuf copy = new FriendlyByteBuf(Unpooled.copiedBuffer(customPayload.getData()));
         try {
-            copy.readUnsignedByte(); // which of the mod's messages
+            copy.readUnsignedByte();
             FromTheFogEquipmentMarkerMessage message = FromTheFogEquipmentMarkerMessage.decode(copy);
             CAPTURED.add(new MarkerPacket(message.entityId(), message.keepEquipmentVisible()));
         } finally {

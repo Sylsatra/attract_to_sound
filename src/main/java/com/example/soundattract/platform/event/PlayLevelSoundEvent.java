@@ -7,7 +7,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
-/** A sound is played in a world, on either side. */
 public class PlayLevelSoundEvent extends Event {
     private final Level level;
     private final Holder<SoundEvent> sound;

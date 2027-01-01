@@ -95,7 +95,7 @@ public final class AwarenessClientState {
 
     public static synchronized Set<Map.Entry<UUID, MobAlert>> alerts() {
         ALERTS.cleanUp();
-        // The cache reports removals from another thread, which may not have run yet.
+        // Removal listeners run asynchronously.
         if (alertSnapshot.size() != ALERTS.asMap().size()) refreshAlertSnapshot();
         return alertSnapshot;
     }

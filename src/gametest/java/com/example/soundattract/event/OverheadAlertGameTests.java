@@ -32,7 +32,6 @@ import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
-/** Actual event ordering, alert selection, and wire/client handoff for overhead markers. */
 public final class OverheadAlertGameTests {
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:overhead_stationary_arrow", timeoutTicks = 100)
     public void loadingAStationaryArrowDoesNotCreateANearMiss(GameTestHelper helper) {
@@ -110,8 +109,6 @@ public final class OverheadAlertGameTests {
         ServerPlayer viewer = helper.makeMockServerPlayerInLevel();
         BlockPos viewerPos = helper.absolutePos(new BlockPos(distant ? 2 : 10, 181, 0));
         viewer.setPos(Vec3.atBottomCenterOf(viewerPos));
-        // Production queues native goal additions until its initial 50-tick warm-up.
-        // Wait for that configured lifecycle, rather than assuming two ticks enroll a mob.
         helper.runAfterDelay(SoundAttractConfig.COMMON.initialGroupComputationDelay.get() + 2, () -> {
             Arrow arrow = new Arrow(level, viewer);
             try {
@@ -126,7 +123,6 @@ public final class OverheadAlertGameTests {
                 require(level.addFreshEntity(arrow), "Flight arrow must load naturally");
                 var state = com.example.soundattract.testing.Internals.arrow(level, arrow.getId());
                 require(state != null, "Natural arrow load must create tracking state");
-                // No direct scanner calls or rewinding of prevPos: registered world callbacks own the flight.
                 helper.runAfterDelay(8, () -> {
                     try {
                         require(state.notifiedMobIds.contains(mob.getUUID()),
@@ -190,7 +186,6 @@ public final class OverheadAlertGameTests {
         for (int x = 0; x <= 20; x++) for (int z = 0; z <= 6; z++)
             helper.setBlock(new BlockPos(x, 180, z), Blocks.STONE);
         Zombie mob = helper.spawn(EntityType.ZOMBIE, 2, 181, 2);
-        // Navigation cannot update until the naturally spawned mob has landed.
         helper.runAfterDelay(10, () -> {
             require(mob.onGround(), "Zombie must have landed: " + mob.position());
             try (StealthSettings ignored = new StealthSettings()) {
@@ -206,12 +201,9 @@ public final class OverheadAlertGameTests {
                     mob.goalSelector.addGoal(0, goal);
                     require(com.example.soundattract.testing.Internals.acquireScent(goal), "Real scent selection must acquire the owned node");
                     var wrapped = mob.goalSelector.getAvailableGoals().iterator().next();
-                    // Forget walks the zombie began on its own, which delay the next order.
                     com.example.soundattract.pathfinding.NavLimiter.clear();
                     wrapped.start();
                     require(goal.isFollowingScent() && !mob.getNavigation().isDone(), "Scent fixture must have active navigation: following=" + goal.isFollowingScent() + ", path=" + mob.getNavigation().getPath() + ", at=" + mob.position());
-                    // Keep the survival viewer behind the mob as well as outside
-                    // the configured range; file-watcher reloads can restore defaults.
                     mob.setYRot(90); mob.setYHeadRot(90);
                     var alert = scanAlert(level, viewer, mob);
                     require(alert != null && alert.type() == 4, "Active scent goal must reach the actual awareness scan: " + alert);

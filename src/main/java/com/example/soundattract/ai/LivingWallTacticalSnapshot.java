@@ -79,7 +79,6 @@ final class LivingWallTacticalSnapshot {
     record Snapshot(Bounds bounds, Identity identity, DestinationEgressWitness destinationEgressWitness,
                     List<Tile> tiles, long revision, long expiresAt) {
         Snapshot {
-            destinationEgressWitness = destinationEgressWitness;
             tiles = tiles == null ? List.of() : List.copyOf(tiles);
         }
 

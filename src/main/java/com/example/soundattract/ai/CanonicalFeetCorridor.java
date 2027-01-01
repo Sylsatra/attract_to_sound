@@ -51,7 +51,6 @@ final class CanonicalFeetCorridor {
     private final List<WallProfileScanner.CollisionKind> hazardKinds;
     private final List<Long> sourceRayIds;
     private final List<BlockPos> centerlineCells;
-    /** Hashing the whole corridor is costly and most corridors are thrown away unread, so it waits until asked for. */
     private String corridorId;
     private final int crossingStartIndex;
     private final int landingIndex;
@@ -100,8 +99,7 @@ final class CanonicalFeetCorridor {
         this.crossingStartIndex = indexOfRequired(this.centerlineCells, this.takeoffFeet, "takeoff");
         this.landingIndex = indexOfRequired(this.centerlineCells, this.bridgeLandingFeet, "landing");
         this.egressIndex = indexOfRequired(this.centerlineCells, this.egressFeet, "egress");
-        if (this.crossingStartIndex > this.landingIndex || this.landingIndex > this.egressIndex
-                || !isConnected(this.centerlineCells)) throw new IllegalArgumentException("centerline_order_invalid");
+        if (!isOrdered(this.centerlineCells, this.takeoffFeet, this.bridgeLandingFeet, this.egressFeet)) throw new IllegalArgumentException("centerline_order_invalid");
         this.phases = List.of(new Phase(MovementPhase.SOURCE, 0, crossingStartIndex, PhaseMode.WALK),
                 new Phase(MovementPhase.CROSSING, crossingStartIndex, landingIndex, phaseMode(scenario)),
                 new Phase(MovementPhase.LANDING, landingIndex, egressIndex, PhaseMode.WALK),
@@ -113,7 +111,8 @@ final class CanonicalFeetCorridor {
     }
 
     CanonicalFeetCorridor withCenterline(List<BlockPos> executableCenterline) {
-        if (executableCenterline == null || executableCenterline.size() < 2) return null;
+        if (executableCenterline == null || executableCenterline.size() < 2
+                || !isOrdered(executableCenterline, takeoffFeet, bridgeLandingFeet, egressFeet)) return null;
         return new CanonicalFeetCorridor(dimension, scenario, pivot, takeoffFeet, tacticalGoal,
                 bridgeLandingFeet, egressFeet, obstacleContactCell, hazardCells, hazardKinds, sourceRayIds,
                 executableCenterline);
@@ -128,6 +127,8 @@ final class CanonicalFeetCorridor {
         BlockPos contact = evidence.wallFace();
         if (tacticalGoal == null || egressFeet == null) return null;
         BlockPos landing = evidence.landingSurface() != null ? evidence.landingSurface() : tacticalGoal;
+        List<BlockPos> centerline = straightCenterline(takeoff, landing, egressFeet);
+        if (centerline.size() > MAX_CORRIDOR_INTERVAL_CELLS || !isOrdered(centerline, takeoff, landing, egressFeet)) return null;
         return new CanonicalFeetCorridor(dimension, scenario.name(), pivot, takeoff, tacticalGoal, landing, egressFeet, contact,
                 evidence.hazardCells(), evidence.hazardKinds(), evidence.sourceRayIds());
     }
@@ -284,13 +285,23 @@ final class CanonicalFeetCorridor {
 
     private static List<BlockPos> buildCenterline(BlockPos start, BlockPos middle, BlockPos end) {
         if (start == null || middle == null || end == null) throw new IllegalArgumentException("missing_centerline_endpoint");
-        List<BlockPos> cells = new ArrayList<>();
-        appendSupercover(cells, start, middle);
-        appendSupercover(cells, middle, end);
+        List<BlockPos> cells = straightCenterline(start, middle, end);
         if (cells.isEmpty() || cells.size() > MAX_CORRIDOR_INTERVAL_CELLS) {
             throw new IllegalArgumentException("centerline_budget_exceeded");
         }
         return cells;
+    }
+
+    private static List<BlockPos> straightCenterline(BlockPos start, BlockPos middle, BlockPos end) {
+        List<BlockPos> cells = new ArrayList<>();
+        appendSupercover(cells, start, middle);
+        appendSupercover(cells, middle, end);
+        return cells;
+    }
+
+    private static boolean isOrdered(List<BlockPos> cells, BlockPos takeoff, BlockPos landing, BlockPos egress) {
+        int start = cells.indexOf(takeoff), middle = cells.indexOf(landing), end = cells.indexOf(egress);
+        return start >= 0 && start <= middle && middle <= end && isConnected(cells);
     }
 
     private static int indexOfRequired(List<BlockPos> cells, BlockPos target, String name) {

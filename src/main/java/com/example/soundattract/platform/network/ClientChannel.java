@@ -5,7 +5,7 @@ import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 
-/** The client half of {@link SimpleChannel}, apart so that a server never loads client classes. */
+/** Client only. Separate class to prevent client class loading on a server. */
 @Environment(EnvType.CLIENT)
 public final class ClientChannel {
     private ClientChannel() {

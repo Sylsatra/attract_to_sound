@@ -5,10 +5,7 @@ import com.example.soundattract.platform.eventbus.api.IEventBus;
 import com.example.soundattract.platform.fml.ModBus;
 import java.util.List;
 
-/**
- * The classes marked with {@code @Mod.EventBusSubscriber}. Fabric does not look for such classes, so they are listed here;
- * SubscribersTest fails when the list and the marks differ.
- */
+/** Fabric has no annotation scan; SubscribersTest checks that this list matches the annotations. */
 public final class Subscribers {
     static final List<String> GAME = List.of(
             "ai.BlockBreakerManager",
@@ -17,9 +14,10 @@ public final class Subscribers {
             "ai.GroupTargetSharingManager",
             "ai.LivingBridgeRouteData",
             "ai.LivingWallCoordinator",
+            "ai.MobMoods",
             "ai.RaidManager",
             "ai.ServerTickTiming",
-            "ai.pile.PillarMound",
+            "ai.pile.MobRoles",
             "async.AsyncManager",
             "camo.CamoApplyHandler",
             "camo.CamoEvents",

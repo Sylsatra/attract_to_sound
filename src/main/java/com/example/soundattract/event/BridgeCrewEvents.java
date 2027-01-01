@@ -8,16 +8,11 @@ import com.example.soundattract.platform.fml.common.Mod;
 import com.example.soundattract.platform.event.entity.EntityMountEvent;
 import com.example.soundattract.platform.event.entity.living.LivingAttackEvent;
 
-/** Keeps mobs that a living bridge is using from getting in each other's way. */
 @Mod.EventBusSubscriber(modid = SoundAttractMod.MOD_ID)
 public final class BridgeCrewEvents {
     private BridgeCrewEvents() {
     }
 
-    /**
-     * Mobs that pick each other up to throw them (this mod's own goal, and Enhanced AI's) must leave these alone:
-     * a carried mob is put back on its carrier every tick and can never reach its place.
-     */
     @SubscribeEvent
     public static void onMount(EntityMountEvent event) {
         if (event.isMounting() && !event.getLevel().isClientSide()
@@ -27,7 +22,6 @@ public final class BridgeCrewEvents {
         }
     }
 
-    /** Standing in each other they hit one another by accident, and one hit back would end in a fight to the death. */
     @SubscribeEvent
     public static void onDamage(LivingAttackEvent event) {
         if (event.getEntity() instanceof Mob victim && event.getSource().getEntity() instanceof Mob attacker

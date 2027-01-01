@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Server-thread goal profiling state. Detailed timing runs only during an operator capture. */
 public final class GoalProfiler {
     private static final int MAX_METRICS = 4096;
     private static final int MAX_EVENTS = 8000;

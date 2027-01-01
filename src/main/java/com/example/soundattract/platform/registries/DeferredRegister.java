@@ -6,7 +6,6 @@ import java.util.function.Supplier;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 
-/** Collects entries for one registry and adds them all when the mod starts. */
 public final class DeferredRegister<T> {
     private final Registry<T> registry;
     private final String namespace;

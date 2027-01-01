@@ -4,7 +4,6 @@ import com.example.soundattract.platform.eventbus.api.Event;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 
-/** The final damage, after armour, enchantments and absorption. */
 public class LivingDamageEvent extends Event {
     private final LivingEntity entity;
     private final DamageSource source;

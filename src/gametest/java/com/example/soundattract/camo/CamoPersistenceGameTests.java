@@ -14,7 +14,6 @@ import net.minecraft.world.item.Items;
 import com.example.soundattract.testing.GameTestHolder;
 import com.example.soundattract.testing.PrefixGameTestTemplate;
 
-/** Worn camouflage wears off and can be removed, body camouflage survives a save, and only the looking mob's view counts. */
 @GameTestHolder("soundattract_camo")
 @PrefixGameTestTemplate(false)
 public final class CamoPersistenceGameTests {

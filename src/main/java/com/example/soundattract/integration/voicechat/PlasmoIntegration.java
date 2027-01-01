@@ -1,5 +1,6 @@
 package com.example.soundattract.integration.voicechat;
 
+import com.example.soundattract.config.DebugLogLimiter;
 import com.example.soundattract.config.DebugLoggingConfig;
 
 import com.example.soundattract.SoundAttractMod;
@@ -104,7 +105,7 @@ public class PlasmoIntegration implements AddonInitializer {
                 server.execute(() -> SoundTracker.addSound(null, pos, dimString,
                         range, weight, lifetime, SoundMessage.VOICE_CHAT_SOUND_ID.toString()));
             } catch (Throwable t) {
-                SoundAttractMod.LOGGER.error("[PlasmoIntegration] Exception in onServerSourceAudio", t);
+                if (DebugLogLimiter.allowError("PlasmoIntegration.onServerSourceAudio")) SoundAttractMod.LOGGER.error("[PlasmoIntegration] Exception in onServerSourceAudio", t);
             }
         }
 

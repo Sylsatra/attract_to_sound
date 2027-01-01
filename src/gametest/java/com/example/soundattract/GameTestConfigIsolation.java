@@ -7,10 +7,6 @@ import com.example.soundattract.platform.fml.common.Mod;
 import net.minecraftforge.fml.config.ConfigTracker;
 import net.minecraftforge.fml.config.ModConfig;
 
-/**
- * Tests change config values and put them back. Each change writes the file, and Forge would then reload it on another
- * thread, which can undo the next change and leave a test's value on disk for later runs.
- */
 @Mod.EventBusSubscriber(modid = SoundAttractMod.MOD_ID)
 public final class GameTestConfigIsolation {
     private GameTestConfigIsolation() {}

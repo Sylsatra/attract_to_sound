@@ -8,9 +8,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
 
-/** About how entities are drawn. */
 public class EntityRenderersEvent {
-    /** The renderers were made and can get more layers. */
     public static class AddLayers extends Event {
         private final Map<EntityType<?>, EntityRenderer<?>> renderers;
         private final Map<String, EntityRenderer<? extends Player>> skins;
@@ -24,7 +22,6 @@ public class EntityRenderersEvent {
             return renderers.get(type);
         }
 
-        /** The player renderer for "default" or "slim" skins, or null. */
         @Nullable
         public PlayerRenderer getSkin(String model) {
             return skins.get(model) instanceof PlayerRenderer renderer ? renderer : null;

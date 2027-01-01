@@ -503,7 +503,6 @@ public class CamouflageCapability implements dev.onyxstudios.cca.api.v3.componen
         }
     }
 
-    /** What this entity wears; saved with it. */
     public static Optional<CamouflageCapability> of(Entity entity) {
         return com.example.soundattract.component.ModComponents.CAMOUFLAGE.maybeGet(entity);
     }

@@ -34,7 +34,6 @@ public class CamoEvents {
         }
     }
 
-    /** Leaving the End makes a new player object; camouflage is only lost on death. */
     @SubscribeEvent
     public static void onPlayerClone(PlayerEvent.Clone event) {
         if (event.isWasDeath()) return;
@@ -54,10 +53,8 @@ public class CamoEvents {
 
     @SubscribeEvent
     public static void onStartTracking(PlayerEvent.StartTracking event) {
-        if (!event.getEntity().level().isClientSide) {
-            CamouflageCapability.of(event.getTarget()).ifPresent(camo -> {
-                camo.sync(event.getTarget() instanceof LivingEntity le ? le : null);
-            });
+        if (!event.getEntity().level().isClientSide && event.getTarget() instanceof LivingEntity target) {
+            CamouflageCapability.of(target).ifPresent(camo -> camo.sync(target));
         }
     }
 }

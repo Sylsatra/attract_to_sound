@@ -1,5 +1,7 @@
 package com.example.soundattract.integration.vehicle;
 
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
 import com.simibubi.create.content.contraptions.OrientedContraptionEntity;
 import com.simibubi.create.content.trains.entity.Carriage;
@@ -25,11 +27,9 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
-/** Create's trains and minecart contraptions. Everything that touches Create is reached from here. */
+/** Requires Create. */
 final class CreateVehicles {
-    /** Blocks per tick that a train at least keeps, so that mobs alone never stop it. */
     private static final double SLOWEST_TRAIN = 0.08;
-    /** Blocks per tick that mobs take off a train's speed at most, so that it brakes softly. */
     private static final double TRAIN_BRAKE = 0.02;
     private static final double CART_TOP_SPEED = 0.4;
 
@@ -51,7 +51,6 @@ final class CreateVehicles {
         }
     }
 
-    /** Elevators, doors, windmills and the like are other kinds of contraption. */
     private static boolean isVehicle(OrientedContraptionEntity contraption) {
         return contraption instanceof CarriageContraptionEntity || contraption.getVehicle() instanceof AbstractMinecart;
     }
@@ -109,6 +108,12 @@ final class CreateVehicles {
         }
 
         @Override
+        public BlockState state(BlockPos local) {
+            var block = contraption.getContraption().getBlocks().get(local);
+            return block == null ? Blocks.AIR.defaultBlockState() : block.state();
+        }
+
+        @Override
         public VoxelShape shape(BlockPos local) {
             var block = contraption.getContraption().getBlocks().get(local);
             return block == null ? Shapes.empty() : block.state().getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
@@ -120,7 +125,6 @@ final class CreateVehicles {
             return block != null && BuiltInRegistries.BLOCK.getKey(block.state().getBlock()).getPath().contains("seat");
         }
 
-        /** Bogeys are narrower than the carriage above them. */
         @Override
         public boolean isWheel(BlockPos local) {
             return false;

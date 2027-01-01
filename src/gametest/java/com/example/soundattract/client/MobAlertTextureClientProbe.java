@@ -25,7 +25,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.bernie.geckolib.cache.texture.AnimatableTexture;
 
-/** Opt-in real-client check; absent from the production mod jar. No world is opened. */
 public final class MobAlertTextureClientProbe implements ClientModInitializer {
     private static final Logger LOGGER = LoggerFactory.getLogger("soundattract-texture-probe");
     private static final int CELL = 128;
@@ -100,7 +99,6 @@ public final class MobAlertTextureClientProbe implements ClientModInitializer {
 
     private static void renderComparison(Minecraft client, ResourceLocation legacy, ResourceLocation fixed,
                                          Path output, StringBuilder report) throws Exception {
-        // Exercise the same private frame emitter and RenderType.text shader used above mobs.
         Method renderFrame = MobAlertRenderer.class.getDeclaredMethod("renderFrame", PoseStack.class,
                 MultiBufferSource.class, ResourceLocation.class, int.class, int.class, int.class, float.class);
         renderFrame.setAccessible(true);
@@ -234,8 +232,6 @@ public final class MobAlertTextureClientProbe implements ClientModInitializer {
         int count = 0;
         for (int y = 0; y < CELL; y++) {
             for (int x = 0; x < CELL; x++) {
-                // Screenshot.takeScreenshot returns RGB pixels with opaque alpha,
-                // including the cleared black background. Measure lit pixels.
                 int pixel = capture.getPixelRGBA(frame * CELL + x, row * CELL + y);
                 if ((pixel & 255) > 25 || ((pixel >>> 8) & 255) > 25 || ((pixel >>> 16) & 255) > 25) {
                     sum += y;

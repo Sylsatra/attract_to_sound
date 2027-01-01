@@ -1,5 +1,6 @@
 package com.example.soundattract.integration.vehicle;
 
+import net.minecraft.world.level.block.state.BlockState;
 import com.example.soundattract.config.separate.IntegrationConfig;
 import com.example.soundattract.perception.PerceptionProfiles;
 import net.minecraft.core.BlockPos;
@@ -19,23 +20,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** The mobs that run after one vehicle, and where to. {@link ChaseVehicleGoal} does the running. Server thread only. */
+/** Server thread only. */
 final class VehicleChase {
-    /** Lasts this much further than it takes to notice the vehicle, so that nobody changes their mind at the edge. */
     private static final double KEEP_UP = 1.25;
-    /** How long a mob goes on in the same direction after the vehicle got away. */
     private static final int LOST_TICKS = 100;
     private static final int STEP_TICKS = 20;
-    /** Blocks per tick that a mob makes at a run. */
     private static final double RUN = 0.17;
     private static final double AT_HAND = 3;
+    private static final double STANDS_STILL = 0.5;
+    private static final double[] HIT_REACHES = {0.7, 1.3, 1.9};
+    private static final int HIT_DIRECTIONS = 8;
+    private static final double OWN_SOUNDS = 2;
+    private static final double[] HIT_HEIGHTS = {0.8, 1.4, 2};
     private static final double HEARD_UP_AND_DOWN = 12;
-    /** They wait beside its way, not on it. */
     private static final double BESIDE = 1.2;
     private static final double SPREAD = 2.5;
-    /** Paths are searched in parts: longer ones cost far more, and the vehicle is somewhere else by then. */
     private static final double MAX_LEG = 24;
-    /** The surface counts as the way when it is about as high as the vehicle; otherwise it drives in a tunnel or on a bridge. */
     private static final int NEAR_SURFACE = 6;
 
     private static final Map<Mob, VehicleChase> CHASERS = new HashMap<>();
@@ -46,7 +46,7 @@ final class VehicleChase {
     private final Map<Mob, Integer> lostAt = new HashMap<>();
     private Vec3[] way = new Vec3[0];
     private Vec3 heading = Vec3.ZERO;
-    private double halfWidth;
+    private double halfWidth, halfLength;
 
     VehicleChase(VehicleHull hull) {
         this.hull = hull;
@@ -67,7 +67,6 @@ final class VehicleChase {
         return chasers.size();
     }
 
-    /** Whether the mob has nobody else to go after. */
     boolean isWantedBy(Mob mob) {
         LivingEntity target = mob.getTarget();
         return target == null || hull.carries(target);
@@ -77,14 +76,13 @@ final class VehicleChase {
         return hull.bounds().getCenter();
     }
 
-    /** Called again and again for as long as the vehicle can be heard. */
     void hear(int now) {
         AABB bounds = hull.bounds();
         Vec3 at = new Vec3((bounds.minX + bounds.maxX) / 2, bounds.minY, (bounds.minZ + bounds.maxZ) / 2);
         path.add(at, now);
         way = path.ahead(STEP_TICKS, (int) (IntegrationConfig.SWARM_PREDICT_SECONDS.get() * 20 / STEP_TICKS));
         if (path.heading() != Vec3.ZERO) heading = path.heading();
-        if (halfWidth == 0) halfWidth = halfWidth();
+        if (halfWidth == 0) measure();
         double range = IntegrationConfig.VEHICLE_NOISE_RANGE.get();
         for (Iterator<Mob> all = chasers.iterator(); all.hasNext(); ) {
             Mob mob = all.next();
@@ -99,8 +97,7 @@ final class VehicleChase {
         notice(at, range);
     }
 
-    /** Its bounds do not tell: those of a carriage leave room for turning around. */
-    private double halfWidth() {
+    private void measure() {
         int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
         for (Iterator<BlockPos> blocks = hull.blocks(); blocks.hasNext(); ) {
             BlockPos pos = blocks.next();
@@ -110,7 +107,9 @@ final class VehicleChase {
             minZ = Math.min(minZ, pos.getZ());
             maxZ = Math.max(maxZ, pos.getZ());
         }
-        return maxX < minX ? 1 : (Math.min(maxX - minX, maxZ - minZ) + 1) / 2.0;
+        boolean empty = maxX < minX;
+        halfWidth = empty ? 1 : (Math.min(maxX - minX, maxZ - minZ) + 1) / 2.0;
+        halfLength = empty ? 1 : (Math.max(maxX - minX, maxZ - minZ) + 1) / 2.0;
     }
 
     private void notice(Vec3 at, double range) {
@@ -130,7 +129,6 @@ final class VehicleChase {
         }
     }
 
-    /** On a train they go for the nearest carriage, without wavering between two. */
     private static boolean isMuchCloser(Mob mob, Vec3 at, VehicleChase other) {
         return other.way.length > 0 && flat(mob, at) < flat(mob, other.way[0]) * 0.6;
     }
@@ -143,13 +141,6 @@ final class VehicleChase {
         return Math.hypot(mob.getX() - at.x, mob.getZ() - at.z);
     }
 
-    /**
-     * Where the mob should run now: the first place beside the vehicle's way it can be at in time, or else after it.
-     * Null when it is there already.
-     *
-     * @param share  where in the horde the mob runs, from 0 to 1, so that they do not all go to the same block
-     * @param behind the same along the way, from -1 to 1
-     */
     Vec3 destination(Mob mob, double share, double behind) {
         if (way.length == 0) return null;
         Vec3 to = null;
@@ -173,16 +164,40 @@ final class VehicleChase {
         return new Vec3(to.x, Math.abs(surface - height) <= NEAR_SURFACE ? surface : height, to.z);
     }
 
-    /** On the side the mob comes from, so that nobody has to cross in front of it. */
+    boolean isFromVehicle(BlockPos sound) {
+        return hull.bounds().inflate(OWN_SOUNDS).contains(Vec3.atCenterOf(sound));
+    }
+
+    BlockState blockAt(Vec3 at) {
+        return hull.state(BlockPos.containing(hull.toLocal(at)));
+    }
+
+    Vec3 partToHit(Mob mob) {
+        if (way.length == 0 || way[0].distanceTo(way[way.length - 1]) > STANDS_STILL) return null;
+        if (!hull.bounds().inflate(HIT_REACHES[HIT_REACHES.length - 1]).intersects(mob.getBoundingBox())) return null;
+        Vec3 ahead = center().subtract(mob.position()).multiply(1, 0, 1).normalize();
+        for (double reach : HIT_REACHES) {
+            for (int direction = 0; direction < HIT_DIRECTIONS; direction++) {
+                Vec3 to = ahead.yRot((float) (Math.PI * 2 * direction / HIT_DIRECTIONS)).scale(reach);
+                for (double up : HIT_HEIGHTS) {
+                    Vec3 at = mob.position().add(to.x, up, to.z);
+                    if (!hull.shape(BlockPos.containing(hull.toLocal(at))).isEmpty()) return at;
+                }
+            }
+        }
+        return null;
+    }
+
     private Vec3 beside(Mob mob, int step, double share, double behind) {
         Vec3 at = way[step];
         Vec3 along = step + 1 < way.length ? way[step + 1].subtract(at) : step > 0 ? at.subtract(way[step - 1]) : heading;
         along = along.multiply(1, 0, 1).normalize();
+        if (along == Vec3.ZERO) along = heading.multiply(1, 0, 1).normalize();
         if (along == Vec3.ZERO) return at;
         Vec3 side = new Vec3(-along.z, 0, along.x);
         double out = halfWidth + BESIDE + share * SPREAD;
         if (mob.position().subtract(at).dot(side) < 0) out = -out;
-        return at.add(side.scale(out)).add(along.scale(behind * SPREAD));
+        return at.add(side.scale(out)).add(along.scale(behind * Math.max(SPREAD, halfLength)));
     }
 
     void end() {

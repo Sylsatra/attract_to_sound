@@ -6,7 +6,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
 
-/** Captures real outbound break-progress packets only while the focused GameTest is active. */
 public final class BlockBreakProgressPacketProbe {
     public record Progress(int breakerId, BlockPos pos, int stage) {}
 

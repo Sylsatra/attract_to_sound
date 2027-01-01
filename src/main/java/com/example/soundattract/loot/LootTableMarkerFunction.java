@@ -32,8 +32,7 @@ public final class LootTableMarkerFunction implements LootItemFunction {
 
     private final ResourceLocation tableId;
 
-    /** Force the function type to register during mod initialization, before
-     * loot tables are loaded and the built-in registries are frozen. */
+    /** Must be registered before loot tables load and the built-in registries freeze. */
     public static void register() {
 
         if (TYPE == null) {

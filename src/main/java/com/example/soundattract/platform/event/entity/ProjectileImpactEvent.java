@@ -4,7 +4,6 @@ import com.example.soundattract.platform.eventbus.api.Event;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.HitResult;
 
-/** A projectile hit something. */
 public class ProjectileImpactEvent extends Event {
     private final Projectile projectile;
     private final HitResult rayTraceResult;

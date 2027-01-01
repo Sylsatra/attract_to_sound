@@ -13,7 +13,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 
-/** This mod's messages, sent over one channel with a number in front. Other versions of the mod ignore them. */
 public final class SimpleChannel {
     private record Message<M>(int id, BiConsumer<M, FriendlyByteBuf> encoder, Function<FriendlyByteBuf, M> decoder,
                               BiConsumer<M, Supplier<NetworkEvent.Context>> handler) {
@@ -38,7 +37,6 @@ public final class SimpleChannel {
         byId.put(number, message);
     }
 
-    /** Starts receiving what clients send. */
     public void listenOnServer() {
         ServerPlayNetworking.registerGlobalReceiver(id, (server, player, listener, buffer, reply) -> {
             Runnable work = read(buffer, player);
@@ -48,7 +46,7 @@ public final class SimpleChannel {
         });
     }
 
-    /** Reads one message on the network thread; the result must run on the game thread. */
+    /** Decodes on the network thread; the returned task runs on the game thread. */
     public Runnable read(FriendlyByteBuf buffer, @Nullable ServerPlayer sender) {
         int number = buffer.readUnsignedByte();
         Message<?> message = byId.get(number);

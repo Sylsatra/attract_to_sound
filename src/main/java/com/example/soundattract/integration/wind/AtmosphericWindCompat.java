@@ -4,7 +4,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 
-/** The wind that carries scent. The weather mods the Forge version reads it from do not exist for Fabric. */
 public final class AtmosphericWindCompat {
     private static final Vec3 FALLBACK_DIRECTION = new Vec3(-1.0, 0.0, 0.0);
 

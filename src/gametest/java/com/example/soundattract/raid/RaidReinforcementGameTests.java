@@ -16,7 +16,6 @@ import net.minecraft.world.entity.monster.Skeleton;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.level.block.Blocks;
 
-/** Exercises per-type and per-raid total caps through the real spawning path. */
 public final class RaidReinforcementGameTests {
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:raid_reinforcements", timeoutTicks = 100)
     public void raidReinforcementHonorsEntityAndTotalCapsAndClearsOwnership(GameTestHelper helper) {

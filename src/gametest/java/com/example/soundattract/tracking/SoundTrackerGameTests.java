@@ -18,12 +18,7 @@ public final class SoundTrackerGameTests {
         BlockPos pos = helper.absolutePos(new BlockPos(1, 1, 1));
         ResourceLocation soundId = SoundAttractConfig.SOUND_ID_WHITELIST_CACHE.stream().findFirst()
                 .orElse(new ResourceLocation("minecraft", "entity.generic.hurt"));
-        // Give each test run a unique metadata suffix so the tracker's global
-        // two-tick dedup window cannot inherit a key from another test that
-        // reused this GameTest structure origin.
         String id = soundId + "#gametest_" + java.util.UUID.randomUUID();
-        // These records must survive the shared global cap even if other
-        // concurrently running GameTests have already filled it.
         double firstWeight = 1_000_000.0;
         double strongerWeight = 5_000_000.0;
 

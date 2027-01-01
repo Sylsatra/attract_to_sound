@@ -6,7 +6,6 @@ import java.util.List;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 
-/** The server is about to load its data packs. */
 public class AddReloadListenerEvent extends Event {
     private final RegistryAccess registryAccess;
     private final List<PreparableReloadListener> listeners = new ArrayList<>();

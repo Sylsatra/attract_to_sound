@@ -4,7 +4,6 @@ import com.example.soundattract.platform.eventbus.api.CancelableEvent;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 
-/** Before any damage is worked out. */
 public class LivingAttackEvent extends CancelableEvent {
     private final LivingEntity entity;
     private final DamageSource source;

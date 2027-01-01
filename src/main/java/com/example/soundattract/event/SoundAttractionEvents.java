@@ -154,7 +154,6 @@ public class SoundAttractionEvents {
         invalidateCachedEntityTypes();
     }
 
-    /** Whether an entity type that is missing now can still appear. Mods register theirs before any server starts. */
     private static boolean canEntityTypesStillAppear() {
         return ServerLifecycleHooks.getCurrentServer() == null;
     }
@@ -560,6 +559,8 @@ public class SoundAttractionEvents {
         }
         if (!watdManaged && !com.example.soundattract.perception.SoundResponses.hasAttractionProfile(mob.getType())) {
             scheduleAddGoal(mob, 4, new FollowLeaderGoal(mob, moveSpeed));
+            scheduleAddGoal(mob, com.example.soundattract.ai.ClearWayToPlayerGoal.PRIORITY, new com.example.soundattract.ai.ClearWayToPlayerGoal(mob));
+            scheduleAddGoal(mob, com.example.soundattract.ai.DropTargetForSoundGoal.PRIORITY, new com.example.soundattract.ai.DropTargetForSoundGoal(mob));
             scheduleAddGoal(mob, 6, new com.example.soundattract.ai.ClueInvestigationGoal(mob));
         }
 
@@ -657,6 +658,14 @@ public class SoundAttractionEvents {
             }
         }
 
+        if (mob.goalSelector.getAvailableGoals().stream()
+                .noneMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof com.example.soundattract.ai.ClearWayToPlayerGoal)) {
+            mob.goalSelector.addGoal(com.example.soundattract.ai.ClearWayToPlayerGoal.PRIORITY, new com.example.soundattract.ai.ClearWayToPlayerGoal(mob));
+        }
+        if (mob.goalSelector.getAvailableGoals().stream()
+                .noneMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof com.example.soundattract.ai.DropTargetForSoundGoal)) {
+            mob.goalSelector.addGoal(com.example.soundattract.ai.DropTargetForSoundGoal.PRIORITY, new com.example.soundattract.ai.DropTargetForSoundGoal(mob));
+        }
         boolean hasClueInvestigationGoal = mob.goalSelector.getAvailableGoals().stream()
                 .anyMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof com.example.soundattract.ai.ClueInvestigationGoal);
         if (!hasClueInvestigationGoal) {

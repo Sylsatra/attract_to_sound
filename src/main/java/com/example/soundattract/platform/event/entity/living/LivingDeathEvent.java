@@ -4,7 +4,6 @@ import com.example.soundattract.platform.eventbus.api.Event;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 
-/** Something is dying. */
 public class LivingDeathEvent extends Event {
     private final LivingEntity entity;
     private final DamageSource source;

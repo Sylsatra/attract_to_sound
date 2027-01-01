@@ -8,7 +8,6 @@ public final class ServerLifecycleHooks {
     private ServerLifecycleHooks() {
     }
 
-    /** The running server, or null. */
     public static MinecraftServer getCurrentServer() {
         return current;
     }

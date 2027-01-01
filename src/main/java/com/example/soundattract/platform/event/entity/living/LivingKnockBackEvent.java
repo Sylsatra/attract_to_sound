@@ -3,7 +3,6 @@ package com.example.soundattract.platform.event.entity.living;
 import com.example.soundattract.platform.eventbus.api.CancelableEvent;
 import net.minecraft.world.entity.LivingEntity;
 
-/** Something is about to be knocked back. */
 public class LivingKnockBackEvent extends CancelableEvent {
     private final LivingEntity entity;
     private float strength;

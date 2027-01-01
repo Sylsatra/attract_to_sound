@@ -6,7 +6,6 @@ import net.fabricmc.loader.impl.launch.FabricLauncherBase;
 import org.junit.platform.launcher.LauncherSession;
 import org.junit.platform.launcher.LauncherSessionListener;
 
-/** Unit tests run without Fabric Loader. Settings ask it whether this is a published game; if so they fall back to defaults. */
 public final class PlainLoader implements LauncherSessionListener {
     @Override
     public void launcherSessionOpened(LauncherSession session) {

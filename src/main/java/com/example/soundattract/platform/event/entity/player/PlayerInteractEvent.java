@@ -5,7 +5,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 
-/** A player uses an item, on either side. */
 public class PlayerInteractEvent extends CancelableEvent {
     private final Player player;
     private final ItemStack stack;

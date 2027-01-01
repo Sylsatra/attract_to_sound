@@ -10,7 +10,6 @@ import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 
-/** Who should get a message. */
 public final class PacketDistributor<T> {
     public record Target(Collection<ServerPlayer> players) {
     }

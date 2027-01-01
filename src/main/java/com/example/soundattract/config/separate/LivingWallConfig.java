@@ -21,6 +21,11 @@ public final class LivingWallConfig {
     public static final ForgeConfigSpec.DoubleValue CLIMB_SPEED_BLOCKS_PER_TICK;
     public static final ForgeConfigSpec.DoubleValue TILT_SPEED_RADIANS_PER_UPDATE;
     public static final ForgeConfigSpec.BooleanValue PILE_UP_AROUND_PILLAR;
+    public static final ForgeConfigSpec.BooleanValue WALL_MOUNDS;
+    public static final ForgeConfigSpec.IntValue WALL_MOUND_MIN_HORDE;
+    public static final ForgeConfigSpec.IntValue WALL_MOUND_MAX_BODIES;
+    public static final ForgeConfigSpec.IntValue WALL_MOUND_MAX_COUNT;
+    public static final ForgeConfigSpec.IntValue WALL_MOUND_MAX_HEIGHT;
     public static final ForgeConfigSpec.DoubleValue MAX_DROP_BRIDGE_LENGTH;
     public static final ForgeConfigSpec.DoubleValue MAX_ROPE_BRIDGE_LENGTH;
     public static final ForgeConfigSpec.DoubleValue MAX_RECRUITMENT_DISTANCE;
@@ -91,6 +96,18 @@ public final class LivingWallConfig {
                 "Mobs the bridge does not need heap up around the pillar before it tilts, lean over with it, and then cross.",
                 "For looks only: they carry nothing. Together with the pillar they never exceed maxBodies.")
             .define("pileUpAroundPillar", true);
+        WALL_MOUNDS = BUILDER.comment(
+                "A big horde heaps up against a wall that is in its way and climbs over it. Smaller groups build a pillar.",
+                "Only works while enableLivingWall is on.")
+            .define("wallMounds", true);
+        WALL_MOUND_MIN_HORDE = BUILDER.comment("Mobs that must be nearby before they start a mound.")
+            .defineInRange("wallMoundMinHorde", 40, 10, 500);
+        WALL_MOUND_MAX_BODIES = BUILDER.comment("Maximum mobs that make up one mound. The mobs that climb over it do not count.")
+            .defineInRange("wallMoundMaxBodies", 280, 20, 800);
+        WALL_MOUND_MAX_COUNT = BUILDER.comment("Maximum mounds at the same time in one dimension.")
+            .defineInRange("wallMoundMaxCount", 4, 1, 16);
+        WALL_MOUND_MAX_HEIGHT = BUILDER.comment("Highest wall in blocks that a mound can climb. Higher walls need many more mobs.")
+            .defineInRange("wallMoundMaxHeight", 18, 4, 32);
         MAX_DROP_BRIDGE_LENGTH = BUILDER.comment(
                 "Maximum three-dimensional length of a drop bridge when the lower side has no touching exit.",
                 "Measured in blocks and bounded by the scanner maximum gap and height.")

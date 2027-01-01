@@ -32,9 +32,7 @@ final class LivingBridgeParityFixture {
             }
             level.setBlockAndUpdate(origin.offset(11, 4, z), Blocks.STONE.defaultBlockState());
         }
-        // Extend the landing toward the bridge without crowding its tilt path with adjacent blocks.
         level.setBlockAndUpdate(origin.offset(10, 4, 11), Blocks.STONE.defaultBlockState());
-        // The trench borders the rear of the recruiting area and is contained below the floor.
         for (int z = 2; z <= 13; z++) {
             level.setBlockAndUpdate(origin.offset(1, -1, z), Blocks.STONE.defaultBlockState());
             level.setBlockAndUpdate(origin.offset(1, 0, z), Blocks.LAVA.defaultBlockState());

@@ -25,11 +25,9 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.UUID;
 
-/** Builds a railway with one carriage on it that heads east, the way a player would: tracks, a station, bogeys, a body, glue. */
 final class TrainBuilder {
     static final int LENGTH = 7;
     private final ServerLevel level;
-    /** The track the station looks at. */
     private final BlockPos start;
     private StationBlockEntity station;
     private Set<UUID> before;
@@ -49,7 +47,56 @@ final class TrainBuilder {
         placeStation();
     }
 
-    /** Straight east, then a quarter turn to the south, then straight again. */
+    BlockPos layTracksIntoPortal(int from, int portal) {
+        BlockPos middle = start.offset(portal, 0, 0);
+        for (int side = -4; side <= 4; side++) {
+            for (int up = -1; up <= 7; up++) {
+                boolean frame = Math.abs(side) == 4 || up == -1 || up == 7;
+                level.setBlock(middle.offset(0, up, side), frame ? net.minecraft.world.level.block.Blocks.OBSIDIAN.defaultBlockState()
+                        : net.minecraft.world.level.block.Blocks.NETHER_PORTAL.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_AXIS, Direction.Axis.Z), 2 | 16);
+            }
+        }
+        ServerLevel nether = level.getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        BlockPos other = new BlockPos(middle.getX() / 8, 70, middle.getZ() / 8);
+        if (nether.getPortalForcer().findPortalAround(other, true, nether.getWorldBorder()).isEmpty()) {
+            nether.getPortalForcer().createPortal(other, Direction.Axis.Z);
+        }
+        layTracks(from, portal - 1);
+        return middle.west();
+    }
+
+    void continueBehindPortal(BlockPos last, int length) {
+        try {
+            var field = TrackBlockEntity.class.getDeclaredField("boundLocation");
+            field.setAccessible(true);
+            if (level.getBlockEntity(last) == null) throw new IllegalStateException("the track does not lead into the portal: "
+                    + level.getBlockState(last) + ", then " + level.getBlockState(last.east()));
+            var bound = (net.createmod.catnip.data.Pair<?, ?>) field.get(level.getBlockEntity(last));
+            @SuppressWarnings("unchecked")
+            ServerLevel there = level.getServer().getLevel((net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>) bound.getFirst());
+            BlockPos out = (BlockPos) bound.getSecond();
+            String shape = there.getBlockState(out).getValue(TrackBlock.SHAPE).getSerializedName();
+            Direction away = switch (shape) {
+                case "te" -> Direction.WEST;
+                case "tw" -> Direction.EAST;
+                case "tn" -> Direction.SOUTH;
+                default -> Direction.NORTH;
+            };
+            BlockState track = with(block("create:track").defaultBlockState(), "shape", away.getAxis() == Direction.Axis.X ? "xo" : "zo");
+            for (int i = 1; i <= length; i++) {
+                BlockPos at = out.relative(away, i);
+                there.setChunkForced(at.getX() >> 4, at.getZ() >> 4, true);
+                for (int side = -4; side <= 4; side++) for (int up = -1; up <= 7; up++) {
+                    there.setBlock(at.relative(away.getClockWise(), side).above(up), (up == -1 ? net.minecraft.world.level.block.Blocks.STONE
+                            : net.minecraft.world.level.block.Blocks.AIR).defaultBlockState(), 2 | 16);
+                }
+                there.setBlock(at, track, 3);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     void layBend(int from, int bend, int radius, int after) {
         layTracks(from, bend);
         BlockState along = with(block("create:track").defaultBlockState(), "shape", "zo");

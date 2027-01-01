@@ -5,7 +5,7 @@ import com.example.soundattract.platform.network.SimpleChannel;
 import net.minecraft.resources.ResourceLocation;
 
 public class SoundAttractNetwork {
-    /** The number changes with the format of the messages, so that other versions of the mod do not misread them. */
+    /** Increment on message format changes. */
     private static final int PROTOCOL_VERSION = 4;
 
     public static SimpleChannel INSTANCE;
@@ -19,6 +19,7 @@ public class SoundAttractNetwork {
         channel.message(AwarenessSnapshotMessage.class, id++, AwarenessSnapshotMessage::encode, AwarenessSnapshotMessage::decode, AwarenessSnapshotMessage::handle);
         channel.message(FromTheFogEquipmentMarkerMessage.class, id++, FromTheFogEquipmentMarkerMessage::encode, FromTheFogEquipmentMarkerMessage::decode, FromTheFogEquipmentMarkerMessage::handle);
         channel.message(PilePoseMessage.class, id++, PilePoseMessage::encode, PilePoseMessage::decode, PilePoseMessage::handle);
+        channel.message(MobMoodMessage.class, id++, MobMoodMessage::encode, MobMoodMessage::decode, MobMoodMessage::handle);
         channel.listenOnServer();
         INSTANCE = channel;
     }

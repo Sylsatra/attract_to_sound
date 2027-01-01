@@ -89,7 +89,7 @@ public final class SmartBrainLibCompat {
             return true;
         }
 
-        /** On Fabric SmartBrainLib only fills in memories that a brain already has, so new ones are added here. */
+        /** SmartBrainLib on Fabric fills only memories already registered on the brain. */
         private static void registerMemories(net.minecraft.world.entity.ai.Brain<?> brain,
                                              net.minecraft.world.entity.ai.memory.MemoryModuleType<?>... modules) {
             for (var module : modules) brain.memories.putIfAbsent(module, java.util.Optional.empty());

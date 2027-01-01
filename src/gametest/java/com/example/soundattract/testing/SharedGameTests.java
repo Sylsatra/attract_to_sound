@@ -17,10 +17,6 @@ import net.minecraft.gametest.framework.GameTestGenerator;
 import net.minecraft.gametest.framework.StructureUtils;
 import net.minecraft.gametest.framework.TestFunction;
 
-/**
- * The tests shared with the Forge version. One group runs at a time, because they change settings and count on an empty
- * neighbourhood; choose it with -Dsoundattract.gameTestGroup.
- */
 public final class SharedGameTests {
     @GameTestGenerator
     public static Collection<TestFunction> tests() {

@@ -10,7 +10,6 @@ public final class ForgeEventFactory {
     private ForgeEventFactory() {
     }
 
-    /** Whether a mob may destroy this block. */
     public static boolean onEntityDestroyBlock(LivingEntity entity, BlockPos pos, BlockState state) {
         return !MinecraftForge.EVENT_BUS.post(new LivingDestroyBlockEvent(entity, pos));
     }

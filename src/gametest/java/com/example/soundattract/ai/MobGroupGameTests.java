@@ -18,7 +18,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.level.block.Blocks;
 
-/** Exercises group application and relay consumption with real level entities. */
 public final class MobGroupGameTests {
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:group_relay", timeoutTicks = 100)
     public void groupAssignmentRelaysSoundOnce(GameTestHelper helper) {

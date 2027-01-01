@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** After the client was told about the entity, so that what listeners send finds it there. */
+/** Runs after the spawn packet was sent. */
 @Mixin(ServerEntity.class)
 public abstract class ServerEntityTrackingMixin {
     @Shadow

@@ -15,5 +15,14 @@
     "sounds": [
       "soundattract:arrow_miss"
     ]
+  },
+  "fist_thump": {
+    "category": "hostile",
+    "subtitle": "subtitles.soundattract.fist_thump",
+    "sounds": [
+      "soundattract:fist_thump_1",
+      "soundattract:fist_thump_2",
+      "soundattract:fist_thump_3"
+    ]
   }
 }

@@ -10,13 +10,13 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 
-/** The client half of {@link FabricEvents}. */
 @Environment(EnvType.CLIENT)
 public final class FabricClientEvents {
     private FabricClientEvents() {
     }
 
     public static void register() {
+        com.example.soundattract.client.acting.PoseClipsRegistration.register();
         ClientTickEvents.START_CLIENT_TICK.register(client -> post(new TickEvent.ClientTickEvent(TickEvent.Phase.START)));
         ClientTickEvents.END_CLIENT_TICK.register(client -> post(new TickEvent.ClientTickEvent(TickEvent.Phase.END)));
         ClientTickEvents.START_WORLD_TICK.register(level -> post(new TickEvent.LevelTickEvent(TickEvent.Phase.START, level)));

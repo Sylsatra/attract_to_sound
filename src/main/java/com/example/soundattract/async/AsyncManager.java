@@ -1,5 +1,6 @@
 package com.example.soundattract.async;
 
+import com.example.soundattract.config.DebugLogLimiter;
 import com.example.soundattract.config.DebugLoggingConfig;
 
 import com.example.soundattract.SoundAttractMod;
@@ -237,7 +238,7 @@ public final class AsyncManager {
             try {
                 action.run();
             } catch (Throwable t) {
-                SoundAttractMod.LOGGER.error("[AsyncManager] Main thread action failed", t);
+                if (DebugLogLimiter.allowError("AsyncManager")) SoundAttractMod.LOGGER.error("[AsyncManager] Main thread action failed", t);
             }
             ran++;
             if ((System.nanoTime() - start) >= budgetNs) {

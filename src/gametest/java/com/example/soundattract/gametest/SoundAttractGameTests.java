@@ -60,10 +60,6 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 
-/**
- * Server-side vertical-slice tests. Each test owns its game state and uses
- * production APIs; the suite does not change config gates to accommodate a fixture.
- */
 public final class SoundAttractGameTests {
     static {
         com.example.soundattract.platform.common.MinecraftForge.EVENT_BUS.register(
@@ -102,8 +98,6 @@ public final class SoundAttractGameTests {
         zombie.setNoAi(true);
         BlockPos soundPos = helper.absolutePos(new BlockPos(5, 1, 1));
         String dimension = level.dimension().location().toString();
-        // Outrank any scent nodes left by concurrently running fixtures even
-        // when they temporarily toggle the shared scent-priority setting.
         SoundTracker.addVirtualSound(soundPos, dimension, 32.0, 1_000_000.0, 200, UUID.randomUUID(), "GameTest");
         SoundTracker.SoundRecord selected = SoundTracker.findNearestSound(
                 zombie, level, zombie.blockPosition(), zombie.getEyePosition());
@@ -469,8 +463,6 @@ public final class SoundAttractGameTests {
             helper.fail("AttractionGoal did not acquire the test sound before the removal check");
             return;
         }
-        // Forge keeps a successful nearest-sound result for up to six game ticks
-        // while pursuing. Let that parity cache expire before asserting removal.
         helper.runAfterDelay(7, () -> {
             try {
                 SoundTracker.removeSoundAt(soundPos, dimension);
@@ -501,9 +493,6 @@ public final class SoundAttractGameTests {
         boolean previousScentOverride = SoundAttractConfig.COMMON.scentOverrideSoundPriority.get();
         SoundAttractConfig.COMMON.scentOverrideSoundPriority.set(false);
         String soundId = "soundattract:virtual#" + source + "/gametest_expiry_goal/" + soundPos.asLong();
-        // A one-tick record can be expired by another GameTest's global
-        // SoundTracker.tick() before this fixture gets its initial scan.
-        // Keep it alive for setup, then advance the production tracker locally.
         SoundTracker.addVirtualSound(soundPos, dimension, 4.0, 4.0, 200, source, "gametest_expiry_goal");
         AttractionGoal goal = new AttractionGoal(zombie, 1.0);
         if (!goal.canUse() || !soundPos.equals(goal.getTargetSoundPos())) {
@@ -514,10 +503,6 @@ public final class SoundAttractGameTests {
         }
         helper.runAfterDelay(7, () -> {
             try {
-                // The GameTest server does not reliably dispatch the mod's
-                // server-tick callback. Put only this fixture's sound on its
-                // expiry boundary, then invoke the production tracker tick once
-                // so unrelated GameTests' global sounds do not expire early.
                 SoundTracker.SoundRecord expiryCandidate = SoundTracker.getNearbySounds(
                                 level, dimension, soundPos, null).stream()
                         .filter(record -> soundId.equals(record.soundId)).findFirst().orElse(null);
@@ -804,8 +789,6 @@ public final class SoundAttractGameTests {
                     .getRealisticStealthDetectionRange(player, mob, level);
             player.setShiftKeyDown(false);
             player.setPose(net.minecraft.world.entity.Pose.STANDING);
-            // A GameTest ServerPlayer has no packet connection, so use the same active-effect
-            // state production detection reads without invoking ServerPlayer's packet callback.
             player.getActiveEffectsMap().put(net.minecraft.world.effect.MobEffects.INVISIBILITY,
                     new net.minecraft.world.effect.MobEffectInstance(
                             net.minecraft.world.effect.MobEffects.INVISIBILITY, 200, 0, false, false));
@@ -981,9 +964,6 @@ public final class SoundAttractGameTests {
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:stealthrange_environment", timeoutTicks = TEST_TIMEOUT_TICKS)
     public void environmentalColorMatchReducesProductionDetectionRange(GameTestHelper helper) {
-        // Forge Config API Port corrects generated TOML files asynchronously
-        // during test-server startup. Wait for that initialization before this
-        // scenario mutates its live config values.
         helper.runAfterDelay(20, () -> runEnvironmentalColorMatchScenario(helper));
     }
 
@@ -1033,7 +1013,6 @@ public final class SoundAttractGameTests {
             }
             com.example.soundattract.camo.CamoLayer matchingLayer = new com.example.soundattract.camo.CamoLayer(
                     sampleColor, "gametest", 1.0f, 1.0f, false, level.getGameTime(), 1L, 0.0f, 0.0f, 0.0f);
-            // Combined camouflage strength is normalized over five full layers.
             capability.setLayers(List.of(matchingLayer, matchingLayer, matchingLayer, matchingLayer, matchingLayer));
             perceptionColorMatchesFloor = com.example.soundattract.util.CamoUtil.getFinalPerceptionColor(player)
                     == sampleColor;
@@ -1132,6 +1111,7 @@ public final class SoundAttractGameTests {
         prepareFloor(helper, 0, 0, 32, 32);
         ServerLevel level = helper.getLevel();
         Zombie zombie = helper.spawn(EntityType.ZOMBIE, 16, 1, 16);
+        zombie.targetSelector.removeAllGoals(goal -> true);
         Zombie nonPlayerAttacker = helper.spawn(EntityType.ZOMBIE, 4, 1, 4);
         net.minecraft.server.level.ServerPlayer player = new net.minecraft.server.level.ServerPlayer(
                 level.getServer(), level,
@@ -1147,6 +1127,7 @@ public final class SoundAttractGameTests {
         boolean previousFleeEnabled = SoundAttractConfig.COMMON.enableFleeFromUnseenAttackerGoal.get();
         SoundAttractConfig.COMMON.enableFleeFromUnseenAttackerGoal.set(true);
         Zombie zombie = helper.spawn(EntityType.ZOMBIE, 16, 1, 16);
+        zombie.targetSelector.removeAllGoals(goal -> true);
         SoundAttractConfig.COMMON.enableFleeFromUnseenAttackerGoal.set(previousFleeEnabled);
         ServerLevel level = helper.getLevel();
         net.minecraft.server.level.ServerPlayer player = new net.minecraft.server.level.ServerPlayer(
@@ -1217,8 +1198,6 @@ public final class SoundAttractGameTests {
                 }
                 started = flee.isRunning() && zombie.getNavigation().getPath() != null
                         && zombie.getNavigation().getPath().canReach();
-                // An unseen attacker remains a valid flee trigger after arrival, so expose
-                // the registered player before ending navigation to prevent an intentional replan.
                 player.getActiveEffectsMap().remove(net.minecraft.world.effect.MobEffects.INVISIBILITY);
                 player.setPos(zombie.getX(), zombie.getY(), zombie.getZ() + 3.0);
                 zombie.setYRot(0.0F);
@@ -1261,6 +1240,7 @@ public final class SoundAttractGameTests {
         double previousStandingRange = SoundAttractConfig.COMMON.standingDetectionRangePlayer.get();
         double previousMaximumRange = SoundAttractConfig.COMMON.maxStealthDetectionRange.get();
         zombie.setYRot(0.0F);
+        zombie.setYHeadRot(0.0F);
         zombie.setXRot(0.0F);
         player.setPos(zombie.getX(), zombie.getY(), zombie.getZ() - 3.0);
         com.example.soundattract.ai.FleeFromUnseenAttackerGoal goal =
@@ -1275,8 +1255,6 @@ public final class SoundAttractGameTests {
         boolean unseenInFov;
         double xrayRange;
         try {
-            // This test has its own batch so it can force the feature's full
-            // detection path without racing other scenarios that tune config.
             SoundAttractConfig.COMMON.enableStealthMechanics.set(true);
             SoundAttractConfig.COMMON.enableTieredStealthPerformance.set(false);
             SoundAttractConfig.COMMON.standingDetectionRangePlayer.set(24.0);
@@ -1433,8 +1411,6 @@ public final class SoundAttractGameTests {
         boolean sizeStayedAfterEviction;
         int sizeAfterCleanup;
         try {
-            // GameTest methods run synchronously on the server thread. The
-            // temporary cap is restored before this test yields to another test.
             SoundAttractConfig.COMMON.maxSoundsTracked.set(baselineCount + 2);
             SoundTracker.addVirtualSound(firstPos, dimension, 2.0, 100000.0, 200,
                     UUID.randomUUID(), "GameTestCapacityFirst");
@@ -1518,9 +1494,6 @@ public final class SoundAttractGameTests {
         SoundTracker.addVirtualSound(clear, dimension, 10.0, 9.0, 200, clearOwner, "GameTestClearScore");
         try {
             SoundAttractConfig.COMMON.soundNoveltyBonusWeight.set(0.0);
-            // Other GameTests run in the same server tick and share the LOS budget.
-            // Start this assertion with a clean budget so unrelated tests cannot
-            // make the occluded candidate appear to have its original weight.
             com.example.soundattract.los.OptimizedLOS.resetMufflingBudget();
             SoundTracker.SoundRecord selected = SoundTracker.findNearestSound(
                     zombie, level, zombie.blockPosition(), zombie.getEyePosition());
@@ -1569,8 +1542,6 @@ public final class SoundAttractGameTests {
     public void scentPersistsDecaysAndReplacesWindTrail(GameTestHelper helper) {
         prepareFloor(helper, 0, 0, 7, 3);
         ServerLevel level = helper.getLevel();
-        // This lifecycle test uses a private manager instance so cleanup cannot
-        // erase scent nodes owned by another concurrently running GameTest.
         ScentManager scents = new ScentManager(level);
         UUID owner = UUID.randomUUID();
         BlockPos persistentPos = helper.absolutePos(new BlockPos(2, 1, 1));
@@ -1697,7 +1668,6 @@ public final class SoundAttractGameTests {
         prepareFloor(helper, 0, 0, 7, 3);
         ServerLevel level = helper.getLevel();
         Zombie zombie = helper.spawn(EntityType.ZOMBIE, 1, 1, 1);
-        // Isolate this goal from scent producers running in parallel GameTests.
         ScentManager scents = new ScentManager(level);
         BlockPos trailPos = helper.absolutePos(new BlockPos(6, 1, 1));
         UUID owner = UUID.randomUUID();
@@ -1719,8 +1689,10 @@ public final class SoundAttractGameTests {
                 owner, ScentSourceType.PLAYER_WIND);
         scents.replaceWindNodes(owner, List.of(wind));
         FollowScentGoal goal = com.example.soundattract.testing.Internals.followScent(zombie, scents);
-        helper.runAfterDelay(2, () -> attemptTransientWindScentConsumer(
-                helper, zombie, scents, owner, trailPos, goal, 60));
+        helper.runAfterDelay(2, () -> {
+            removeAllGoalsForFixture(zombie);
+            attemptTransientWindScentConsumer( helper, zombie, scents, owner, trailPos, goal, 60);
+        });
     }
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 400)
@@ -1733,8 +1705,6 @@ public final class SoundAttractGameTests {
         List<ScentSourceType> sourceTypes = List.of(ScentSourceType.ARROW_ORIGIN, ScentSourceType.ARROW_PATH,
                 ScentSourceType.MOB_PROJECTILE_ORIGIN, ScentSourceType.MOB_PROJECTILE_PATH);
         helper.runAfterDelay(2, () -> {
-            // This fixture drives production source selection directly, avoiding
-            // randomized polling and the shared per-tick scan budget used by live mobs.
             removeAllGoalsForFixture(consumer);
             attemptProjectileScentConsumers(helper, consumers, scents, sourceTypes, 0);
         });
@@ -1957,8 +1927,6 @@ public final class SoundAttractGameTests {
         prepareFlowFieldCorridor(helper);
         BlockPos lava = helper.absolutePos(new BlockPos(4, 1, 4));
         helper.setBlock(4, 1, 4, Blocks.LAVA);
-        // Keep the fixture focused on a traversable lava obstacle instead of
-        // allowing flowing lava to fill both lanes before the async scan runs.
         helper.setBlock(3, 1, 4, Blocks.STONE);
         helper.setBlock(5, 1, 4, Blocks.STONE);
         helper.setBlock(4, 1, 3, Blocks.STONE);
@@ -2064,9 +2032,6 @@ public final class SoundAttractGameTests {
                 }
             }
         }
-        // Give the bounded scanner an explicit far-bank face to certify. The
-        // straight-through ray then has a stable collision even when the
-        // production pressure budget is limited to its first few directions.
         for (int y = baseY; y <= baseY + 3; y++) {
             for (int z = zMin; z <= zMax; z++) {
                 level.setBlock(helper.absolutePos(new BlockPos(13, y, z)), Blocks.STONE.defaultBlockState(), 2);
@@ -2074,8 +2039,6 @@ public final class SoundAttractGameTests {
         }
 
         ServerPlayer threat = helper.makeMockServerPlayerInLevel();
-        // Keep the mock threat passive so vanilla target behavior does not pull
-        // the scanner fixture's roster away from the test site.
         threat.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
         threat.setPos(helper.absolutePos(new BlockPos(15, baseY + 1, 4)).getX() + 0.5,
                 helper.absolutePos(new BlockPos(15, baseY + 1, 4)).getY(),
@@ -2423,10 +2386,6 @@ public final class SoundAttractGameTests {
         helper.succeed();
     }
 
-    /**
-     * A mock player has no client to perform Fabric's REGISTER handshake. Populate the same
-     * server-side advertised-channel set so canSend() follows its real production branch.
-     */
     private static boolean advertiseMarkerChannelToMockPlayer(ServerPlayer player) throws ReflectiveOperationException {
         Class<?> networkingImpl = Class.forName("net.fabricmc.fabric.impl.networking.server.ServerNetworkingImpl");
         java.lang.reflect.Method getAddon = java.util.Arrays.stream(networkingImpl.getDeclaredMethods())
@@ -3096,7 +3055,6 @@ public final class SoundAttractGameTests {
             var originalNpcGoalSelector = npc.goalSelector;
             originalNpcGoalSelector.addGoal(99, probeNpcGoal);
             level.addFreshEntity(npc);
-            // Entity-load goal installation reads the integration switches synchronously.
             SoundAttractConfig.COMMON.enableCustomNpcsIntegration.set(oldIntegration);
             SoundAttractConfig.COMMON.enableStealthMechanics.set(oldStealth);
             SoundAttractConfig.COMMON.enableTieredStealthPerformance.set(oldTieredStealth);
@@ -3131,9 +3089,6 @@ public final class SoundAttractGameTests {
                     return;
                 }
 
-                // CustomNPCs keeps updateTasks private and rebuilds the live selectors there.
-                // Invoke that real method so the TAIL mixin, not just its helper, must restore
-                // Sound Attract goals after CustomNPCs replaces its task lists.
                 boolean previousUpdateIntegration = SoundAttractConfig.COMMON.enableCustomNpcsIntegration.get();
                 try {
                     SoundAttractConfig.COMMON.enableCustomNpcsIntegration.set(true);
@@ -3142,7 +3097,6 @@ public final class SoundAttractGameTests {
                         try {
                             updateTasks = type.getDeclaredMethod("updateTasks");
                         } catch (NoSuchMethodException ignored) {
-                            // Continue up to EntityNPCInterface, which declares the private lifecycle method.
                         }
                     }
                     if (updateTasks == null) {
@@ -3175,9 +3129,6 @@ public final class SoundAttractGameTests {
                     return;
                 }
 
-                // The default CustomNPC template has no built-in task list and therefore
-                // has no native AI task to wrap; re-add the AI-package probe after testing
-                // updateTasks() and exercise the production wrapper helper with it.
                 selector.addGoal(99, probeNpcGoal);
                 com.example.soundattract.integration.customnpcs.GoalWrappingHelper
                         .wrapCustomNpcsGoals(npc, selector);
@@ -3375,9 +3326,6 @@ public final class SoundAttractGameTests {
                     if (allowedArmor) armorConcealCounts.merge(tableId, 1, Integer::sum);
                     if (allowedTool) toolConcealCounts.merge(tableId, 1, Integer::sum);
                     if (allowedBook) bookConcealCounts.merge(tableId, 1, Integer::sum);
-                    // Vanilla's enchant_with_levels loot function can select this registered treasure
-                    // enchantment on gear in any pool. Only the modifier-specific eligibility is
-                    // constrained to these table groups; global output eligibility is not.
                 }
             }
         }
@@ -3475,9 +3423,6 @@ public final class SoundAttractGameTests {
         boolean lastMarkerWasConsumed = false;
         LootContext successfulContext = null;
 
-        // This table uses one deterministic entry and consumes no random value
-        // before the production 5% roll. Pick a seed whose first Java RNG float
-        // is below that threshold so the assertion stays deterministic.
         for (long seed = 0x100000800L; seed < 0x100000A00L && !concealApplied; seed++) {
             LootParams params = new LootParams.Builder(level)
                     .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN,
@@ -3945,11 +3890,7 @@ public final class SoundAttractGameTests {
             com.example.soundattract.integration.toughasnails.ToughAsNailsStateCache.remove(player.getUUID());
             ScentEvents.onPlayerLoggedOut(com.example.soundattract.testing.Internals.loggedOut(player));
             player.setPos(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
-            // GameTests share a server and config file. Use a comfortably large
-            // movement delta so this producer assertion is independent of any
-            // transient interval value observed during concurrent fixtures.
 
-            // The first sample establishes a baseline and must not emit at rest.
             com.example.soundattract.testing.Internals.walk(player, 1.0);
             emittedAtRest = scents.getNodesInArea(new ChunkPos(start)).stream()
                     .anyMatch(node -> player.getUUID().equals(node.getOwnerUUID())
@@ -3961,7 +3902,6 @@ public final class SoundAttractGameTests {
                     .filter(node -> player.getUUID().equals(node.getOwnerUUID())
                             && node.getSourceType() == ScentSourceType.PLAYER_WALK)
                     .count();
-            // A second stationary sample should be rate-limited by distance.
             com.example.soundattract.testing.Internals.walk(player, 1.0);
             afterStationaryCount = scents.getNodesInArea(new ChunkPos(start)).stream()
                             .filter(node -> player.getUUID().equals(node.getOwnerUUID())
@@ -4089,8 +4029,6 @@ public final class SoundAttractGameTests {
             effectiveScent = AwarenessServerEvents.getEffectivePlayerScent(level, player);
             skyVisible = level.canSeeSky(player.blockPosition());
 
-            // Invoke the exact level-tick production routine synchronously so
-            // the mock player cannot alter unrelated GameTest scenarios.
             tickWindScentLevel(level);
             tickWindScentLevel(level);
             List<ScentNode> windNodes = scents.getNodesInArea(new ChunkPos(start)).stream()
@@ -4162,8 +4100,6 @@ public final class SoundAttractGameTests {
             player.getInventory().setItem(0, new net.minecraft.world.item.ItemStack(
                     net.minecraft.world.item.Items.ROTTEN_FLESH, 64));
             helper.setBlock(5, 150, 6, Blocks.STONE);
-            // Clear the world-space column to the build limit: GameTest's
-            // translated template origin may sit under existing terrain.
             for (int y = source.getY() + 1; y < level.getMaxBuildHeight(); y++) {
                 BlockPos skyPos = new BlockPos(source.getX(), y, source.getZ());
                 level.setBlockAndUpdate(skyPos, Blocks.AIR.defaultBlockState());
@@ -4177,8 +4113,6 @@ public final class SoundAttractGameTests {
                             && node.getSourceType() == ScentSourceType.PLAYER_WIND)
                     .toList();
             retainedSourceParcel = emittedNodes.stream().anyMatch(node -> node.getBlockPos().equals(source));
-            // Advance the source parcel into the barrier on the next production
-            // tick, then inspect the leeward puffs emitted by collision handling.
             tickWindScentLevel(level);
             List<ScentNode> ownerNodes = scents.getNodesInArea(new ChunkPos(source)).stream()
                     .filter(node -> owner.equals(node.getOwnerUUID())
@@ -4221,8 +4155,6 @@ public final class SoundAttractGameTests {
     public void arrowNearMissDispatchesOnceToPursuer(GameTestHelper helper) {
         prepareRaisedFloor(helper, 0, 0, 8, 8, 149);
         ServerLevel level = helper.getLevel();
-        // Keep this scan well clear of neighboring GameTest structures: the production event
-        // intentionally queries every nearby pursuit mob in the level.
         Zombie shooter = helper.spawn(EntityType.ZOMBIE, 1, 150, 1);
         Zombie pursuer = helper.spawn(EntityType.ZOMBIE, 4, 150, 1);
         net.minecraft.world.entity.Mob mobWithoutPursuitGoal = helper.spawn(EntityType.COW, 4, 150, 2);
@@ -4248,8 +4180,6 @@ public final class SoundAttractGameTests {
             helper.fail("Could not add the watched arrow to the near-miss fixture");
             return;
         }
-        // The test seam disables current-target suppression and uses a zero
-        // random offset without mutating process-wide config during the suite.
         helper.runAfterDelay(1, () -> attemptArrowNearMiss(helper, level, arrow, shooter, pursuer,
                 mobWithoutPursuitGoal, pursuerOutsideRadius, nearbyPlayer, 8));
     }
@@ -4282,7 +4212,7 @@ public final class SoundAttractGameTests {
         List<String> expectedFiles = List.of(
                 "general.toml", "stealth.toml", "guns.toml", "voice.toml", "integration.toml",
                 "scent.toml", "performance.toml", "raid.toml", "pathfinding.toml", "living_wall.toml",
-                "debug_logging.toml", "server-rules.toml", "awareness.toml");
+                "debug_logging.toml", "awareness.toml");
         List<String> missing = expectedFiles.stream()
                 .filter(name -> !Files.isRegularFile(configDir.resolve(name)))
                 .toList();
@@ -4291,7 +4221,9 @@ public final class SoundAttractGameTests {
             return;
         }
         try {
-            String serverRules = Files.readString(configDir.resolve("server-rules.toml"));
+            String serverRules = Files.readString(helper.getLevel().getServer()
+                    .getWorldPath(new net.minecraft.world.level.storage.LevelResource("serverconfig"))
+                    .resolve("soundattract/server-rules.toml"));
             String clientAwareness = Files.readString(configDir.resolve("awareness.toml"));
             boolean serverScope = SoundAttractConfig.SERVER_SPEC.isLoaded()
                     && serverRules.contains("[player_action_sounds]")
@@ -4367,14 +4299,12 @@ public final class SoundAttractGameTests {
             ServerLevel level = helper.getLevel();
             BlockPos soundPos = helper.absolutePos(new BlockPos(5, 1, 1));
             String dimension = level.dimension().location().toString();
-            // Sounds left by tests that ran here before would compete with this one.
             SoundTracker.getNearbySounds(level, mobStart, 128.0).stream().toList()
                     .forEach(record -> SoundTracker.removeSoundAt(record.pos, dimension));
             attraction.stop();
             com.example.soundattract.pathfinding.NavLimiter.clear();
             UUID source = UUID.randomUUID();
             String soundId = "soundattract:virtual#" + source + "/native_selector_expiry/" + soundPos.asLong();
-            // Keep adjacent concurrent GameTest structures outside this fixture's listening range.
             SoundTracker.addVirtualSound(soundPos, dimension, 4.0, 100.0, 200, source, "native_selector_expiry");
             for (int attempt = 0; attempt < 100 && !attraction.isRunning(); attempt++) {
                 selector.tick();
@@ -4402,14 +4332,11 @@ public final class SoundAttractGameTests {
             }
 
             helper.runAfterDelay(7, () -> {
-                // GameTest does not reliably dispatch the mod's world tick hook.
                 for (int tick = 0; tick < 201; tick++) {
                     SoundTracker.tick();
                 }
                 boolean recordExpired = SoundTracker.getNearbySounds(level, dimension, soundPos, null).stream()
                         .noneMatch(record -> soundId.equals(record.soundId));
-                // Advance a real server tick after expiration so the goal's per-tick
-                // sound lookup cache cannot keep a stale same-tick result alive.
                 helper.runAfterDelay(7, () -> {
                     try {
                     selector.tick();
@@ -4650,9 +4577,6 @@ public final class SoundAttractGameTests {
         ServerLevel level = helper.getLevel();
         BlockPos destination = helper.absolutePos(new BlockPos(7, 1, 2));
 
-        // Without Enhanced AI the compatibility layer deliberately uses an
-        // empty tag, so ordinary blocks remain breakable and no external tag
-        // data is referenced during startup.
         helper.setBlock(3, 2, 2, Blocks.DIAMOND_ORE);
         Zombie tagFixture = helper.spawn(EntityType.ZOMBIE, 1, 1, 2);
         BlockBreakerPosGoal blacklisted = new BlockBreakerPosGoal(
@@ -4669,8 +4593,6 @@ public final class SoundAttractGameTests {
         boolean acquired = timedBreaker.canUse();
         if (acquired) {
             timedBreaker.start();
-            // Empty offhand, dirt hardness 0.5, and no modifiers produce a
-            // 15-tick break (the vanilla 30-tick divisor is retained).
             for (int tick = 0; tick < 14; tick++) timedBreaker.tick();
         }
         boolean keptUntilDeadline = acquired && level.getBlockState(timedObstacle).is(Blocks.DIRT);
@@ -4871,11 +4793,6 @@ public final class SoundAttractGameTests {
             picker = helper.spawn(EntityType.ZOMBIE, 1, 1, 1);
             var followRange = picker.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.FOLLOW_RANGE);
             previousFollowRange = followRange.getBaseValue();
-            // Keep the production nearest-entity query inside this fixture so
-            // mobs from neighboring GameTests cannot become the selected target.
-            // Put the intended pickup target at the same position and constrain
-            // acquisition tightly so mobs from neighboring fixtures cannot win
-            // the production nearest-entity query.
             followRange.setBaseValue(0.5);
             Creeper target = helper.spawn(EntityType.CREEPER, 1, 1, 1);
             SoundTracker.addVirtualSound(soundPos, dimension, 16.0, 5.0, 200, UUID.randomUUID(), "GameTestPickupInterrupted");
@@ -5204,9 +5121,6 @@ public final class SoundAttractGameTests {
             var expectedGoal = goals.get(index);
             boolean running = worker.goalSelector
                     .getRunningGoals().anyMatch(wrapped -> wrapped.getGoal() == expectedGoal);
-            // BridgeWorkGoal ends navigation inside a 1.5-block arrival radius.
-            // Match that production threshold instead of requiring the mob's
-            // center to pass a stricter x-plane it is designed to stop short of.
             boolean crossed = worker.getX() >= targets.get(index).x - 1.5D;
             allCrossed &= running && crossed;
             evidence.add("worker=" + worker.getUUID() + ", running=" + running + ", crossed=" + crossed
@@ -5380,8 +5294,6 @@ public final class SoundAttractGameTests {
         zombie.getNavigation().stop();
         zombie.setDeltaMovement(Vec3.ZERO);
         UUID owner = UUID.randomUUID();
-        // Keep the route inside the local support corridor so nearby test
-        // structures and unloaded edges cannot influence vanilla path search.
         BlockPos trailPos = helper.absolutePos(new BlockPos(6, 1, 1));
         ScentNode node = new ScentNode(Vec3.atCenterOf(trailPos), helper.getLevel().getGameTime(), 0.8f,
                 owner, sourceType);
@@ -5480,9 +5392,6 @@ public final class SoundAttractGameTests {
         int previousSoundCap = SoundAttractConfig.COMMON.maxSoundsTracked.get();
         Long firstCooldownDeadline;
         try {
-            // The shared tracker may contain records from other fixtures. Keep
-            // this event-path assertion independent of the configured global
-            // capacity while the synchronous dispatch and record check run.
             SoundAttractConfig.COMMON.maxSoundsTracked.set(1_000_000);
             com.example.soundattract.testing.Internals.arrowTick(level, 3.0);
             firstCooldownDeadline = com.example.soundattract.testing.Internals.arrowCooldownEnd(pursuer.getUUID());

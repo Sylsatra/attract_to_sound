@@ -23,6 +23,7 @@ public class SoundAttractClient implements ClientModInitializer {
         ParticleFactoryRegistry.getInstance().register(ModParticles.WIND_SCENT_WISP.get(), WindScentWispParticle.Provider::new);
         EntityRendererRegistry.register(ModEntities.CRAFT_GRIP.get(), NoopRenderer::new);
         AwarenessHud.register();
+        com.example.soundattract.platform.common.MinecraftForge.EVENT_BUS.register(com.example.soundattract.client.acting.FistThumps.class);
         AwarenessKeybinds.register();
     }
 }

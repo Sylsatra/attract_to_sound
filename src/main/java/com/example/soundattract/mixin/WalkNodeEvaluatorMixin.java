@@ -28,7 +28,6 @@ public abstract class WalkNodeEvaluatorMixin {
     @Unique
     private boolean soundattract$isPursuing;
 
-    /** The same for every block of one path search, which has a region of its own. */
     @Unique
     private boolean soundattract$isPursuing(BlockGetter level, Mob mob) {
         if (!(level instanceof PathNavigationRegion)) return HazardClassifier.isActivePursuer(mob);

@@ -8,7 +8,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** A clinging mob is carried by its grip, so moving and pushing would be wasted work. */
 @Mixin(LivingEntity.class)
 public abstract class ClingingLivingEntityMixin {
     @Inject(method = "travel", at = @At("HEAD"), cancellable = true)

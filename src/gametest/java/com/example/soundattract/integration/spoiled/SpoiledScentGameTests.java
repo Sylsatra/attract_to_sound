@@ -11,7 +11,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** Exercises the Spoiled Fabric integration using the exact stack tags written by Spoiled. */
 public final class SpoiledScentGameTests {
     private static final String SPOIL_TIMER_TAG = "spoiled:SpoilTimer";
     private static final String SPOIL_MAX_TIME_TAG = "spoiled:SpoilMaxTime";

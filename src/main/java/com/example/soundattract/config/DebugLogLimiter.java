@@ -2,6 +2,8 @@ package com.example.soundattract.config;
 
 import com.example.soundattract.SoundAttractMod;
 import java.util.EnumMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -22,6 +24,8 @@ public final class DebugLogLimiter {
 
     private static final long LOG_INTERVAL_NANOS = 1_000_000_000L;
     private static final EnumMap<Channel, Bucket> BUCKETS = new EnumMap<>(Channel.class);
+    private static final long ERROR_INTERVAL_NANOS = 60_000_000_000L;
+    private static final Map<String, Long> LAST_ERRORS = new ConcurrentHashMap<>();
 
     static {
         for (Channel channel : Channel.values()) BUCKETS.put(channel, new Bucket());
@@ -46,6 +50,11 @@ public final class DebugLogLimiter {
         }
         bucket.suppressed.incrementAndGet();
         return false;
+    }
+
+    public static boolean allowError(String source) {
+        long now = System.nanoTime();
+        return LAST_ERRORS.merge(source, now, (last, current) -> current - last >= ERROR_INTERVAL_NANOS ? current : last) == now;
     }
 
     public static void info(DebugLoggingConfig.Feature feature, String message, Object... arguments) {

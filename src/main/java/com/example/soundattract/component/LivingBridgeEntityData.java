@@ -4,7 +4,6 @@ import dev.onyxstudios.cca.api.v3.component.Component;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.Entity;
 
-/** Fabric persistence replacement for Forge's Entity#getPersistentData used by bridge recovery. */
 public final class LivingBridgeEntityData implements Component {
     private final CompoundTag data = new CompoundTag();
 

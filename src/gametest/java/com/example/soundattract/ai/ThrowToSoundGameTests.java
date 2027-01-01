@@ -11,7 +11,6 @@ import net.minecraft.world.level.block.Blocks;
 import com.example.soundattract.testing.GameTestHolder;
 import com.example.soundattract.testing.PrefixGameTestTemplate;
 
-/** Skeletons, because their entity tag exists without EnhancedAI. Like zombies they steer whatever they ride. */
 @GameTestHolder("soundattract_throwtosound")
 @PrefixGameTestTemplate(false)
 public final class ThrowToSoundGameTests {
@@ -28,7 +27,6 @@ public final class ThrowToSoundGameTests {
     private static void run(GameTestHelper helper, int soundTicks, boolean thrown) {
         var level = helper.getLevel();
         level.setDayTime(18000);
-        // Only the chunks of the tiny structure are kept loaded, and a mob that flies out of them stops in mid-air.
         force(helper, true);
         for (int x = -6; x <= 20; x++) {
             for (int z = -6; z <= 8; z++) {
@@ -40,7 +38,7 @@ public final class ThrowToSoundGameTests {
         double chance = IntegrationConfig.PICK_UP_CHANCE.get();
         String lifters = IntegrationConfig.PICK_UP_CAN_PICK_UP_TAG.get();
         String lifted = IntegrationConfig.PICK_UP_CAN_BE_PICKED_UP_TAG.get();
-        IntegrationConfig.ENABLE_PICK_UP_AND_THROW_TO_SOUND.set(false); // So that only one of them gets the goal.
+        IntegrationConfig.ENABLE_PICK_UP_AND_THROW_TO_SOUND.set(false);
         Skeleton thrower = spawn(helper, 0);
         Skeleton other = spawn(helper, 1);
         IntegrationConfig.ENABLE_PICK_UP_AND_THROW_TO_SOUND.set(true);
@@ -49,7 +47,6 @@ public final class ThrowToSoundGameTests {
         IntegrationConfig.PICK_UP_CAN_BE_PICKED_UP_TAG.set("minecraft:skeletons");
         BlockPos sound = helper.absolutePos(new BlockPos(14, 1, 1));
         thrower.goalSelector.addGoal(0, new PickUpAndThrowToSoundGoal(thrower));
-        // Goals are added a little after a mob joins. The others would walk both mobs to the sound.
         helper.onEachTick(() -> {
             for (Skeleton mob : java.util.List.of(thrower, other)) {
                 mob.goalSelector.getAvailableGoals().stream().filter(goal -> !(goal.getGoal() instanceof PickUpAndThrowToSoundGoal))

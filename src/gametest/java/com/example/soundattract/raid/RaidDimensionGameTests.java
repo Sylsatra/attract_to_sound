@@ -15,7 +15,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.Blocks;
 
-/** Verifies raid countdown state is isolated by server dimension. */
 public final class RaidDimensionGameTests {
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:raid_dimension", timeoutTicks = 100)
     public void raidCountdownsAdvanceOnlyInTheirOwnDimension(GameTestHelper helper) {
@@ -94,7 +93,6 @@ public final class RaidDimensionGameTests {
             raidEnded = !RaidManager.isRaidTicking(leader)
                     && !RaidManager.isRaidAdvancing(leader)
                     && RaidManager.getTicksRemaining(leader) == -1;
-            // The dead leader itself is about to be removed and is left alone.
             participantPersistenceReleased = !reinforcement.isPersistenceRequired();
         } finally {
             RaidManager.clearRaid(leader);
@@ -162,8 +160,6 @@ public final class RaidDimensionGameTests {
         BlockPos target = helper.absolutePos(new BlockPos(14, 1, 3));
         int countdownTicks = com.example.soundattract.config.SoundAttractConfig.COMMON.raidCountdownTicks.get();
         try {
-            // The countdown is advanced synchronously so no global countdown
-            // config mutation is needed for this test fixture.
             com.example.soundattract.config.SoundAttractConfig.COMMON.enableRaidReinforcements.set(false);
             RaidManager.scheduleRaid(leader, target, helper.getLevel().getGameTime());
             for (int tick = 0; tick <= countdownTicks && !RaidManager.isRaidAdvancing(leader); tick++) {
@@ -190,9 +186,6 @@ public final class RaidDimensionGameTests {
                 .filter(LeaderAttractionGoal.class::isInstance)
                 .map(LeaderAttractionGoal.class::cast)
                 .findFirst().orElseGet(() -> {
-                    // Some supported mob-brain integrations replace vanilla
-                    // goal attachment; install the production goal explicitly
-                    // so this fixture verifies its real raid-navigation path.
                     LeaderAttractionGoal attached = new LeaderAttractionGoal(leader,
                             com.example.soundattract.config.SoundAttractConfig.COMMON.mobMoveSpeed.get());
                     selector.addGoal(3, attached);
@@ -202,8 +195,6 @@ public final class RaidDimensionGameTests {
         boolean pathInstalled;
         double startDistance;
         try {
-            // Constrain the annulus so the randomized staging destination remains
-            // within the built corridor, then exercise the real navigation path.
             com.example.soundattract.config.SoundAttractConfig.COMMON.arrivalDistance.set(2.0);
             if (goal != null) selector.tick();
             acquired = goal != null && selector.getRunningGoals().anyMatch(wrapped -> wrapped.getGoal() == goal)

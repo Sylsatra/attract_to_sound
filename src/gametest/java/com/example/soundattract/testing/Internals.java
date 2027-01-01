@@ -41,12 +41,10 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
-/** What tests need to see of the mod's private state, so that the mod itself carries no methods made for tests. */
 public final class Internals {
     private Internals() {
     }
 
-    /** What mobs see of a player is worked out once per tick; tests change the player several times within one. */
     public static void forgetStealth() {
         Map<UUID, ?> seen = field(com.example.soundattract.event.StealthDetectionEvents.class, null, "PLAYER_STEALTH_CACHE");
         seen.clear();
@@ -84,7 +82,6 @@ public final class Internals {
         return sounds().size();
     }
 
-    /** A goal that smells the scents of this manager instead of those of the level. */
     public static FollowScentGoal followScent(PathfinderMob mob, ScentManager scents) {
         FollowScentGoal goal = new FollowScentGoal(mob);
         try {
@@ -136,7 +133,6 @@ public final class Internals {
         return new ServerStoppedEvent(level.getServer());
     }
 
-    /** Removes everything this owner has left behind. */
     public static void forgetScents(ScentManager scents, UUID owner) {
         if (scents == null) return;
         scents.replaceWindNodes(owner, List.of());
@@ -147,7 +143,6 @@ public final class Internals {
         Internals.<Cache<?, ?>>field(ScentManager.class, scents, "areaQueryCache").invalidateAll();
     }
 
-    /** One tick of a walking player that leaves a scent every so many blocks. */
     public static void walk(ServerPlayer player, double interval) {
         var common = SoundAttractConfig.COMMON;
         boolean enabled = common.enableScentSystem.get();
@@ -186,7 +181,6 @@ public final class Internals {
         return arrowCooldowns().getIfPresent(mob);
     }
 
-    /** Runs with mobs investigating exactly where the arrow came from, whatever they are doing. */
     private static void investigate(Runnable action) {
         var common = SoundAttractConfig.COMMON;
         boolean enabled = common.enableArrowInvestigation.get(), respect = common.arrowInvestigationRespectCurrentTarget.get();
@@ -237,7 +231,6 @@ public final class Internals {
         return field(state.getClass(), state, "prevPos");
     }
 
-    /** Where the last arrow sent the mobs. */
     public static BlockPos investigated() {
         BlockPos last = null;
         for (SoundTracker.SoundRecord record : sounds()) {
@@ -248,7 +241,6 @@ public final class Internals {
 
     private static final Map<Mob, List<Mob>> REINFORCEMENTS = new WeakHashMap<>();
 
-    /** The mod copies a random mob near the leader; this asks until that was one of the wanted type, or it is clear that none comes. */
     public static void reinforce(ServerLevel level, Mob leader, BlockPos target, EntityType<?> type) {
         Cache<Mob, Object> states = field(RaidReinforcementManager.class, null, "STATES");
         var caps = SoundAttractConfig.COMMON.raidReinforcementCaps;

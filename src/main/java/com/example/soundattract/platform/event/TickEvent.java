@@ -5,7 +5,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 
-/** Posted at the start and at the end of a tick. */
 public class TickEvent extends Event {
     public enum Phase {
         START, END
@@ -30,7 +29,6 @@ public class TickEvent extends Event {
         }
     }
 
-    /** On the server for every world, and on the client. */
     public static class LevelTickEvent extends TickEvent {
         public final Level level;
 
@@ -40,7 +38,6 @@ public class TickEvent extends Event {
         }
     }
 
-    /** On both sides. */
     public static class PlayerTickEvent extends TickEvent {
         public final Player player;
 

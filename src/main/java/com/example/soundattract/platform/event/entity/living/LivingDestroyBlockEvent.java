@@ -4,7 +4,6 @@ import com.example.soundattract.platform.eventbus.api.CancelableEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.LivingEntity;
 
-/** A mob is about to destroy a block. */
 public class LivingDestroyBlockEvent extends CancelableEvent {
     private final LivingEntity entity;
     private final BlockPos pos;
