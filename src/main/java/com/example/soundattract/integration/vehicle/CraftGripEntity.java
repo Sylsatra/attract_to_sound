@@ -1,5 +1,8 @@
 package com.example.soundattract.integration.vehicle;
 
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import com.example.soundattract.ai.pile.HangingPlace;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -13,16 +16,25 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
-/**
- * An invisible hold for one mob on a vehicle. Both sides work out where it is from the vehicle itself, so the mob needs no
- * pathfinding, collision or movement packets of its own.
- */
 public final class CraftGripEntity extends Entity {
     private static final int EMPTY_TICKS_BEFORE_REMOVAL = 20;
     private static final int MAX_LIFT_OUT_OF_GROUND = 6;
+    public static final int STRIKE_LANDS_TICKS = 7;
+    public static final int STRIKE_TICKS = 12;
     private static final EntityDataAccessor<Boolean> ON_ROOF =
             SynchedEntityData.defineId(CraftGripEntity.class, EntityDataSerializers.BOOLEAN);
-    /** The contraption it is fixed to, or -1. Both sides then work out the position themselves, so it never lags behind. */
+    private static final EntityDataAccessor<Boolean> AT_WALL =
+            SynchedEntityData.defineId(CraftGripEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<BlockState> HIT_BLOCK =
+            SynchedEntityData.defineId(CraftGripEntity.class, EntityDataSerializers.BLOCK_STATE);
+    private static final EntityDataAccessor<Float> DROP =
+            SynchedEntityData.defineId(CraftGripEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Boolean> CLIMBING =
+            SynchedEntityData.defineId(CraftGripEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> FLYING =
+            SynchedEntityData.defineId(CraftGripEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Integer> VICTIM =
+            SynchedEntityData.defineId(CraftGripEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> CARRIER =
             SynchedEntityData.defineId(CraftGripEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Vector3f> PLACE =
@@ -45,11 +57,53 @@ public final class CraftGripEntity extends Entity {
         return entityData.get(ON_ROOF);
     }
 
-    public void setOnRoof(boolean onRoof) {
-        entityData.set(ON_ROOF, onRoof);
+    public boolean isAtWall() {
+        return entityData.get(AT_WALL);
     }
 
-    /** Fixes it to a place on a contraption, given in the contraption's own coordinates. */
+    public BlockState hitBlock() {
+        return entityData.get(HIT_BLOCK);
+    }
+
+    public void setOnRoof(boolean onRoof, boolean atWall, BlockState block) {
+        entityData.set(HIT_BLOCK, block);
+        entityData.set(ON_ROOF, onRoof);
+        entityData.set(AT_WALL, atWall);
+    }
+
+    public double drop() {
+        return entityData.get(DROP);
+    }
+
+    public void setDrop(double drop) {
+        entityData.set(DROP, (float) drop);
+    }
+
+    public boolean isClimbing() {
+        return entityData.get(CLIMBING);
+    }
+
+    public void setClimbing(boolean climbing) {
+        entityData.set(CLIMBING, climbing);
+    }
+
+    public int victim() {
+        return entityData.get(VICTIM);
+    }
+
+    public void setVictim(int id) {
+        entityData.set(VICTIM, id);
+    }
+
+    public boolean isFlying() {
+        return entityData.get(FLYING);
+    }
+
+    public void setFlying(boolean flying) {
+        entityData.set(FLYING, flying);
+    }
+
+    /** Contraption-local coordinates. */
     public void attachTo(Entity carrier, Vec3 place, float yaw) {
         entityData.set(PLACE, place.toVector3f());
         entityData.set(PLACE_YAW, yaw);
@@ -87,7 +141,6 @@ public final class CraftGripEntity extends Entity {
     protected void positionRider(Entity passenger, MoveFunction move) {
         if (!hasPassenger(passenger)) return;
         move.accept(passenger, getX(), getY(), getZ());
-        // The client works out the facing itself, so a turning vehicle does not cost a rotation packet per mob.
         if (level().isClientSide && passenger instanceof LivingEntity mob) {
             float yaw = getYRot();
             mob.setYRot(yaw);
@@ -106,10 +159,6 @@ public final class CraftGripEntity extends Entity {
         return getPassengers().isEmpty();
     }
 
-    /**
-     * Let go where the mob is seen, and never in the ground. A crashing vehicle pushes mobs into
-     * the ground, where they would suffocate, so those come out on top.
-     */
     @Override
     public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
         Vec3 at = passenger.position();
@@ -128,7 +177,7 @@ public final class CraftGripEntity extends Entity {
 
     @Override
     public void remove(RemovalReason reason) {
-        // Must happen first: once a vehicle is removed, vanilla puts the rider on top of it.
+        // Must run before removal: vanilla repositions riders of a removed vehicle.
         if (!level().isClientSide) ejectPassengers();
         super.remove(reason);
     }
@@ -136,6 +185,12 @@ public final class CraftGripEntity extends Entity {
     @Override
     protected void defineSynchedData() {
         entityData.define(ON_ROOF, false);
+        entityData.define(AT_WALL, false);
+        entityData.define(HIT_BLOCK, Blocks.AIR.defaultBlockState());
+        entityData.define(DROP, (float) HangingPlace.LOWEST);
+        entityData.define(CLIMBING, false);
+        entityData.define(FLYING, false);
+        entityData.define(VICTIM, -1);
         entityData.define(CARRIER, -1);
         entityData.define(PLACE, new Vector3f());
         entityData.define(PLACE_YAW, 0F);

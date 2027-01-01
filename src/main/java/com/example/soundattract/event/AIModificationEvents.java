@@ -14,7 +14,7 @@ public class AIModificationEvents {
 
     @SubscribeEvent
     public static void onEntityJoinWorld(EntityJoinLevelEvent event) {
-        if (!(event.getEntity() instanceof Mob mob)) {
+        if (event.getLevel().isClientSide() || !(event.getEntity() instanceof Mob mob)) {
             return;
         }
 

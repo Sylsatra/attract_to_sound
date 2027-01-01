@@ -109,7 +109,7 @@ public class TaczIntegration {
             ResourceLocation gunId = iGun.getGunId(gunStack);
             ResourceLocation attId = iGun.getAttachmentId(gunStack, AttachmentType.MUZZLE);
 
-            Pair<Double, Double> gunStats = SoundAttractConfig.TACZ_GUN_SHOOT_DB_CACHE.get(gunId);
+            Pair<Double, Double> gunStats = gunId == null ? null : SoundAttractConfig.TACZ_GUN_SHOOT_DB_CACHE.get(gunId);
 
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.TACZ)) {
                 com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.TACZ, "[TaczIntegration][DEBUG] gunId={}, statsInCache={}", gunId, gunStats);

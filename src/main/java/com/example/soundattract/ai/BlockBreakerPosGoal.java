@@ -147,6 +147,24 @@ public class BlockBreakerPosGoal extends Goal {
                 || (!EnhancedAICompat.isBlacklistAsWhitelist() && !state.is(EnhancedAICompat.getBlockBlacklistTag()));
     }
 
+    static boolean mayBreak(Mob miner, BlockPos pos, BlockState state) {
+        return isValidTargetBlock(miner, pos, state) && meetsToolRules(miner, pos, state);
+    }
+
+    private static boolean meetsToolRules(Mob miner, BlockPos pos, BlockState state) {
+        BlockBreakerPosGoal rules = withOptions(miner, state, pos);
+        return (!rules.toolOnly || miner.getOffhandItem().getItem() instanceof DiggerItem)
+                && (!rules.properToolOnly || rules.canBreakBlock());
+    }
+
+    static boolean isWayBlocked(Mob miner, BlockPos destination) {
+        if (destination == null || !SoundAttractConfig.COMMON.enableBlockBreaking.get()) return false;
+        BlockHitResult hit = miner.level().clip(new ClipContext(miner.getEyePosition(), Vec3.atCenterOf(destination),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, miner));
+        return hit.getType() == HitResult.Type.BLOCK && !hit.getBlockPos().equals(destination)
+                && mayBreak(miner, hit.getBlockPos(), miner.level().getBlockState(hit.getBlockPos()));
+    }
+
     boolean hasRequiredToolForCurrentBlock() {
         return !this.properToolOnly || this.blockState == null || this.canBreakBlock();
     }
@@ -203,7 +221,8 @@ public class BlockBreakerPosGoal extends Goal {
             return false;
         }
 
-        if (this.explicitBlockTarget == null && this.miner.blockPosition().distSqr(this.destinationPos) < 4.0d) {
+        if (this.explicitBlockTarget == null && this.miner.blockPosition().distSqr(this.destinationPos) < 4.0d
+                && !isWayBlocked(this.miner, this.destinationPos)) {
             return false;
         }
 
@@ -218,6 +237,7 @@ public class BlockBreakerPosGoal extends Goal {
             }
             initBlockBreak();
             this.miner.setAggressive(true);
+            MobMoods.breaksBlocks(this.miner, true);
         } else {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.BLOCK_BREAKING)) {
                 com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[BlockBreakerPosGoal] Attempted to START for {}, but targetBlocks was empty.", this.miner.getName().getString());
@@ -227,6 +247,7 @@ public class BlockBreakerPosGoal extends Goal {
 
     @Override
     public void stop() {
+        MobMoods.breaksBlocks(this.miner, false);
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.BLOCK_BREAKING)) {
             com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[BlockBreakerPosGoal] STOPPING for {}.", this.miner.getName().getString());
         }
@@ -376,7 +397,7 @@ public class BlockBreakerPosGoal extends Goal {
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.BLOCK_BREAKING)) {
                 com.example.soundattract.config.DebugLogLimiter.info(com.example.soundattract.config.DebugLoggingConfig.Feature.SOUND_ATTRACTION, "[BlockBreakerPosGoal] -> SUCCESS: Found valid block to break: {} at {}.", state.getBlock().getName().getString(), hitPos);
             }
-            this.targetBlocks.add(hitPos);
+            if (meetsToolRules(this.miner, hitPos, state)) this.targetBlocks.add(hitPos);
         }
         Collections.reverse(this.targetBlocks);
     }
@@ -384,6 +405,15 @@ public class BlockBreakerPosGoal extends Goal {
     @Override
     public boolean requiresUpdateEveryTick() {
         return true;
+    }
+
+    private static BlockBreakerPosGoal withOptions(Mob miner, BlockState state, BlockPos pos) {
+        boolean properTool = SoundAttractConfig.COMMON.blockBreakingProperToolOnly.get();
+        BlockBreakerPosGoal rules = new BlockBreakerPosGoal(miner, pos, SoundAttractConfig.COMMON.blockBreakingTimeMultiplier.get(),
+                SoundAttractConfig.COMMON.blockBreakingToolOnly.get(), properTool, properTool);
+        rules.blockState = state;
+        rules.targetBlocks.add(pos);
+        return rules;
     }
 
     private int computeTickToBreak() {

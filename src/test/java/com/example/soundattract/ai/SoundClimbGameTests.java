@@ -41,7 +41,6 @@ public final class SoundClimbGameTests {
         Mob climber = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, 8, 82, 6);
         support.setNoGravity(true);
         climber.setNoGravity(true);
-        // Otherwise the climber's own goal, if its chunk is ticking, has just used up the check this test asks for.
         climber.setNoAi(true);
 
         helper.runAfterDelay(60, () -> {
@@ -77,7 +76,6 @@ public final class SoundClimbGameTests {
                                 + " target=" + attraction.getTargetSoundPos() + " combatTarget=" + climber.getTarget()
                                 + " controlled=" + LivingWallCoordinator.isControlled(climber));
                 SoundClimbGoal climb = (SoundClimbGoal) wrappedClimb.getGoal();
-                // The goal only looks every few ticks, and its own turn may just have passed.
                 var nextCheck = SoundClimbGoal.class.getDeclaredField("nextEligibilityCheckTick");
                 nextCheck.setAccessible(true);
                 nextCheck.setLong(climb, 0L);

@@ -20,6 +20,9 @@ public final class ClientConfig {
     public static final ForgeConfigSpec.BooleanValue SHOW_ENVIRONMENTAL_NOISE;
     public static final ForgeConfigSpec.BooleanValue SHOW_SCENT;
     public static final ForgeConfigSpec.BooleanValue SHOW_WIND_SHIELD;
+    public static final ForgeConfigSpec.BooleanValue MOB_ANIMATIONS;
+    public static final ForgeConfigSpec.BooleanValue REACTION_ANIMATIONS;
+    public static final ForgeConfigSpec.EnumValue<WalkAnimations> WALK_ANIMATIONS;
     public static final ForgeConfigSpec.DoubleValue MOB_ALERT_SCALE;
     public static final ForgeConfigSpec.DoubleValue MOB_ALERT_HEIGHT_OFFSET;
     public static final ForgeConfigSpec.DoubleValue MOB_ALERT_MAX_DISTANCE;
@@ -30,6 +33,8 @@ public final class ClientConfig {
     public static final ForgeConfigSpec.BooleanValue SHOW_RAID_ALERT;
     public static final ForgeConfigSpec.BooleanValue SHOW_OTHER_ALERT;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> MOB_ALERT_ENTITY_BLACKLIST;
+
+    public enum WalkAnimations { AUTO, ON, OFF }
 
     public enum HudPosition {
         BOTTOM_LEFT,
@@ -71,6 +76,16 @@ public final class ClientConfig {
                 .define("showOther", true);
         MOB_ALERT_ENTITY_BLACKLIST = BUILDER.comment("Entity type IDs that never show overhead awareness icons.")
                 .defineList("entityBlacklist", List.of("minecraft:armor_stand"), value -> value instanceof String);
+        BUILDER.pop();
+        BUILDER.push("mob_animations");
+        MOB_ANIMATIONS = BUILDER.comment("Use this mod's own mob animations.",
+                        "When false, mobs keep the normal Minecraft animations or those of your resource pack, and the options below do nothing.")
+                .define("enabled", true);
+        REACTION_ANIMATIONS = BUILDER.comment("Animate mobs that hear a sound, spot a player or break blocks.")
+                .define("reactions", true);
+        WALK_ANIMATIONS = BUILDER.comment("Animate how mobs walk to a sound and chase a target.",
+                        "AUTO turns this off while a resource pack with its own mob animations, such as Fresh Animations, is active.")
+                .defineEnum("walking", WalkAnimations.AUTO);
         BUILDER.pop();
         SPEC = BUILDER.build();
     }

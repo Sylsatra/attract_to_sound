@@ -18,7 +18,6 @@ import net.tslat.smartbrainlib.util.BrainUtils;
 
 import java.util.List;
 
-/** SmartBrainLib equivalent of {@link FleeFromFireGoal} for brain-driven mobs. */
 public class FireFleeBehaviour<E extends PathfinderMob> extends ExtendedBehaviour<E> {
     private static final List<Pair<MemoryModuleType<?>, MemoryStatus>> MEMORY_REQUIREMENTS = ObjectArrayList.of();
 

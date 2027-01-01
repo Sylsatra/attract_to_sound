@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
@@ -39,7 +40,7 @@ public class ScentManager {
     private final Level level;
     private int scentCleanupCursor;
     private int transientCleanupCursor;
-    private long revision;
+    private final AtomicLong revision = new AtomicLong();
     private final Cache<AreaQueryKey, List<ScentNode>> areaQueryCache = Caffeine.newBuilder()
             .maximumSize(256)
             .build();
@@ -85,7 +86,7 @@ public class ScentManager {
         while (queue.size() > MAX_NODES_PER_CHUNK) {
             queue.poll();
         }
-        revision++;
+        revision.incrementAndGet();
         publishDirectorClue(node);
     }
 
@@ -108,7 +109,7 @@ public class ScentManager {
             }
         }
         if (nodes == null) {
-            revision++;
+            revision.incrementAndGet();
             return;
         }
         for (ScentNode node : nodes) {
@@ -124,7 +125,7 @@ public class ScentManager {
             }
             publishDirectorClue(node);
         }
-        revision++;
+        revision.incrementAndGet();
     }
 
     public void clearWindNodes(UUID owner) {
@@ -136,13 +137,12 @@ public class ScentManager {
         return getNodesInArea(centerChunk, 16.0);
     }
 
-    /** Scents in every chunk that a circle of this radius around a mob in the centre chunk can touch. */
     public List<ScentNode> getNodesInArea(ChunkPos centerChunk, double radius) {
         if (centerChunk == null) {
             return List.of();
         }
         int chunks = chunksAround(radius);
-        AreaQueryKey key = new AreaQueryKey(centerChunk.x, centerChunk.z, chunks, revision);
+        AreaQueryKey key = new AreaQueryKey(centerChunk.x, centerChunk.z, chunks, revision.get());
         return areaQueryCache.get(key, ignored -> collectNodesInArea(centerChunk, chunks));
     }
 
@@ -222,7 +222,7 @@ public class ScentManager {
     }
 
     public long revision() {
-        return revision;
+        return revision.get();
     }
 
     public boolean containsNodeIdentity(ScentNode node) {
@@ -255,7 +255,7 @@ public class ScentManager {
     public void cleanupExpired(long currentTime, long maxDuration) {
         scentCleanupCursor = cleanupMap(scentMap, scentCleanupCursor, currentTime, maxDuration);
         transientCleanupCursor = cleanupMap(transientScentMap, transientCleanupCursor, currentTime, maxDuration);
-        revision++;
+        revision.incrementAndGet();
     }
 
     private int cleanupMap(Map<ChunkPos, ConcurrentLinkedQueue<ScentNode>> map,
@@ -295,7 +295,7 @@ public class ScentManager {
         scentMap.clear();
         transientScentMap.clear();
         windChunksByOwner.invalidateAll();
-        revision++;
+        revision.incrementAndGet();
         scentCleanupCursor = 0;
         transientCleanupCursor = 0;
     }
@@ -380,7 +380,7 @@ public class ScentManager {
         scentMap.clear();
         transientScentMap.clear();
         windChunksByOwner.invalidateAll();
-        revision++;
+        revision.incrementAndGet();
         if (tag == null) {
             return;
         }

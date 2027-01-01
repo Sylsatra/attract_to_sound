@@ -149,8 +149,6 @@ public final class GoalProfileCommands {
                 else sendToInitiator(server, report.initiator(), Component.literal("Could not write the goal profile report: " + error.getMessage()));
                 return;
             }
-            SoundAttractMod.LOGGER.info("Wrote goal profile: html={} json={} metrics={} events={}",
-                    files.htmlPath(), files.jsonPath(), files.metricRows(), files.events());
             Component readyMessage = profileReadyMessage(files.htmlPath());
             if (source != null) source.sendSuccess(() -> readyMessage, false);
             else sendToInitiator(server, report.initiator(), readyMessage);

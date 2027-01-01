@@ -16,6 +16,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.vehicle.Minecart;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.PoweredRailBlock;
@@ -26,8 +27,10 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 final class TrainScenarios {
     enum End { TAKEN_APART, VANISHED, SERVER_STOPS, HARD_HIT }
@@ -39,7 +42,6 @@ final class TrainScenarios {
 
     private record Task(int at, Runnable action) {}
 
-    /** GameTestHelper breaks when a delayed task schedules another. */
     private static final List<Task> TASKS = new ArrayList<>();
     private static int tick;
 
@@ -53,7 +55,6 @@ final class TrainScenarios {
         TASKS.add(new Task(EVERY_TICK, action));
     }
 
-    /** The test server ticks faster than chunks load, and nothing moves in a chunk that is not ticking yet. */
     private static void ready(GameTestHelper helper, Runnable test) {
         ServerLevel level = helper.getLevel();
         for (int x = -6; x <= 7; x++) {
@@ -84,6 +85,7 @@ final class TrainScenarios {
     }
 
     private static void clear(ServerLevel level) {
+        IntegrationConfig.VEHICLE_THROW.set(false);
         VehicleSwarms.clear();
         List<Train> trains = new ArrayList<>(Create.RAILWAYS.trains.values());
         AABB all = new AABB(ARENA).inflate(150);
@@ -102,7 +104,6 @@ final class TrainScenarios {
         helper.succeed();
     }
 
-    /** On both sides of the way, looking north. */
     private static List<Zombie> alongTheWay(ServerLevel level, int count, double from, double to, double side) {
         level.setDayTime(18000);
         List<Zombie> mobs = new ArrayList<>();
@@ -129,7 +130,6 @@ final class TrainScenarios {
         return mob.getVehicle() instanceof CraftGripEntity grip && VehicleSwarms.holds(grip);
     }
 
-    /** What the mobs on a contraption did wrong so far: slid along it, or were inside its blocks or shut in by them. */
     private static final class Watch {
         private final Map<Zombie, Vec3> places = new HashMap<>();
         double slip;
@@ -137,7 +137,8 @@ final class TrainScenarios {
 
         void look(AbstractContraptionEntity carrier, List<Zombie> mobs) {
             for (Zombie mob : mobs) {
-                boolean settled = isHolding(mob) && mob.getVehicle().tickCount > SETTLED_TICKS;
+                boolean settled = isHolding(mob) && mob.getVehicle().tickCount > SETTLED_TICKS
+                        && !((CraftGripEntity) mob.getVehicle()).isClimbing();
                 Vec3 local = settled ? carrier.toLocalVector(mob.position(), 1) : null;
                 Vec3 last = places.put(mob, local);
                 if (local == null) continue;
@@ -213,7 +214,45 @@ final class TrainScenarios {
         });
     }
 
-    /** @param speed blocks per tick */
+    static void mobsHitAVillagerInsideATrain(GameTestHelper helper) {
+        ready(helper, () -> {
+            ServerLevel level = helper.getLevel();
+            TrainBuilder builder = tracks(level);
+            builder.layTracks(-20, 90);
+            Train[] train = {null};
+            Villager villager = EntityType.VILLAGER.create(level);
+            villager.setPersistenceRequired();
+            boolean[] wasHit = {false};
+            boolean[] isSeated = {false};
+            int[] most = {0};
+            later(40, builder::buildCarriage);
+            later(45, () -> train[0] = builder.assemble());
+            later(60, () -> alongTheWay(level, 40, -25, 30, 3));
+            everyTick(() -> {
+                CarriageContraptionEntity carriage = carriage(train[0]);
+                if (carriage == null) return;
+                TrainBuilder.drive(train[0], 0.22);
+                most[0] = Math.max(most[0], VehicleSwarms.clingers(carriage));
+                if (level.getEntity(villager.getId()) == null && !wasHit[0]) {
+                    villager.moveTo(carriage.position());
+                    level.addFreshEntity(villager);
+                    carriage.addSittingPassenger(villager, 0);
+                }
+                wasHit[0] |= villager.getLastHurtByMob() instanceof Zombie attacker
+                        && attacker.getVehicle() instanceof CraftGripEntity grip && grip.victim() == villager.getId();
+                isSeated[0] |= villager.getVehicle() == carriage;
+            });
+            later(420, () -> {
+                SoundAttractMod.LOGGER.info("VEHICLE villager result: {} mobs on the train, hit {}", most[0], wasHit[0]);
+                villager.discard();
+                helper.assertTrue(most[0] >= 5, "only " + most[0] + " mobs got on the train");
+                helper.assertTrue(isSeated[0], "the villager never sat on the train");
+                helper.assertTrue(wasHit[0], "nobody hit the villager inside the train");
+                done(helper);
+            });
+        });
+    }
+
     static void aTrainInABend(GameTestHelper helper, double speed, boolean staysOn) {
         ready(helper, () -> {
             ServerLevel level = helper.getLevel();
@@ -229,7 +268,6 @@ final class TrainScenarios {
             everyTick(() -> {
                 CarriageContraptionEntity carriage = carriage(train[0]);
                 if (carriage == null) return;
-                // Creeps until it is full, then goes.
                 TrainBuilder.drive(train[0], tick < 160 ? 0.08 : speed);
                 clingers[1] = VehicleSwarms.clingers(carriage);
                 if (tick == 200) clingers[0] = clingers[1];
@@ -247,7 +285,58 @@ final class TrainScenarios {
         });
     }
 
-    /** They stand too far from the rails to simply jump on, so only those who run and get ahead of it catch it. */
+    static void mobsAreThrownOntoATrain(GameTestHelper helper, boolean on) {
+        ready(helper, () -> {
+            ServerLevel level = helper.getLevel();
+            IntegrationConfig.VEHICLE_CHASE.set(false);
+            IntegrationConfig.VEHICLE_THROW.set(on);
+            TrainBuilder builder = tracks(level);
+            builder.layTracks(-20, 90);
+            Train[] train = {null};
+            List<Zombie> mobs = new ArrayList<>();
+            Set<Zombie> onTop = new HashSet<>();
+            Set<Zombie> onABlock = new HashSet<>();
+            Set<Zombie> lifted = new HashSet<>();
+            Watch watch = new Watch();
+            int[] carried = {0};
+            FlightWatch flights = new FlightWatch();
+            later(40, builder::buildCarriage);
+            later(45, () -> train[0] = builder.assemble());
+            later(50, () -> mobs.addAll(alongTheWay(level, 60, -30, 30, 7)));
+            everyTick(() -> {
+                CarriageContraptionEntity carriage = carriage(train[0]);
+                if (carriage == null) return;
+                TrainBuilder.drive(train[0], 0.12);
+                List<Zombie> up = mobs.stream().filter(mob -> mob.getVehicle() instanceof Zombie).toList();
+                lifted.addAll(up);
+                carried[0] = Math.max(carried[0], up.size());
+                for (Zombie mob : mobs) {
+                    if (!lifted.contains(mob) || !isHolding(mob) || !((CraftGripEntity) mob.getVehicle()).isOnRoof()) continue;
+                    onTop.add(mob);
+                    if (!((CraftGripEntity) mob.getVehicle()).hitBlock().isAir()) onABlock.add(mob);
+                }
+                flights.look(mobs);
+                watch.look(carriage, mobs);
+            });
+            later(500, () -> {
+                SoundAttractMod.LOGGER.info("VEHICLE throw result on={} carried={} on top={} thrown={} fastest={} jolt={}", on, carried[0], onTop.size(), flights.throwsSeen, flights.fastest, flights.hardestJolt);
+                IntegrationConfig.VEHICLE_CHASE.set(true);
+                IntegrationConfig.VEHICLE_THROW.set(false);
+                if (on) {
+                    helper.assertTrue(onABlock.equals(onTop), onABlock.size() + " of " + onTop.size() + " mobs know the block under their fists");
+                    helper.assertTrue(onTop.size() >= 2, "only " + onTop.size() + " mobs landed on the roof, " + carried[0] + " were picked up");
+                    helper.assertTrue(watch.wrong == null, "a mob was " + watch.wrong);
+                    helper.assertTrue(flights.fastest < 1.3, "thrown at " + flights.fastest + " blocks per tick");
+                    helper.assertTrue(flights.hardestJolt < 0.6, "a thrown mob jumped by " + flights.hardestJolt + " blocks");
+                    helper.assertTrue(carried[0] <= IntegrationConfig.SWARM_MAX_THROWERS.get(), carried[0] + " mobs were carried at once");
+                } else {
+                    helper.assertTrue(carried[0] == 0 && onTop.isEmpty(), "mobs were thrown although it is off");
+                }
+                done(helper);
+            });
+        });
+    }
+
     static void mobsRunToCutATrainOff(GameTestHelper helper, boolean on) {
         ready(helper, () -> {
             ServerLevel level = helper.getLevel();
@@ -280,7 +369,6 @@ final class TrainScenarios {
         });
     }
 
-    /** Whatever ends their hold, the mobs must stand on the ground a moment later, alive and saved with the world. */
     static void mobsSurvive(GameTestHelper helper, End end) {
         ready(helper, () -> {
             ServerLevel level = helper.getLevel();
@@ -382,5 +470,53 @@ final class TrainScenarios {
                 done(helper);
             });
         });
+    }
+
+    static void aTrainThroughAPortal(GameTestHelper helper) {
+        ready(helper, () -> {
+            ServerLevel level = helper.getLevel();
+            TrainBuilder builder = tracks(level);
+            BlockPos last = builder.layTracksIntoPortal(-20, 60);
+            Train[] train = {null};
+            List<Zombie> mobs = new ArrayList<>();
+            Set<Zombie> held = new HashSet<>();
+            int[] arrived = {0};
+            later(20, () -> builder.continueBehindPortal(last, 48));
+            later(40, builder::buildCarriage);
+            later(45, () -> train[0] = builder.assemble());
+            later(50, () -> mobs.addAll(alongTheWay(level, 24, -44, -34, 2)));
+            everyTick(() -> {
+                if (train[0] == null) return;
+                TrainBuilder.drive(train[0], tick < 160 ? 0.08 : 0.3);
+                for (Zombie mob : mobs) if (isHolding(mob)) held.add(mob);
+                var worlds = train[0].carriages.get(0).getPresentDimensions();
+                if (arrived[0] == 0 && !worlds.isEmpty() && worlds.stream().allMatch(world -> world != level.dimension())) arrived[0] = tick;
+                if (tick % 40 == 0) SoundAttractMod.LOGGER.info("VEHICLE portal t={} track {} worlds {} v={} holding={}", tick, level.getBlockState(last),
+                        worlds, train[0].speed, mobs.stream().filter(TrainScenarios::isHolding).count());
+                if (arrived[0] == 0 || tick < arrived[0] + 60) {
+                    helper.assertTrue(tick < 2000, "the train did not go through the portal");
+                    return;
+                }
+                helper.assertTrue(held.size() >= 8, "only " + held.size() + " mobs got on");
+                int gone = 0;
+                for (Zombie mob : held) {
+                    Entity now = find(level, mob);
+                    helper.assertTrue(now instanceof Zombie && now.isAlive(), "a mob was lost: " + mob + " " + mob.getRemovalReason());
+                    if (now.level() != level) gone++;
+                    helper.assertTrue(isHolding((Zombie) now) || !now.isPassenger() && !now.isInWall(), "a mob is stuck: " + now + " on " + now.getVehicle());
+                }
+                SoundAttractMod.LOGGER.info("VEHICLE portal end t={} worlds {} held={} in the other world={} still holding={}", tick, worlds, held.size(), gone,
+                        mobs.stream().filter(TrainScenarios::isHolding).count());
+                done(helper);
+            });
+        });
+    }
+
+    private static Entity find(ServerLevel level, Entity mob) {
+        for (ServerLevel world : level.getServer().getAllLevels()) {
+            Entity found = world.getEntity(mob.getUUID());
+            if (found != null) return found;
+        }
+        return null;
     }
 }

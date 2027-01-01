@@ -5,6 +5,8 @@ import java.util.EnumSet;
 import com.example.soundattract.tracking.SoundTracker;
 import com.example.soundattract.config.SoundAttractConfig;
 import com.example.soundattract.integration.enhancedai.EnhancedAICompat;
+import com.example.soundattract.ai.pile.MobRoles;
+import com.example.soundattract.network.PilePoseMessage.Role;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -98,6 +100,7 @@ public class PickUpAndThrowToSoundGoal extends Goal {
 
     @Override
     public void stop() {
+        MobRoles.end(this.mob, this.mob.getUUID(), Role.THROWER);
         if (this.pickUp != null && this.pickUp.getVehicle() == this.mob) {
             this.pickUp.stopRiding();
             this.cooldown = this.adjustedTickDelay(EnhancedAICompat.getPickUpCooldownTicks());
@@ -132,7 +135,8 @@ public class PickUpAndThrowToSoundGoal extends Goal {
                 }
             if (this.mob.distanceToSqr(this.pickUp) <= 4f) {
                 if (this.pickUp.startRiding(this.mob, false)) {
-                    // A carried mob counts as the driver, and vanilla ends every goal of its mount that has these flags.
+                    MobRoles.set(this.mob, Role.THROWER);
+                    // Vanilla stops MOVE and LOOK goals of a mob with a controlling passenger.
                     this.setFlags(EnumSet.noneOf(Flag.class));
                 }
                 this.cooldown = this.adjustedTickDelay(20);

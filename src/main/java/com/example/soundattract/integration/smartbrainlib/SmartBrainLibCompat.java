@@ -26,7 +26,6 @@ public final class SmartBrainLibCompat {
         }
     }
 
-    /** Attach the fire flee behavior to both idle and combat activities for SBL mobs. */
     public static boolean tryAttachFireFleeBrain(Mob mob) {
         if (!IS_SBL_LOADED || !(mob instanceof PathfinderMob pathfinder)) return false;
         try {

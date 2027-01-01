@@ -5,7 +5,6 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
-/** Mobs on Create's trains and minecart contraptions. Loaded without Create too, so nothing here may name its types. */
 @GameTestHolder("soundattract_trains")
 @PrefixGameTestTemplate(false)
 public final class TrainGameTests {
@@ -19,6 +18,11 @@ public final class TrainGameTests {
     @GameTest(template = "empty", batch = "train_off", timeoutTicks = 4000)
     public static void nobodyClingsToATrainWhenItIsOff(GameTestHelper helper) {
         TrainScenarios.mobsClingToATrain(helper, false);
+    }
+
+    @GameTest(template = "empty", batch = "train_villager", timeoutTicks = 4000)
+    public static void mobsHitAVillagerInsideATrain(GameTestHelper helper) {
+        TrainScenarios.mobsHitAVillagerInsideATrain(helper);
     }
 
     @GameTest(template = "empty", batch = "train_bend", timeoutTicks = 4000)
@@ -39,6 +43,21 @@ public final class TrainGameTests {
     @GameTest(template = "empty", batch = "train_chase_off", timeoutTicks = 4000)
     public static void nobodyRunsAfterATrainWhenChasingIsOff(GameTestHelper helper) {
         TrainScenarios.mobsRunToCutATrainOff(helper, false);
+    }
+
+    @GameTest(template = "empty", batch = "train_throw", timeoutTicks = 4000)
+    public static void mobsAreThrownOntoATrain(GameTestHelper helper) {
+        TrainScenarios.mobsAreThrownOntoATrain(helper, true);
+    }
+
+    @GameTest(template = "empty", batch = "train_throw_off", timeoutTicks = 4000)
+    public static void nobodyIsThrownAtATrainWhenItIsOff(GameTestHelper helper) {
+        TrainScenarios.mobsAreThrownOntoATrain(helper, false);
+    }
+
+    @GameTest(template = "empty", batch = "train_portal", timeoutTicks = 4000)
+    public static void nobodyIsLostWhenATrainGoesThroughAPortal(GameTestHelper helper) {
+        TrainScenarios.aTrainThroughAPortal(helper);
     }
 
     @GameTest(template = "empty", batch = "train_apart", timeoutTicks = 4000)

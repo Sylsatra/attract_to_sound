@@ -82,7 +82,6 @@ public final class TrackingProfileGameTests {
         var chunk = new ChunkPos(helper.absolutePos(new BlockPos(2, 2, 2)));
         double y = helper.absolutePos(new BlockPos(2, 2, 2)).getY();
         var pos = new Vec3(chunk.getMinBlockX() + 2.5, y, chunk.getMinBlockZ() + 8.5);
-        // Two chunks away: out of reach of a normal nose, and outside the chunks right around the mob.
         var node = new ScentNode(pos.subtract(20, 0, 0), level.getGameTime(), 1, UUID.randomUUID());
         double radius = config.scentDetectionRadius.get();
         var profiles = SoundAttractConfig.SPECIAL_MOB_PROFILES_CACHE;

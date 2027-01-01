@@ -27,7 +27,6 @@ final class TraversalCorridorWitness {
         }
     }
 
-    /** The look is only there to recognise an unchanged block quickly; the fingerprint decides. */
     private record WitnessCell(BlockPos pos, String fingerprint, WallProfileScanner.CellLook look) {
         WitnessCell(BlockPos pos, String fingerprint) {
             this(pos, fingerprint, null);

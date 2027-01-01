@@ -1159,7 +1159,6 @@ public class LivingWallCoordinatorGameTests {
             require((Boolean) validPose.invoke(null, fixture.level, fixture.formation, fixture.worker, fixture.assignment, candidate),
                     "the clear, supported intermediate pose must be accepted");
 
-            // The ceiling catches only the leading edge of the proposed body, well away from the clear slot.
             BlockPos ceiling = new BlockPos(2, 2, 2);
             helper.setBlock(ceiling, Blocks.STONE.defaultBlockState());
             require(!(Boolean) validPose.invoke(null, fixture.level, fixture.formation, fixture.worker, fixture.assignment, candidate),
@@ -1180,7 +1179,6 @@ public class LivingWallCoordinatorGameTests {
 
     @GameTest(template = "empty", timeoutTicks = 400)
     public void assemblyStageRejectsEveryLiveOccupantOutsideAssignedRoster(GameTestHelper helper) {
-        // The slot can be in the next chunk. Entities added there cannot be found until that chunk is ready.
         BlockPos slot = helper.absolutePos(new BlockPos(2, 1, 1));
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(helper.getLevel().isPositionEntityTicking(slot), "chunk is not ready"))

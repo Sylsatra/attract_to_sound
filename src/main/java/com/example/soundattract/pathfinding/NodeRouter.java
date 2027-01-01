@@ -269,7 +269,6 @@ public final class NodeRouter {
             if (level.getBlockState(bp.above()).blocksMotion()) return false;
         }
 
-        // Last, because it looks at five blocks and most places have failed one of the cheaper checks by now.
         return !HazardClassifier.isDangerous(level, mob, pos);
     }
 

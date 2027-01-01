@@ -160,7 +160,6 @@ public final class AerialEdgeScoutGoal extends Goal {
         ownsNavigation = ownsNavigation && ownedNavigationPath != null;
     }
 
-    /** The ground below the scout, or null where it cannot land safely, so that it tries again elsewhere. */
     private Vec3 getSwoopDestination() {
         BlockPos.MutableBlockPos pos = mob.blockPosition().mutable();
         for (int i = 0; i <= MAX_DESCENT; i++, pos.move(0, -1, 0)) {
@@ -172,7 +171,6 @@ public final class AerialEdgeScoutGoal extends Goal {
         return null;
     }
 
-    /** A height above the ground, or below a low ceiling, near the scout's own height. */
     private Integer getPatrolY(double x, double z) {
         BlockPos.MutableBlockPos pos = BlockPos.containing(x, mob.getY(), z).mutable();
         if (!mob.level().hasChunkAt(pos)) return null;
@@ -180,7 +178,6 @@ public final class AerialEdgeScoutGoal extends Goal {
             if (i == MAX_CLIMB) return null;
         }
         for (int i = 0; i < MAX_DESCENT && !isBlocked(pos.below()); i++) pos.move(0, -1, 0);
-        // Leave a block of headroom.
         for (int i = 0; i < PATROL_HEIGHT && !isBlocked(pos.above(2)); i++) pos.move(0, 1, 0);
         return pos.getY();
     }
@@ -205,7 +202,6 @@ public final class AerialEdgeScoutGoal extends Goal {
         double sectorCenter = -Math.PI + (sector + 0.5) * sectorWidth;
         double patrolAngle = sectorCenter + sectorWidth * (patrolSide ? 0.25 : -0.25);
         double groupRadius = Math.max(2.0, SoundAttractConfig.COMMON.leaderGroupRadius.get());
-        // Move outward step by step to the edge of the group, then sweep the sector from side to side.
         radius = Math.max(2.0, Math.min(radius + PATROL_STEP, groupRadius * 0.9));
 
         double moveX = leader.getX() + Math.cos(patrolAngle) * radius - mob.getX();

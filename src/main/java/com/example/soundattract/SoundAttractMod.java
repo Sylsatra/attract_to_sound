@@ -37,6 +37,8 @@ public class SoundAttractMod {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public SoundAttractMod() {
+        // Forge logs errors when a cache thread is the first to load this class.
+        com.github.benmanes.caffeine.cache.RemovalCause.values();
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
 
         ModEnchantments.register(modEventBus);

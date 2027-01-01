@@ -55,6 +55,12 @@ public class SoundAttractNetwork {
                 .decoder(PilePoseMessage::decode)
                 .consumerMainThread(PilePoseMessage::handle)
                 .add();
+
+        INSTANCE.messageBuilder(MobMoodMessage.class, id++)
+                .encoder(MobMoodMessage::encode)
+                .decoder(MobMoodMessage::decode)
+                .consumerMainThread(MobMoodMessage::handle)
+                .add();
     }
 
 }

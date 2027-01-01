@@ -115,6 +115,7 @@ public class FollowLeaderGoal extends Goal {
 
     @Override
     public void tick() {
+        MobMoods.rushes(mob, leader != null && MobMoods.isRushing(leader));
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return;
         }
@@ -421,7 +422,13 @@ public class FollowLeaderGoal extends Goal {
     }
 
     @Override
+    public void start() {
+        MobMoods.investigates(mob, false);
+    }
+
+    @Override
     public void stop() {
+        MobMoods.stopsInvestigating(mob);
         if (clueTrailMovement) {
             if (ownedClueTrailPath != null && mob.getNavigation().getPath() == ownedClueTrailPath) {
                 mob.getNavigation().stop();

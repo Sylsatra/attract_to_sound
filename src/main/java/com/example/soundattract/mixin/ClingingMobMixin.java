@@ -7,7 +7,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Pauses goals, navigation and senses while clinging. Nothing is stored on the mob, so nothing needs restoring. */
 @Mixin(Mob.class)
 public abstract class ClingingMobMixin {
     @Inject(method = "serverAiStep", at = @At("HEAD"), cancellable = true)

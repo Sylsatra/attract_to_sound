@@ -24,9 +24,6 @@ mixin {
     dumpTargetOnFailure = true
 }
 
-// Keep Caffeine as its own Forge Jar-in-Jar module. Expanding its classes into
-// this mod's module creates a split-package conflict when another mod also
-// exposes Caffeine (for example, Apoli).
 jarJar.enable()
 
 base {
@@ -114,7 +111,6 @@ repositories {
         includeGroup "net.createmod.ponder"
         includeGroup "dev.engine-room.flywheel"
     } }
-    // Registrate is only published inside Create's jar. Take it out of there for the tests with Create.
     if (project.hasProperty('withCreate')) flatDir { dirs project.property('withCreate') }
     mavenLocal()
     maven { name = "Curse Maven"; url = "https://www.cursemaven.com"; content { includeGroup "curse.maven" } }
@@ -167,8 +163,6 @@ dependencies {
     jarJar(group: 'com.github.ben-manes.caffeine', name: 'caffeine', version: '[3.1.8,4.0)') {
         jarJar.pin(it, '3.1.8')
     }
-    // Create: mobs cling to its trains and minecart contraptions.
-    // -PwithCreate=<folder with Registrate-MC1.20-1.3.3.jar> also runs it, for those tests.
     def create = ['com.simibubi.create:create-1.20.1:6.0.8-289:slim', 'net.createmod.ponder:Ponder-Forge-1.20.1:1.0.91',
                   'dev.engine-room.flywheel:flywheel-forge-1.20.1:1.0.5']
     create.each { library ->
@@ -248,7 +242,6 @@ tasks.named('compileTestJava').configure {
 
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     dependsOn tasks.named('syncGameTestStructuresToRun')
-    // The tests are built for a flat world. In generated terrain they would run inside solid rock.
     doFirst {
         def runDirectory = file(project.findProperty('livingBridgeGameTestDirectory') ?: 'run')
         def serverProperties = new File(runDirectory, 'server.properties')

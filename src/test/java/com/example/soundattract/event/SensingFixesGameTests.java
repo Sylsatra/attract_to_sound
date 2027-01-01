@@ -47,7 +47,6 @@ public final class SensingFixesGameTests {
         helper.succeed();
     }
 
-    /** The scent trail runs before the near-miss check and must not use up the flight still to be checked. */
     @GameTest(template = "empty", batch = "arrow_last_segment")
     public void aStuckArrowStillReportsItsLastFlightButNotToItsShooter(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();

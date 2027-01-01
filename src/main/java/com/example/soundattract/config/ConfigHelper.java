@@ -58,7 +58,7 @@ public class ConfigHelper {
                     DebugLoggingConfig.SPEC.correct(newConfig);
                     newConfig.save();
                 }
-                SoundAttractMod.LOGGER.info("Migrated general.debugLogging to feature switches in debug_logging.toml; all switches remain disabled");
+                DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Migrated general.debugLogging to feature switches in debug_logging.toml; all switches remain disabled");
             }
             if (Files.exists(debugPath)) {
                 removeLegacyAllSwitch(debugPath);
@@ -105,7 +105,7 @@ public class ConfigHelper {
     }
 
     private static void migrateOldConfig(Path oldPath) {
-        SoundAttractMod.LOGGER.info("Old configuration file found at {}. Starting migration...", oldPath);
+        DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Old configuration file found at {}. Starting migration...", oldPath);
 
         CommentedFileConfig oldConfig = CommentedFileConfig.builder(oldPath)
                 .sync()
@@ -286,7 +286,7 @@ public class ConfigHelper {
 
         try {
             Files.move(oldPath, oldPath.resolveSibling(oldPath.getFileName().toString() + ".migrated"));
-            SoundAttractMod.LOGGER.info("Successfully migrated old configuration and renamed it to .migrated");
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Successfully migrated old configuration and renamed it to .migrated");
         } catch (IOException e) {
             SoundAttractMod.LOGGER.error("Failed to rename old configuration file after migration!", e);
         }
@@ -319,7 +319,7 @@ public class ConfigHelper {
         if (migratedCount > 0) {
             newSpec.correct(newConfig);
             newConfig.save();
-            SoundAttractMod.LOGGER.info("Migrated {} values to {}", migratedCount, newPath.getFileName());
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Migrated {} values to {}", migratedCount, newPath.getFileName());
         }
         newConfig.close();
     }

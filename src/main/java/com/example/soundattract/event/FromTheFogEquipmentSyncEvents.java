@@ -10,7 +10,6 @@ import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
 
-/** Optional, tag-based bridge for From The Fog's equipment-rendered invisible model entities. */
 @Mod.EventBusSubscriber(modid = "soundattract")
 public final class FromTheFogEquipmentSyncEvents {
     private static final String FROM_THE_FOG_MOD_ID = "watching";

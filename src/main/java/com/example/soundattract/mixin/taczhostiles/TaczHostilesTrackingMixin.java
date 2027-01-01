@@ -37,7 +37,6 @@ public abstract class TaczHostilesTrackingMixin {
         TaczHostilesTracking.dropRefusedTarget((Mob) (Object) this, target);
     }
 
-    // Refresh runs before the brain tick. Facing also runs independently of the brain tick.
     @Inject(method = {"checkForCloserTarget()V", "forceLockRotationOnTarget()V"},
             at = @At("HEAD"), remap = false, require = 0)
     private void soundattract$forgetInvisiblePlayers(CallbackInfo callback) {

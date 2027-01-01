@@ -332,6 +332,7 @@ public class ScentEvents {
 
     @SubscribeEvent
     public static void onEntityLeaveScentCache(net.minecraftforge.event.entity.EntityLeaveLevelEvent event) {
+        if (event.getLevel().isClientSide()) return;
         if (event.getEntity() instanceof net.minecraft.world.entity.Mob m) {
             com.example.soundattract.util.ScentQueryCache.invalidate(m.getUUID());
         }

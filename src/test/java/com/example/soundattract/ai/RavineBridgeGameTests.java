@@ -26,7 +26,6 @@ import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
-/** Mobs bridging a ravine without any help from the test. */
 @GameTestHolder("soundattract_ravine")
 @PrefixGameTestTemplate(false)
 public final class RavineBridgeGameTests {
@@ -34,7 +33,6 @@ public final class RavineBridgeGameTests {
     private static final BlockPos ARENA = new BlockPos(0, -61, 0);
     private static final int WIDTH = 5;
 
-    /** Zombies dare to jump into this one, but would never get out again. */
     @GameTest(template = EMPTY, timeoutTicks = 2600, batch = "ravine")
     public void hordeBridgesARavineItCouldJumpInto(GameTestHelper helper) {
         bridgeRavine(helper, 8);
@@ -45,7 +43,54 @@ public final class RavineBridgeGameTests {
         bridgeRavine(helper, 14);
     }
 
-    /** Two abreast, a dead body leaves only a hole. The bridge breaks when the whole row is gone. */
+    @GameTest(template = EMPTY, timeoutTicks = 1200, batch = "crowd_ravine")
+    public void largeHordePlansFromItsFront(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        int depth = 11;
+        BlockPos arena = ARENA.offset(0, 0, 160);
+        BlockPos west = arena.offset(-46, 0, -8);
+        BlockPos east = arena.offset(32, 0, 36);
+        ChunkPos.rangeClosed(new ChunkPos(west), new ChunkPos(east)).forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, true));
+        level.setDayTime(18000);
+        for (BlockPos pos : BlockPos.betweenClosed(west, east.offset(0, depth + 4, 0))) {
+            int x = pos.getX() - arena.getX();
+            int y = pos.getY() - arena.getY();
+            boolean ground = y <= depth && (x < 12 || x >= 12 + WIDTH);
+            level.setBlock(pos, (y == 0 ? Blocks.STONE : ground ? Blocks.OBSIDIAN : Blocks.AIR).defaultBlockState(), 2);
+        }
+        boolean enabled = LivingWallConfig.ENABLE_LIVING_WALL.get();
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(level.isPositionEntityTicking(west) && level.isPositionEntityTicking(east), "arena is not loaded yet"))
+                .thenExecute(() -> {
+                    level.getEntitiesOfClass(Mob.class, new AABB(arena).inflate(80), mob -> true).forEach(Entity::discard);
+                    LivingWallConfig.ENABLE_LIVING_WALL.set(true);
+                    FakePlayer bait = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "crowd-bait"));
+                    bait.setGameMode(GameType.SURVIVAL);
+                    bait.setPos(Vec3.atBottomCenterOf(arena.offset(24, depth + 1, 14)));
+                    level.addNewPlayer(bait);
+                    List<Mob> mobs = spawnHorde(level, Vec3.atBottomCenterOf(arena.offset(-20, depth + 1, 14)), 200);
+                    long start = helper.getTick();
+                    helper.onEachTick(() -> {
+                        if (mobs.isEmpty()) return;
+                        bait.setHealth(20);
+                        bait.invulnerableTime = 20;
+                        long tick = helper.getTick() - start;
+                        for (Mob mob : mobs) {
+                            if (tick % 20 == 0 && mob.isAlive() && mob.getTarget() == null && !LivingWallCoordinator.isControlled(mob)) mob.setTarget(bait);
+                        }
+                        int placed = 0;
+                        for (Object formation : formations(level)) placed = Math.max(placed, (Integer) field(formation, "assembledSlots"));
+                        if (placed < 4 && tick < 700) return;
+                        LivingWallConfig.ENABLE_LIVING_WALL.set(enabled);
+                        mobs.forEach(Entity::discard);
+                        mobs.clear();
+                        bait.discard();
+                        helper.assertTrue(placed >= 4, "200 mobs placed only " + placed + " bodies at the ravine in 700 ticks");
+                        helper.succeed();
+                    });
+                });
+    }
+
     @GameTest(template = EMPTY, timeoutTicks = 2600, batch = "cut_ravine")
     public void wideBridgeBreaksOnlyWhereItIsCutThrough(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -55,10 +100,12 @@ public final class RavineBridgeGameTests {
             if (x < 12 || x >= 12 + 4) level.setBlock(pos, Blocks.OBSIDIAN.defaultBlockState(), 2);
         }
         boolean enabled = LivingWallConfig.ENABLE_LIVING_WALL.get();
+        boolean pileUp = LivingWallConfig.PILE_UP_AROUND_PILLAR.get();
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(isReady(level), "arena is not loaded yet"))
                 .thenExecute(() -> {
                     LivingWallConfig.ENABLE_LIVING_WALL.set(true);
+                    LivingWallConfig.PILE_UP_AROUND_PILLAR.set(false);
                     FakePlayer bait = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "ravine-bait"));
                     bait.setGameMode(GameType.SURVIVAL);
                     bait.setPos(Vec3.atBottomCenterOf(ARENA.offset(25, 9, 14)));
@@ -79,7 +126,8 @@ public final class RavineBridgeGameTests {
                         }
                         if (bridge[0] == null) {
                             for (Object formation : formations(level)) {
-                                if (floatsWhileWaiting(level, formation)) result[0] = "a mob waiting for its turn has no gravity and would float away";
+                                String floating = floatsWhileWaiting(level, formation);
+                                if (floating != null) result[0] = "a mob waiting for its turn has no gravity and would float away: " + floating;
                                 seen[0] = field(formation, "columnCount") + " abreast, " + field(formation, "assembledSlots") + " of " + field(formation, "requiredBodies")
                                         + " in place, " + field(formation, "availableBodies") + " mobs, " + field(formation, "phase");
                                 if ((Integer) field(formation, "columnCount") == 2 && "TRAVERSE".equals(field(formation, "phase").toString())) bridge[0] = formation;
@@ -99,6 +147,89 @@ public final class RavineBridgeGameTests {
                         }
                         if (result[0] != null) {
                             LivingWallConfig.ENABLE_LIVING_WALL.set(enabled);
+                            LivingWallConfig.PILE_UP_AROUND_PILLAR.set(pileUp);
+                            mobs.forEach(Entity::discard);
+                            mobs.clear();
+                            bait.discard();
+                            helper.assertTrue(result[0].isEmpty(), result[0]);
+                            helper.succeed();
+                        }
+                    });
+                });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 2600, batch = "knock_ravine")
+    public void knockbackThrowsMobsOffTheBridge(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        int depth = 14;
+        prepareArena(level, depth);
+        for (BlockPos pos : BlockPos.betweenClosed(ARENA.offset(0, 1, 0), ARENA.offset(28, depth, 28))) {
+            int x = pos.getX() - ARENA.getX();
+            if (x < 12 || x >= 12 + WIDTH) level.setBlock(pos, Blocks.OBSIDIAN.defaultBlockState(), 2);
+        }
+        boolean enabled = LivingWallConfig.ENABLE_LIVING_WALL.get();
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(isReady(level), "arena is not loaded yet"))
+                .thenExecute(() -> {
+                    LivingWallConfig.ENABLE_LIVING_WALL.set(true);
+                    FakePlayer bait = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "ravine-bait"));
+                    bait.setGameMode(GameType.SURVIVAL);
+                    bait.setPos(Vec3.atBottomCenterOf(ARENA.offset(25, depth + 1, 14)));
+                    level.addNewPlayer(bait);
+                    List<Mob> mobs = spawnHorde(level, Vec3.atBottomCenterOf(ARENA.offset(5, depth + 1, 14)), 40);
+                    long start = helper.getTick();
+                    String[] ways = {"a hit", "an arrow", "a push"};
+                    int[] way = {0};
+                    Mob[] victim = {null};
+                    double[] height = {0};
+                    long[] hit = {0};
+                    boolean[] bodyHit = {false};
+                    String[] result = {null};
+                    helper.onEachTick(() -> {
+                        if (mobs.isEmpty()) return;
+                        bait.setHealth(20);
+                        bait.invulnerableTime = 20;
+                        long tick = helper.getTick() - start;
+                        for (Mob mob : mobs) {
+                            if (tick % 20 == 0 && mob.isAlive() && mob.getTarget() == null && !LivingWallCoordinator.isControlled(mob)) mob.setTarget(bait);
+                        }
+                        if (victim[0] == null) {
+                            for (Object formation : formations(level)) {
+                                if (!"TRAVERSE".equals(field(formation, "phase").toString())) continue;
+                                if (!bodyHit[0]) {
+                                    Mob body = (Mob) level.getEntity((UUID) ((List<?>) field(formation, "members")).get(3));
+                                    body.hurt(level.damageSources().playerAttack(bait), 1);
+                                    bodyHit[0] = true;
+                                    if (body.getDeltaMovement().length() > 0.01) result[0] = "a body of the bridge was knocked away";
+                                }
+                                for (Object id : ((Map<?, ?>) field(formation, "crosserTransit")).keySet()) {
+                                    if (!(level.getEntity((UUID) id) instanceof Mob mob) || !mob.isAlive()) continue;
+                                    double x = mob.getX() - ARENA.getX();
+                                    if (x < 13.5 || x > 12 + WIDTH - 3) continue;
+                                    victim[0] = mob;
+                                    height[0] = mob.getY();
+                                    hit[0] = tick;
+                                    if (way[0] == 0) mob.hurt(level.damageSources().playerAttack(bait), 1);
+                                    else if (way[0] == 1) {
+                                        var arrow = EntityType.ARROW.create(level);
+                                        arrow.setPos(mob.getX(), mob.getY() + 1, mob.getZ() - 3);
+                                        mob.hurt(level.damageSources().arrow(arrow, bait), 1);
+                                    } else mob.setDeltaMovement(0, 0.2, 0.7);
+                                    break;
+                                }
+                                if (victim[0] != null) break;
+                            }
+                            if (tick > 2400) result[0] = "nobody was on the bridge for " + ways[way[0]];
+                        } else if (victim[0].getY() < height[0] - 4
+                                || way[0] <= 1 && victim[0].onGround() && victim[0].getX() < ARENA.getX() + 12) {
+                            victim[0] = null;
+                            if (++way[0] == ways.length) result[0] = "";
+                        } else if (tick > hit[0] + 40) {
+                            result[0] = ways[way[0]] + " did not throw the mob off: it is at " + victim[0].position().subtract(Vec3.atLowerCornerOf(ARENA))
+                                    + ", was at height " + (height[0] - ARENA.getY()) + ", held=" + LivingWallCoordinator.isControlled(victim[0]);
+                        }
+                        if (result[0] != null) {
+                            LivingWallConfig.ENABLE_LIVING_WALL.set(enabled);
                             mobs.forEach(Entity::discard);
                             mobs.clear();
                             bait.discard();
@@ -113,7 +244,6 @@ public final class RavineBridgeGameTests {
         if (level.getEntity((UUID) ((List<?>) field(formation, "members")).get(slot)) instanceof Mob body) body.kill();
     }
 
-    /** Zombies on one side of a ravine, a player on the other: enough of them have to walk over the bodies of the rest. */
     private static void bridgeRavine(GameTestHelper helper, int depth) {
         ServerLevel level = helper.getLevel();
         prepareArena(level, depth);
@@ -134,6 +264,8 @@ public final class RavineBridgeGameTests {
                     long start = helper.getTick();
                     int[] best = {0, 0};
                     long[] progress = {0, 0, 0};
+                    boolean[] leaned = {false};
+                    double[] sag = {0};
                     helper.onEachTick(() -> {
                         if (mobs.isEmpty()) return;
                         bait.setHealth(20);
@@ -145,6 +277,8 @@ public final class RavineBridgeGameTests {
                         for (Object formation : formations(level)) {
                             best[0] = Math.max(best[0], (Integer) field(formation, "assembledSlots"));
                             best[1] = Math.max(best[1], ((Collection<?>) field(formation, "completedCrossers")).size());
+                            if ("ROTATE".equals(field(formation, "phase").toString())) leaned[0] = true;
+                            sag[0] = Math.max(sag[0], (Double) field(formation, "sag"));
                         }
                         long far = mobs.stream().filter(m -> m.isAlive() && m.getX() >= ARENA.getX() + 12 + WIDTH
                                 && m.getY() > ARENA.getY() + depth).count();
@@ -157,6 +291,8 @@ public final class RavineBridgeGameTests {
                             mobs.clear();
                             bait.discard();
                             helper.assertTrue(done, "only " + far + " mobs got across the ravine; " + best[0] + " joined the bridge, " + best[1] + " crossed it");
+                            helper.assertTrue(leaned[0], "the bridge did not lean over from the edge");
+                            helper.assertTrue(sag[0] > 0, "the bridge does not hang through");
                             helper.succeed();
                         }
                     });
@@ -212,18 +348,17 @@ public final class RavineBridgeGameTests {
         }
     }
 
-    /** Only bodies in the bridge and those climbing along it are held in the air. */
-    private static boolean floatsWhileWaiting(ServerLevel level, Object formation) {
+    private static String floatsWhileWaiting(ServerLevel level, Object formation) {
         List<?> members = (List<?>) field(formation, "members");
         int next = (Integer) field(formation, "assembledSlots");
         if (next < members.size() && level.getEntity((UUID) members.get(next)) instanceof Mob pulled && pulled.isAlive() && pulled.isNoGravity()
                 && ((java.util.Map<?, ?>) field(formation, "assemblyHoldPositions")).get(members.get(next)) instanceof net.minecraft.world.phys.Vec3 held
-                && pulled.position().distanceTo(held) > 1.0) return true;
+                && pulled.position().distanceTo(held) > 1.0) return "next, " + pulled.position().distanceTo(held) + " from its hold, pulled=" + field(formation, "activeMemberSuctionEngaged");
         for (int slot = (Integer) field(formation, "assembledSlots") + 1; slot < members.size(); slot++) {
             if (((java.util.Map<?, ?>) field(formation, "climbers")).containsKey(members.get(slot))
                     || ((java.util.Map<?, ?>) field(formation, "assemblyHoldPositions")).containsKey(members.get(slot))) continue;
-            if (level.getEntity((UUID) members.get(slot)) instanceof Mob mob && mob.isAlive() && mob.isNoGravity()) return true;
+            if (level.getEntity((UUID) members.get(slot)) instanceof Mob mob && mob.isAlive() && mob.isNoGravity()) return "slot " + slot + " of " + members.size() + ", next " + next;
         }
-        return false;
+        return null;
     }
 }

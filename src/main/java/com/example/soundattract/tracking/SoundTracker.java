@@ -224,6 +224,7 @@ public class SoundTracker {
     private static final Map<String, SoundRecord> SOUND_RECORDS_BY_ID = new ConcurrentHashMap<>();
     private static final Map<String, SoundRecord> SOUND_RECORDS_BY_PLACE = new ConcurrentHashMap<>();
     private static final Map<Long, SoundRecord> SOUND_RECORDS_BY_CLUE = new ConcurrentHashMap<>();
+    private static final java.util.Set<SoundRecord> OVERRIDING_SOUNDS = ConcurrentHashMap.newKeySet();
     private static final java.util.Set<String> DEDUP_SET_A = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.Set<String> DEDUP_SET_B = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static java.util.Set<String> DEDUP_THIS_TICK = DEDUP_SET_A;
@@ -244,7 +245,6 @@ public class SoundTracker {
         return record == null ? "null|null" : recordKey(record.dimensionKey, record.soundId);
     }
 
-    /** The same sound can be heard at several places at once, such as a gun fired by two players. */
     private static String storageKey(String dimensionKey, String soundId, long pos) {
         return recordKey(dimensionKey, soundId) + "|" + pos;
     }
@@ -302,6 +302,7 @@ public class SoundTracker {
         }
         SOUND_RECORDS_BY_ID.put(recordKey(r), r);
         SOUND_RECORDS_BY_PLACE.put(storageKey(r), r);
+        if (overridesTargets(r.weight)) OVERRIDING_SOUNDS.add(r);
         SOUND_VIEW_REVISION.incrementAndGet();
         SOUND_DIMENSION_REVISIONS.computeIfAbsent(r.dimensionKey, ignored -> new AtomicLong()).incrementAndGet();
         r.clueSignalId = com.example.soundattract.ai.ClueDirector.onSoundAccepted(
@@ -373,6 +374,7 @@ public class SoundTracker {
         }
         SOUND_RECORDS_BY_ID.remove(recordKey(r), r);
         SOUND_RECORDS_BY_PLACE.remove(storageKey(r), r);
+        OVERRIDING_SOUNDS.remove(r);
         SOUND_VIEW_REVISION.incrementAndGet();
         SOUND_DIMENSION_REVISIONS.computeIfAbsent(r.dimensionKey, ignored -> new AtomicLong()).incrementAndGet();
     }
@@ -573,6 +575,21 @@ public class SoundTracker {
         }
     }
 
+    public static boolean overridesTargets(double weight) {
+        double threshold = SoundAttractConfig.COMMON.highSoundWeightTargetOverride.get();
+        return threshold > 0 && weight >= threshold;
+    }
+
+    public static boolean isOverridingSoundInRange(Mob mob) {
+        if (OVERRIDING_SOUNDS.isEmpty()) return false;
+        String dimension = mob.level().dimension().location().toString();
+        for (SoundRecord sound : OVERRIDING_SOUNDS) {
+            if (overridesTargets(sound.weight) && sound.dimensionKey.equals(dimension)
+                    && sound.pos.distToCenterSqr(mob.position()) <= sound.range * sound.range) return true;
+        }
+        return false;
+    }
+
     public static void tick() {
         writeLock.lock();
         try {
@@ -700,7 +717,6 @@ public class SoundTracker {
                     rangeBits, weightBits, gameTime, skipBiomassMuffle);
         }
     }
-    /** Results count only for the tick they were made in, so the whole cache is emptied when the tick changes. */
     private static final Map<RaycastCacheKey, double[]> RAYCAST_CACHE = new ConcurrentHashMap<>();
     private static volatile long raycastCacheTick = Long.MIN_VALUE;
 
@@ -770,6 +786,7 @@ public class SoundTracker {
             LARGE_RANGE_SOUNDS.clear();
             SOUND_RECORDS_BY_ID.clear();
             SOUND_RECORDS_BY_PLACE.clear();
+            OVERRIDING_SOUNDS.clear();
             SOUND_RECORDS_BY_CLUE.clear();
             DEDUP_SET_A.clear();
             DEDUP_SET_B.clear();

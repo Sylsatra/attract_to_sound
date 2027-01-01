@@ -17,7 +17,6 @@ import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Optional adapter. This class is loaded reflectively only when Cold Sweat is present. */
 public final class ColdSweatIntegration {
     private static int cursor;
     private static final Api API = loadApi();

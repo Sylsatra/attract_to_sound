@@ -8,7 +8,6 @@ import net.minecraftforge.network.NetworkEvent;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-/** Tells a tracking client that this invisible entity uses From The Fog's equipment-based model. */
 public record FromTheFogEquipmentMarkerMessage(UUID entityId, boolean keepEquipmentVisible) {
     public static void encode(FromTheFogEquipmentMarkerMessage message, FriendlyByteBuf buffer) {
         buffer.writeUUID(message.entityId());

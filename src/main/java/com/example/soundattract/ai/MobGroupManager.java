@@ -302,7 +302,6 @@ public class MobGroupManager {
     }
   }
 
-  /** Leaders may have died since the groups were computed. */
   private static Map<UUID, UUID> successorsOfLostLeaders(Map<UUID, UUID> leaderByMob, Map<UUID, Mob> living) {
     Map<UUID, List<Mob>> orphans = new HashMap<>();
     leaderByMob.forEach((mobId, leaderId) -> {
@@ -314,7 +313,6 @@ public class MobGroupManager {
     return successors;
   }
 
-  /** The same order in which new groups choose their leader. */
   private static Mob chooseLeader(List<Mob> members) {
     return Collections.min(members, Comparator.comparing(MobGroupManager::isAerialScoutCandidate)
       .thenComparing(Comparator.comparingDouble(Mob::getHealth).reversed())
@@ -331,7 +329,6 @@ public class MobGroupManager {
     if (event.getEntity() instanceof Mob mob && event.getLevel() instanceof ServerLevel level) replaceLeader(level, mob);
   }
 
-  /** Without this, the pack would have no leader until the next group update. */
   private static void replaceLeader(ServerLevel level, Mob lost) {
     PerWorldData data = worldData.get(level.dimension().location());
     if (data == null || !level.getServer().isSameThread() || data.uuidToLeader.get(lost.getUUID()) != lost) return;
@@ -653,7 +650,6 @@ public class MobGroupManager {
 
   public record GroupRoster(long epoch, Set<UUID> members, List<UUID> followers) {}
 
-  /** Calls the action with the leader's id and roster of every group in the level. */
   public static void forEachRoster(ServerLevel level, java.util.function.BiConsumer<UUID, GroupRoster> action) {
     PerWorldData data = worldData.get(level.dimension().location());
     if (data == null) return;

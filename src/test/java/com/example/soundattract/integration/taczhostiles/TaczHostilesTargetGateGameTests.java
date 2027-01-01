@@ -118,13 +118,11 @@ public final class TaczHostilesTargetGateGameTests {
         }
     }
 
-    /** A crawling player (vanilla, or ParCool's crawl) is hard to detect, but must never be aimed at without being shot at. */
     @GameTest(template = "empty", batch = "hostiles_prone", timeoutTicks = 420)
     public void scavengerNeverAimsAtPronePlayerItMayNotShoot(GameTestHelper helper) {
         proneScenario(helper, ResourceLocation.fromNamespaceAndPath("tacz_hostiles", "scavenger"));
     }
 
-    /** The separate TaCZ NPCs mod, which has a shooting behavior of its own. */
     @GameTest(template = "empty", batch = "npcs_prone", timeoutTicks = 420)
     public void banditNeverAimsAtPronePlayerItMayNotShoot(GameTestHelper helper) {
         if (!net.minecraftforge.fml.ModList.get().isLoaded("tacz_npc")) {
@@ -146,7 +144,6 @@ public final class TaczHostilesTargetGateGameTests {
         Mob scavenger = helper.spawn(asMobType(type), 4, 81, 3);
         scavenger.finalizeSpawn(level, level.getCurrentDifficultyAt(scavenger.blockPosition()),
                 net.minecraft.world.entity.MobSpawnType.COMMAND, null, null);
-        // Both mods roll a random gun, which may be a slow or empty one: use one with a full magazine for each.
         Mob owner = asMobType(ForgeRegistries.ENTITY_TYPES.getValue(
                 ResourceLocation.fromNamespaceAndPath("tacz_hostiles", "scavenger"))).create(level);
         for (int i = 0; i < 200; i++) {
@@ -296,7 +293,6 @@ public final class TaczHostilesTargetGateGameTests {
 
             var fartherTarget = helper.absolutePos(new BlockPos(3, 81, 31));
             target.setPos(fartherTarget.getX() + 0.5D, fartherTarget.getY(), fartherTarget.getZ() + 0.5D);
-            // The jump there counts as movement on the first check, which lengthens the detection range.
             StealthDetectionEvents.canMobDetectLivingEntity(shooter, target);
             require(TaczHostilesTargetGate.shouldSuppress(shooter, target),
                     "the real Scavenger gate must reject a target beyond the configured detection range" + sightDetails(shooter, target));

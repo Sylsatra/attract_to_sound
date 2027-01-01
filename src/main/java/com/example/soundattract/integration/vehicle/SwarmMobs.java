@@ -10,9 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Which mobs go for vehicles. Needs neither Create nor Sable. */
 public final class SwarmMobs {
-    /** The configured list the answers below were made from. */
     private static List<? extends String> ids;
     private static final Map<EntityType<?>, Boolean> IS_SWARM_TYPE = new HashMap<>();
 
@@ -30,6 +28,6 @@ public final class SwarmMobs {
     public static boolean isFree(Mob mob) {
         return mob.isAlive() && !mob.isPassenger() && !mob.isVehicle() && !mob.isBaby() && !mob.isNoAi()
                 && !mob.isLeashed() && !mob.hasCustomName() && !LivingWallCoordinator.isControlled(mob)
-                && isSwarmType(mob);
+                && isSwarmType(mob) && !ThrowMobGoal.isBusy(mob);
     }
 }

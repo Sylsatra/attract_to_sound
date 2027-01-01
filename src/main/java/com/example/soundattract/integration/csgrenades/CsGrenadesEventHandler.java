@@ -234,26 +234,22 @@ public class CsGrenadesEventHandler {
 
     @SubscribeEvent
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
-        if (!CsGrenadesCompat.isLoaded()) {
+        if (event.getLevel().isClientSide || !CsGrenadesCompat.isLoaded()) {
             return;
         }
         Entity entity = event.getEntity();
 
         ensureFlashbangReflection();
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CS_GRENADES)) {
-        SoundAttractMod.LOGGER.debug("[CSGrenades] Entity joined: {} (class: {}, isGrenadeClass={})",
-                entity.getUUID(), entity.getClass().getName(),
-                GRENADE_ENTITY_CLASS != null && GRENADE_ENTITY_CLASS.isInstance(entity));
+            SoundAttractMod.LOGGER.debug("[CSGrenades] Entity joined: {} (class: {}, isGrenadeClass={})",
+                    entity.getUUID(), entity.getClass().getName(),
+                    GRENADE_ENTITY_CLASS != null && GRENADE_ENTITY_CLASS.isInstance(entity));
         }
         if (GRENADE_ENTITY_CLASS != null && GRENADE_ENTITY_CLASS.isInstance(entity)) {
             TRACKED_GRENADES.add(entity);
             if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CS_GRENADES)) {
                 SoundAttractMod.LOGGER.debug("[CSGrenades] Tracking grenade entity: {} (type={})", entity.getUUID(), entity.getType().getDescriptionId());
             }
-            return;
-        }
-
-        if (event.getLevel().isClientSide) {
             return;
         }
 

@@ -2,9 +2,7 @@ package com.example.soundattract.spatial;
 
 import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -21,7 +19,7 @@ import net.minecraftforge.fml.common.Mod;
 public final class SpatialLifecycleEvents {
     private static final SpatialEntityIndex INDEX = new SpatialEntityIndex();
     private static final InterestRegistry INTERESTS = new InterestRegistry(2048);
-    private static final Map<UUID, Long> INCARNATIONS = new ConcurrentHashMap<>();
+    private static final AtomicLong LAST_INCARNATION = new AtomicLong();
 
     private SpatialLifecycleEvents() {
     }
@@ -44,13 +42,12 @@ public final class SpatialLifecycleEvents {
             return;
         }
         ResourceLocation dimension = mob.level().dimension().location();
-        long incarnation = INCARNATIONS.merge(mob.getUUID(), 1L, Long::sum);
-        indexMob(mob, dimension, incarnation, mob.level().getGameTime());
+        indexMob(mob, dimension, LAST_INCARNATION.incrementAndGet(), mob.level().getGameTime());
     }
 
     @SubscribeEvent
     public static void onEntityLeave(EntityLeaveLevelEvent event) {
-        if (!(event.getEntity() instanceof Mob mob)) {
+        if (event.getLevel().isClientSide() || !(event.getEntity() instanceof Mob mob)) {
             return;
         }
         INDEX.remove(mob.level().dimension().location(), mob.getUUID());
@@ -84,7 +81,8 @@ public final class SpatialLifecycleEvents {
             return;
         }
         ResourceLocation dimension = mob.level().dimension().location();
-        long incarnation = INCARNATIONS.getOrDefault(mob.getUUID(), 1L);
+        SpatialContracts.IndexedEntitySnapshot known = INDEX.get(dimension, mob.getUUID());
+        long incarnation = known == null ? LAST_INCARNATION.incrementAndGet() : known.incarnation();
         indexMob(mob, dimension, incarnation, mob.level().getGameTime());
     }
 

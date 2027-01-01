@@ -51,7 +51,6 @@ public final class TaczHostilesTracking {
         }
     }
 
-    /** The brain and the mob must agree on the target. When Sound Attract refuses one, only the brain would keep it. */
     public static void dropRefusedTarget(Mob mob, LivingEntity target) {
         if (mob.level().isClientSide() || target == null || mob.getTarget() == target) return;
         var attack = mob.getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET);

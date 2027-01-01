@@ -51,6 +51,7 @@ public final class ClueInvestigationGoal extends Goal {
 
     @Override
     public void start() {
+        MobMoods.investigates(mob, false);
         moveTarget = hint.position().immutable();
         nextMoveTick = mob.level().getGameTime();
         lastPosition = null;
@@ -122,6 +123,7 @@ public final class ClueInvestigationGoal extends Goal {
 
     @Override
     public void stop() {
+        MobMoods.stopsInvestigating(mob);
         if (hint != null) finish(ClueDirector.Resolution.PREEMPTED);
         ClueDirector.cancelInterest(mob);
         stopOwnedNavigation();

@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** SmartBrainLib stores the target in the brain even when the mob was refused it, so a gunner would aim at it forever. */
+/** SmartBrainLib writes the attack target memory even when the target event was cancelled. */
 @Pseudo
 @Mixin(targets = "net.tslat.smartbrainlib.util.BrainUtils", remap = false)
 public abstract class BrainTargetMixin {

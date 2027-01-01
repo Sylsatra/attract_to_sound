@@ -147,8 +147,7 @@ public class FollowerEdgeRelayGoal extends Goal {
             return false;
         }
 
-        if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()
-                && this.mob.getTarget() != null && this.mob.getTarget().isAlive()) {
+        if (CombatTargetGuard.ignoresSounds(this.mob)) {
             return false;
         }
 
@@ -302,6 +301,7 @@ public class FollowerEdgeRelayGoal extends Goal {
 
     @Override
     public void stop() {
+        MobMoods.rushes(mob, false);
         boolean smartEdge = SoundAttractConfig.COMMON.edgeMobSmartBehavior.get();
         Mob leader = MobGroupManager.getLeader(mob);
         if (!CombatTargetGuard.hasLiveTarget(this.mob)) this.mob.getNavigation().stop();
@@ -332,6 +332,8 @@ public class FollowerEdgeRelayGoal extends Goal {
 
     @Override
     public void tick() {
+        MobMoods.rushes(mob, edgeMobState == EdgeMobState.GOING_TO_SOUND
+                && (highWeightOverrideActive || SoundTracker.overridesTargets(currentTargetWeight)));
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return;
         }
@@ -424,7 +426,8 @@ public class FollowerEdgeRelayGoal extends Goal {
                         ? destLeader.blockPosition()
                         : this.targetSoundPos;
                 if (this.mob.getNavigation().isDone()) {
-                    if (destination != null && this.mob.blockPosition().distSqr(destination) > 4.0) {
+                    if (destination != null && (this.mob.blockPosition().distSqr(destination) > 4.0
+                            || BlockBreakerPosGoal.isWayBlocked(this.mob, destination))) {
                         stuckTicks++;
                         if (stuckTicks >= 20 && SoundAttractConfig.COMMON.enableBlockBreaking.get()) {
                             if (this.blockBreakerGoal == null) {

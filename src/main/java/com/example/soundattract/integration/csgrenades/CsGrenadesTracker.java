@@ -1,5 +1,6 @@
 package com.example.soundattract.integration.csgrenades;
 
+import com.example.soundattract.config.DebugLogLimiter;
 import com.example.soundattract.config.DebugLoggingConfig;
 
 import com.example.soundattract.SoundAttractMod;
@@ -44,9 +45,9 @@ public class CsGrenadesTracker {
             GRENADE_ENTITY_CLASS = Class.forName("club.pisquad.minecraft.csgrenades.entity.CounterStrikeGrenadeEntity");
             GET_GRENADE_TYPE_METHOD = GRENADE_ENTITY_CLASS.getMethod("getGrenadeType");
             REFLECTION_INITIALIZED = true;
-            SoundAttractMod.LOGGER.info("[CSGrenades] Successfully initialized grenade entity reflection");
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CS_GRENADES, "[CSGrenades] Successfully initialized grenade entity reflection");
         } catch (Exception e) {
-            SoundAttractMod.LOGGER.warn("[CSGrenades] Failed to initialize grenade entity reflection: {} (type: {})", e.getMessage(), e.getClass().getSimpleName());
+            if (DebugLogLimiter.allowError("CsGrenadesTracker.reflection")) SoundAttractMod.LOGGER.warn("[CSGrenades] Failed to initialize grenade entity reflection: {} (type: {})", e.getMessage(), e.getClass().getSimpleName());
         }
     }
 
@@ -59,7 +60,7 @@ public class CsGrenadesTracker {
         }
         ensureReflection();
         if (!REFLECTION_INITIALIZED || GRENADE_ENTITY_CLASS == null) {
-            SoundAttractMod.LOGGER.warn("[CSGrenades] Cannot scan: reflection not initialized");
+            if (DebugLogLimiter.allowError("CsGrenadesTracker.cannotScan")) SoundAttractMod.LOGGER.warn("[CSGrenades] Cannot scan: reflection not initialized");
             return;
         }
 
@@ -140,7 +141,7 @@ public class CsGrenadesTracker {
                 }
             }
         } catch (Exception e) {
-            SoundAttractMod.LOGGER.warn("[CSGrenades] Error scanning CS Grenades: {}", e.getMessage(), e);
+            if (DebugLogLimiter.allowError("CsGrenadesTracker.scan")) SoundAttractMod.LOGGER.warn("[CSGrenades] Error scanning CS Grenades: {}", e.getMessage(), e);
         }
 
         ResourceLocation dimension = level.dimension().location();
@@ -151,8 +152,8 @@ public class CsGrenadesTracker {
                 .filter(entry -> entry.getKey() != null && dimension.equals(entry.getKey().dimension()))
                 .map(Map.Entry::getValue).toList());
         if (DebugLoggingConfig.isEnabled(DebugLoggingConfig.Feature.CS_GRENADES)) {
-        SoundAttractMod.LOGGER.debug("[CSGrenades] Tracker scan complete: {} smoke, {} fire entries",
-                SMOKE_SNAPSHOTS.get(dimension).size(), FIRE_SNAPSHOTS.get(dimension).size());
+            SoundAttractMod.LOGGER.debug("[CSGrenades] Tracker scan complete: {} smoke, {} fire entries",
+                    SMOKE_SNAPSHOTS.get(dimension).size(), FIRE_SNAPSHOTS.get(dimension).size());
         }
     }
 

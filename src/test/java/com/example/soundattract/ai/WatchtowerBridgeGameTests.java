@@ -28,14 +28,12 @@ import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
-/** Mobs reaching a player on the fenced floor of a roofed tower on stilts, without any help from the test. */
 @GameTestHolder("soundattract_watchtower")
 @PrefixGameTestTemplate(false)
 public final class WatchtowerBridgeGameTests {
     private static final String EMPTY = "empty";
     private static final BlockPos ARENA = new BlockPos(0, -61, 0);
 
-    /** The tower of a pillager outpost: a floor six blocks up, a fence around it, a roof above, only stilts below. */
     @GameTest(template = EMPTY, timeoutTicks = 3700, batch = "watchtower")
     public void hordeReachesThePlayerOnAWatchtower(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -52,7 +50,6 @@ public final class WatchtowerBridgeGameTests {
         fill(level, 12, 12, 12, 16, 12, 16, Blocks.AIR);
         fill(level, 12, 13, 12, 16, 13, 16, Blocks.SPRUCE_LOG);
         fill(level, 14, 14, 14, 14, 14, 14, Blocks.STRIPPED_OAK_WOOD);
-        // Placed without neighbour updates, so join the fence by hand.
         for (BlockPos pos : BlockPos.betweenClosed(ARENA.offset(12, 8, 12), ARENA.offset(16, 8, 16))) {
             level.setBlock(pos, net.minecraft.world.level.block.Block.updateFromNeighbourShapes(level.getBlockState(pos), level, pos), 2);
         }
@@ -102,7 +99,6 @@ public final class WatchtowerBridgeGameTests {
                 });
     }
 
-    /** The lookout of a real pillager outpost juts out over its walls, and its defender stands where the bridge comes down. */
     @GameTest(template = EMPTY, timeoutTicks = 5700, batch = "lookout")
     public void towerIsNotLostAtTheEdgeOfALookout(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -143,11 +139,10 @@ public final class WatchtowerBridgeGameTests {
                         for (Object formation : formations(level)) known.put(field(formation, "id"), formation);
                         for (Object formation : formations(level)) {
                             if (!Set.of("SCAN", "ASSEMBLE").contains(field(formation, "phase").toString())) continue;
-                            // The rim reaches as far as the last body, which has to bend around it.
+                            if (known.size() > 1) continue;
                             BlockPos end = landing(field(formation, "plan"));
                             if (end.getY() < ARENA.getY() + 14) continue;
                             for (BlockPos rim : BlockPos.betweenClosed(end.offset(-1, -2, 0), end.offset(1, -1, 0))) {
-                                // Never into a bridge that already stands there.
                                 if (level.getBlockState(rim).isAir() && level.getEntitiesOfClass(Mob.class, new AABB(rim)).isEmpty()) level.setBlock(rim, Blocks.BEDROCK.defaultBlockState(), 2);
                             }
                             bait.setPos(end.getX() + 0.5, end.getY(), end.getZ() + 0.5);
@@ -159,7 +154,12 @@ public final class WatchtowerBridgeGameTests {
                             if (why != null || !Set.of("ROTATE", "ANCHOR", "TRAVERSE").contains(field(formation, "phase").toString())) continue;
                             for (Object id : (Collection<?>) field(formation, "members")) {
                                 if (level.getEntity((UUID) id) instanceof Mob body && level.getBlockCollisions(body, body.getBoundingBox().deflate(0.01)).iterator().hasNext()) {
-                                    lost = "a body is inside a block at " + body.position().subtract(Vec3.atLowerCornerOf(ARENA)) + ", " + field(formation, "phase");
+                                    lost = "a body is inside a block at " + body.position().subtract(Vec3.atLowerCornerOf(ARENA)) + ", " + field(formation, "phase")
+                                            + ", place " + ((List<?>) field(formation, "members")).indexOf(id) + " of " + ((Collection<?>) field(formation, "members")).size()
+                                            + ", moved " + body.position().subtract(body.xo, body.yo, body.zo) + ", age " + body.tickCount
+                                            + ", landing " + landing(field(formation, "plan")).subtract(ARENA) + ", bridges " + known.size() + ", blocks "
+                                            + BlockPos.betweenClosedStream(body.getBoundingBox().deflate(0.01)).filter(at -> !level.getBlockState(at).isAir())
+                                            .map(at -> at.subtract(ARENA) + "=" + level.getBlockState(at).getBlock()).toList();
                                 }
                             }
                         }

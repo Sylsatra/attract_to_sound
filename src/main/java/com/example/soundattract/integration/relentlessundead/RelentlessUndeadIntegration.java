@@ -1,5 +1,6 @@
 package com.example.soundattract.integration.relentlessundead;
 
+import com.example.soundattract.config.DebugLogLimiter;
 import java.util.List;
 
 import com.example.soundattract.SoundAttractMod;
@@ -20,7 +21,7 @@ public class RelentlessUndeadIntegration {
             try {
                 return Inner.getZombiesIgnoreHeight();
             } catch (Throwable t) {
-                SoundAttractMod.LOGGER.error("Failed to get Relentless Undead config", t);
+                if (DebugLogLimiter.allowError("RelentlessUndead.config")) SoundAttractMod.LOGGER.error("Failed to get Relentless Undead config", t);
             }
         }
         return SoundAttractConfig.COMMON.zombiesIgnoreHeight.get();
@@ -31,7 +32,7 @@ public class RelentlessUndeadIntegration {
              try {
                 return Inner.getZombiesCanStack();
              } catch (Throwable t) {
-                SoundAttractMod.LOGGER.error("Failed to get Relentless Undead config", t);
+                if (DebugLogLimiter.allowError("RelentlessUndead.config")) SoundAttractMod.LOGGER.error("Failed to get Relentless Undead config", t);
              }
         }
         return SoundAttractConfig.COMMON.zombiesCanStack.get();
@@ -42,7 +43,7 @@ public class RelentlessUndeadIntegration {
              try {
                 return Inner.getZombieFallDamageMultiplier();
              } catch (Throwable t) {
-                SoundAttractMod.LOGGER.error("Failed to get Relentless Undead config", t);
+                if (DebugLogLimiter.allowError("RelentlessUndead.config")) SoundAttractMod.LOGGER.error("Failed to get Relentless Undead config", t);
              }
         }
         return SoundAttractConfig.COMMON.zombieFallDamageMultiplier.get();
@@ -54,7 +55,7 @@ public class RelentlessUndeadIntegration {
                    try {
                         return Inner.isMobEligible(mob);
                    } catch (Throwable t) {
-                        SoundAttractMod.LOGGER.error("Failed to check Relentless Undead eligibility", t);
+                        if (DebugLogLimiter.allowError("RelentlessUndead.eligibility")) SoundAttractMod.LOGGER.error("Failed to check Relentless Undead eligibility", t);
                    }
               } else {
                    List<? extends String> list = SoundAttractConfig.COMMON.relentlessEligibleMobs.get();

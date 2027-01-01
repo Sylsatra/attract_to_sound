@@ -41,12 +41,17 @@ final class LivingBridgeRouteSearch {
 
     static List<BlockPos> findRoute(ServerLevel level, BlockPos start, BlockPos end,
                                     double bodyWidth, double bodyHeight, int nodeBudget) {
+        return findRoute(level, start, end, bodyWidth, bodyHeight, nodeBudget, null);
+    }
+
+    static List<BlockPos> findRoute(ServerLevel level, BlockPos start, BlockPos end,
+                                    double bodyWidth, double bodyHeight, int nodeBudget, BlockPos avoid) {
         if (level == null) return List.of();
         SnapshotWorldAccess snapshot = SnapshotWorldAccess.captureLazy(level, start, end, bodyWidth, bodyHeight);
         if (snapshot != null) {
-            return findRoute(snapshot, start, end, bodyWidth, bodyHeight, nodeBudget);
+            return findRoute(snapshot, start, end, bodyWidth, bodyHeight, nodeBudget, avoid);
         }
-        return findRoute(new ServerWorld(level), start, end, bodyWidth, bodyHeight, nodeBudget);
+        return findRoute(new ServerWorld(level), start, end, bodyWidth, bodyHeight, nodeBudget, avoid);
     }
 
     static CompletableFuture<List<BlockPos>> submitRouteSearch(ServerLevel level, BlockPos start, BlockPos end,
@@ -74,7 +79,12 @@ final class LivingBridgeRouteSearch {
 
     static List<BlockPos> findRoute(WorldAccess world, BlockPos start, BlockPos end,
                                     double bodyWidth, double bodyHeight, int nodeBudget) {
-        if (world == null || start == null || end == null
+        return findRoute(world, start, end, bodyWidth, bodyHeight, nodeBudget, null);
+    }
+
+    static List<BlockPos> findRoute(WorldAccess world, BlockPos start, BlockPos end,
+                                    double bodyWidth, double bodyHeight, int nodeBudget, BlockPos avoid) {
+        if (world == null || start == null || end == null || start.equals(avoid) || end.equals(avoid)
                 || !Double.isFinite(bodyWidth) || !Double.isFinite(bodyHeight)
                 || bodyWidth <= 0.0D || bodyHeight <= 0.0D
                 || bodyWidth > MAX_BODY_DIMENSION || bodyHeight > MAX_BODY_DIMENSION || nodeBudget <= 0) {
@@ -115,7 +125,7 @@ final class LivingBridgeRouteSearch {
             int nextCost = current.cost() + 1;
             for (int[] offset : NEIGHBOR_OFFSETS) {
                 BlockPos neighbor = offset(current.position(), offset);
-                if (neighbor == null) continue;
+                if (neighbor == null || neighbor.equals(avoid)) continue;
                 SearchNode prior = bestNodes.get(neighbor);
                 if ((prior != null && (prior.expanded() || prior.cost() <= nextCost))
                         || !isClear(world, neighbor, bodyWidth, bodyHeight)

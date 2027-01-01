@@ -7,6 +7,8 @@ import java.util.List;
 public class IntegrationConfig {
     public static final ForgeConfigSpec.BooleanValue ENABLE_VEHICLE_CLING;
     public static final ForgeConfigSpec.BooleanValue VEHICLE_CHASE;
+    public static final ForgeConfigSpec.BooleanValue VEHICLE_THROW;
+    public static final ForgeConfigSpec.IntValue SWARM_MAX_THROWERS;
     public static final ForgeConfigSpec.IntValue VEHICLE_MAX_CLINGERS;
     public static final ForgeConfigSpec.DoubleValue VEHICLE_MAX_SLOWDOWN;
     public static final ForgeConfigSpec.DoubleValue VEHICLE_GRAB_MAX_SPEED;
@@ -485,6 +487,11 @@ public class IntegrationConfig {
         VEHICLE_CHASE = BUILDER.comment("They also run after moving vehicles they can hear, and cut them off where they can.",
                         "Uses swarmMaxChasers and swarmPredictSeconds from below.")
                 .define("vehicleChase", true);
+        VEHICLE_THROW = BUILDER.comment("They also pick each other up and throw each other onto the roofs of vehicles driving past.",
+                        "Uses the pick up and throw chance, distance, cooldown and tags, but not its on/off switch.")
+                .define("vehicleThrow", true);
+        SWARM_MAX_THROWERS = BUILDER.comment("How many mobs can be busy throwing others at the same vehicle.")
+                .defineInRange("swarmMaxThrowers", 3, 1, 64);
         VEHICLE_MAX_CLINGERS = BUILDER.comment("How many mobs can hold on to one vehicle. On a train, to each carriage.")
                 .defineInRange("vehicleMaxClingers", 16, 1, 128);
         VEHICLE_MAX_SLOWDOWN = BUILDER.comment("How much a vehicle full of mobs is slowed down: 0 is not at all, 0.6 takes away 60% of its speed.")
