@@ -4586,6 +4586,10 @@ public final class LivingWallCoordinator {
                 break;
             }
         }
+        if (unsupported == 0) {
+            formation.sagStart = 0.0D;
+            return;
+        }
         double fullSag = Math.min(MAX_SAG, formation.chainLength * formation.chainLength / SAG_DIVISOR);
         for (double share : SAG_SHARES) {
             formation.sag = fullSag * share;
