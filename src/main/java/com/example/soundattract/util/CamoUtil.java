@@ -96,9 +96,6 @@ public final class CamoUtil {
         }
     }
 
-    /**
-     * Aggregates all camouflage layers from both the skin capability and armor NBT.
-     */
     public static List<CamoLayer> getTotalCamoLayers(LivingEntity entity) {
         List<CamoLayer> total = new ArrayList<>();
 
@@ -131,9 +128,6 @@ public final class CamoUtil {
         return total;
     }
 
-    /**
-     * Calculates the blended color of all active camouflage smudges.
-     */
     public static Optional<Integer> getBlendedCamoColor(LivingEntity entity) {
         List<CamoLayer> layers = getTotalCamoLayers(entity);
         if (layers.isEmpty()) return Optional.empty();
@@ -155,9 +149,6 @@ public final class CamoUtil {
         return Optional.of((r << 16) | (g << 8) | b);
     }
 
-    /**
-     * Calculates the "base" color of the entity (skin + armor dyes/config colors).
-     */
     public static int getEffectiveBaseColor(LivingEntity entity) {
         List<Integer> colors = new ArrayList<>();
         boolean onlyDyedLeather = SoundAttractConfig.COMMON.environmentalCamouflageOnlyDyedLeather.get();
@@ -200,9 +191,6 @@ public final class CamoUtil {
         return ((int)(totalR / n) << 16) | ((int)(totalG / n) << 8) | (int)(totalB / n);
     }
 
-    /**
-     * Calculates the combined strength (coverage) of all layers.
-     */
     public static float getCombinedCamoStrength(LivingEntity entity) {
         List<CamoLayer> layers = getTotalCamoLayers(entity);
         if (layers.isEmpty()) return 0.0f;
@@ -307,9 +295,6 @@ public final class CamoUtil {
         return changed;
     }
 
-    /**
-     * Final color for perception based on BaseColor and CamoSmudgeColor.
-     */
     public static int getFinalPerceptionColor(LivingEntity entity) {
         int baseColor = getEffectiveBaseColor(entity);
         Optional<Integer> camoColorOpt = getBlendedCamoColor(entity);
@@ -365,9 +350,6 @@ public final class CamoUtil {
         return new BlendedCamoData(Optional.of(color), Math.min(1.0f, totalWeight), lastSeed, lastErosion, lastHumidity, lastTemp);
     }
 
-    /**
-     * Helper to check if a specific armor slot's position is submerged in water for an entity.
-     */
     public static boolean isSlotSubmerged(LivingEntity entity, EquipmentSlot slot) {
         if (entity == null || entity.level() == null) return false;
         
@@ -390,10 +372,6 @@ public final class CamoUtil {
         public static final ClimateData DEFAULT = new ClimateData(0, 0, 0);
     }
 
-    /**
-     * Samples climate data (Erosion, Humidity, Temperature) at the given entity's position.
-     * Guarded against NPEs and server/client discrepancies.
-     */
     public static ClimateData sampleClimate(LivingEntity entity) {
         if (entity == null || entity.level() == null || entity.level().isClientSide) return ClimateData.DEFAULT;
         

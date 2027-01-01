@@ -16,9 +16,6 @@ public class CamoLODUtil {
 
     public static record LODResult(boolean shouldRender, int resolution) {}
 
-    /**
-     * Calculates if an entity should render its camouflage and at what resolution.
-     */
     public static LODResult getLOD(LivingEntity entity) {
         if (entity == null || entity.level() == null || !entity.level().isClientSide) {
             return new LODResult(false, 16);

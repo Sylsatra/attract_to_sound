@@ -61,7 +61,7 @@ class AwarenessSnapshotStabilityTest {
         AwarenessClientState.applyAt(snapshot(first), 10_000L);
         AwarenessClientState.applyAt(snapshot(first), 11_500L);
         assertEquals(10_000L, AwarenessClientState.alert(mobId).startedAt());
-        AwarenessClientState.applyAt(snapshot(), 11_750L); // retained by the missing-snapshot grace
+        AwarenessClientState.applyAt(snapshot(), 11_750L);
         var second = new AwarenessSnapshotMessage.Alert(mobId, 17, 3, 0xFFFFB000, 0, 135L);
         AwarenessClientState.applyAt(snapshot(second), 12_000L);
         assertEquals(12_000L, AwarenessClientState.alert(mobId).startedAt(), "A new near miss must become visible again");

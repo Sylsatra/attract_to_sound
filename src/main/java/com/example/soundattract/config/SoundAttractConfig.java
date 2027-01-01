@@ -210,7 +210,7 @@ public class SoundAttractConfig {
                 Arrays.asList("110:2.0", "90:1.8", "75:1.5", "50:1.0", "30:0.7", "10:0.3", "0:0.05"));
 
         if (migrated > 0) {
-            SoundAttractMod.LOGGER.info(
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD,
                 "[SoundAttract] Migrated {} config keys from COMMON (deprecated) to SERVER spec.",
                 migrated);
             try {
@@ -230,7 +230,7 @@ public class SoundAttractConfig {
         boolean comCurr = src.get();
         if (comCurr == dstDefault) return 0;
         dst.set(comCurr);
-        SoundAttractMod.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
+        DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
         return 1;
     }
 
@@ -242,7 +242,7 @@ public class SoundAttractConfig {
         double comCurr = src.get();
         if (Math.abs(comCurr - dstDefault) < 1.0e-9) return 0;
         dst.set(comCurr);
-        SoundAttractMod.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
+        DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
         return 1;
     }
 
@@ -254,7 +254,7 @@ public class SoundAttractConfig {
         int comCurr = src.get();
         if (comCurr == dstDefault) return 0;
         dst.set(comCurr);
-        SoundAttractMod.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
+        DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
         return 1;
     }
 
@@ -267,7 +267,7 @@ public class SoundAttractConfig {
         List<? extends String> comCurr = src.get();
         if (listsEqual(comCurr, dstDefault)) return 0;
         dst.set(new ArrayList<>(comCurr));
-        SoundAttractMod.LOGGER.info("[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
+        DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "[SoundAttract] migrate {}: {} -> SERVER", name, comCurr);
         return 1;
     }
 
@@ -873,7 +873,7 @@ public class SoundAttractConfig {
             Object oldValue = config.get(oldPath);
 
             newValue.set((T) oldValue);
-            SoundAttractMod.LOGGER.info("Migrated config value '{}' -> '{}'", oldPath, String.join(".", newValue.getPath()));
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Migrated config value '{}' -> '{}'", oldPath, String.join(".", newValue.getPath()));
         }
     }
 
@@ -915,7 +915,7 @@ public class SoundAttractConfig {
 
         if (addedArmorColors > 0) {
             COMMON.customArmorColors.set(armorColors);
-            SoundAttractMod.LOGGER.info("Added {} ToughAsNails armor color defaults.", addedArmorColors);
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Added {} ToughAsNails armor color defaults.", addedArmorColors);
             saveConfigSpec(StealthConfig.SPEC, "stealth");
         }
         return addedArmorColors;
@@ -926,7 +926,7 @@ public class SoundAttractConfig {
             return;
         }
         if (COMMON.configSchemaVersion.get() < 12) {
-            SoundAttractMod.LOGGER.info("Config migration: Sound muffling factors updated to new defaults (Schema v12).");
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Config migration: Sound muffling factors updated to new defaults (Schema v12).");
             COMMON.mufflingFactorWool.set(0.75);
             COMMON.mufflingFactorSolid.set(0.85);
             COMMON.mufflingFactorNonSolid.set(0.93);
@@ -935,7 +935,7 @@ public class SoundAttractConfig {
         }
 
         if (COMMON.configSchemaVersion.get() < 13) {
-            SoundAttractMod.LOGGER.info("Config migration: Updating attracted entities to include new Spore support (Schema v13).");
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Config migration: Updating attracted entities to include new Spore support (Schema v13).");
 
             List<String> currentEntities = new ArrayList<>(COMMON.attractedEntities.get());
             List<? extends String> defaultEntities = GeneralConfig.ATTRACTED_ENTITIES.getDefault();
@@ -950,14 +950,14 @@ public class SoundAttractConfig {
 
             if (addedCount > 0) {
                 COMMON.attractedEntities.set(currentEntities);
-                SoundAttractMod.LOGGER.info("Added {} new default entities to the attracted list.", addedCount);
+                DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Added {} new default entities to the attracted list.", addedCount);
             }
 
             COMMON.configSchemaVersion.set(13);
         }
 
         if (COMMON.configSchemaVersion.get() < 14) {
-            SoundAttractMod.LOGGER.info("Config migration: Updating sound whitelist to include new Spore sounds (Schema v14).");
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Config migration: Updating sound whitelist to include new Spore sounds (Schema v14).");
 
             List<String> currentWhitelist = new ArrayList<>(COMMON.soundIdWhitelist.get());
             List<? extends String> defaultWhitelist = GeneralConfig.SOUND_ID_WHITELIST.getDefault();
@@ -972,19 +972,19 @@ public class SoundAttractConfig {
 
             if (addedCount > 0) {
                 COMMON.soundIdWhitelist.set(currentWhitelist);
-                SoundAttractMod.LOGGER.info("Added {} new default sounds to the whitelist.", addedCount);
+                DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Added {} new default sounds to the whitelist.", addedCount);
             }
 
             COMMON.configSchemaVersion.set(14);
         }
 
         if (COMMON.configSchemaVersion.get() < 15) {
-            SoundAttractMod.LOGGER.info("Config migration: Adding Quantified sound score slice cache settings (Schema v15).");
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Config migration: Adding Quantified sound score slice cache settings (Schema v15).");
             COMMON.configSchemaVersion.set(15);
         }
 
         if (COMMON.configSchemaVersion.get() < 16) {
-            SoundAttractMod.LOGGER.info("Config migration: Adding floor creek + arrow investigation defaults (Schema v16).");
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Config migration: Adding floor creek + arrow investigation defaults (Schema v16).");
 
             List<String> whitelist = new ArrayList<>(COMMON.soundIdWhitelist.get());
             List<String> toAddWhitelist = List.of(
@@ -997,7 +997,7 @@ public class SoundAttractConfig {
             }
             if (addedWhitelist > 0) {
                 COMMON.soundIdWhitelist.set(whitelist);
-                SoundAttractMod.LOGGER.info("Added {} sound ids to whitelist (v16).", addedWhitelist);
+                DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Added {} sound ids to whitelist (v16).", addedWhitelist);
             }
 
             List<String> defaults = new ArrayList<>(COMMON.rawSoundDefaults.get());
@@ -1013,7 +1013,7 @@ public class SoundAttractConfig {
             }
             if (addedDefaults > 0) {
                 COMMON.rawSoundDefaults.set(defaults);
-                SoundAttractMod.LOGGER.info("Added {} sound defaults (v16).", addedDefaults);
+                DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Added {} sound defaults (v16).", addedDefaults);
             }
 
             COMMON.configSchemaVersion.set(16);
@@ -1024,7 +1024,7 @@ public class SoundAttractConfig {
         }
 
         if (COMMON.configSchemaVersion.get() < 18) {
-            SoundAttractMod.LOGGER.info("Config migration: Adding ToughAsNails armor color defaults (Schema v18).");
+            DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Config migration: Adding ToughAsNails armor color defaults (Schema v18).");
 
             ensureToughAsNailsArmorColorConfigEntries();
             COMMON.configSchemaVersion.set(18);
@@ -1045,19 +1045,17 @@ public class SoundAttractConfig {
             if (configuredOdorValues.equals(previousOdorDefaults)) {
                 COMMON.playerOdorItemValues.set(new ArrayList<>(COMMON.playerOdorItemValues.getDefault()));
                 saveConfigSpec(ScentConfig.SPEC, "scent");
-                SoundAttractMod.LOGGER.info("Config migration: Reduced default food odor values (Schema v19).");
+                DebugLogLimiter.info(DebugLoggingConfig.Feature.CONFIG_RELOAD, "Config migration: Reduced default food odor values (Schema v19).");
             }
             COMMON.configSchemaVersion.set(19);
             saveConfigSpec(GeneralConfig.SPEC, "general");
         }
 
-        // Version 17 and 20 only add sounds of a mod that does not exist on Fabric.
         if (COMMON.configSchemaVersion.get() < 20) {
             COMMON.configSchemaVersion.set(20);
             saveConfigSpec(GeneralConfig.SPEC, "general");
         }
 
-        // Version 21 only adds sounds of a mod that does not exist on Fabric.
         if (COMMON.configSchemaVersion.get() < 21) {
             COMMON.configSchemaVersion.set(21);
             saveConfigSpec(GeneralConfig.SPEC, "general");

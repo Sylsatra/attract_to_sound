@@ -627,7 +627,6 @@ final class WallProfileScanner {
         }
     }
 
-    /** Which way {@link #exteriorLandingCandidates} searches for a ray with this direction. */
     static int landingSide(Vec3 rayDirection) {
         return rayDirection == null ? -1 : (directionSign(rayDirection.x) + 1) * 3 + directionSign(rayDirection.z) + 1;
     }
@@ -1077,7 +1076,6 @@ final class WallProfileScanner {
                 + state.getFluidState().getType() + ":" + shape.isEmpty();
     }
 
-    /** Everything {@link #stateFingerprint} is made of, without spelling it out; null if the block is not loaded. */
     record CellLook(BlockState state, CollisionKind kind, boolean empty) {
         static CellLook at(ServerLevel level, BlockPos cell) {
             if (level == null || cell == null || !level.isLoaded(cell)) return null;
@@ -1111,7 +1109,6 @@ final class WallProfileScanner {
     }
 
     private static void expireShapeCache(LinkedHashMap<ShapeCacheKey, ShapeCacheEntry> cache, long now) {
-        // Entries always outlive the tick that adds them, so once per tick finds everything there is to find.
         if (lastExpiredCache == cache && lastExpiryTick == now) return;
         lastExpiredCache = cache;
         lastExpiryTick = now;

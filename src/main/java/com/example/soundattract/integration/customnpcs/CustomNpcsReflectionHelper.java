@@ -14,13 +14,6 @@ public class CustomNpcsReflectionHelper {
     private static final Map<Class<?>, Optional<Field>> GOAL_SELECTOR_CACHE = new ConcurrentHashMap<>();
     private static boolean hasLoggedError = false;
 
-    /**
-     * Get the goalSelector field from a Mob entity using reflection.
-     * Results are cached for performance.
-     *
-     * @param mob The mob to get goalSelector from
-     * @return GoalSelector if accessible, null otherwise
-     */
     public static GoalSelector getGoalSelector(Mob mob) {
         if (mob == null) {
             return null;
@@ -67,9 +60,6 @@ public class CustomNpcsReflectionHelper {
         }
     }
 
-    /**
-     * Clear the cache. Useful for testing or if classes are reloaded.
-     */
     public static void clearCache() {
         GOAL_SELECTOR_CACHE.clear();
         hasLoggedError = false;

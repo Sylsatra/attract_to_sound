@@ -57,7 +57,6 @@ public final class GroupTargetSharingGameTests {
         SoundAttractConfig.COMMON.standingDetectionRangePlayer.set(8.0);
         SoundAttractConfig.COMMON.enableOptimizedLos.set(false);
         SoundAttractConfig.COMMON.enableSecondBrain.set(false);
-        // The mod's own group updates would replace the groups made here.
         int previousGroupInterval = SoundAttractConfig.COMMON.groupUpdateInterval.get();
         SoundAttractConfig.COMMON.groupUpdateInterval.set(20000);
 
@@ -92,7 +91,6 @@ public final class GroupTargetSharingGameTests {
             }
         }
 
-        // Enhanced AI has some zombies panic, or pick up and throw others, which would interrupt the pursuit.
         for (Mob mob : List.of(source, nearFollower, farFollower)) mob.setNoAi(true);
         helper.runAfterDelay(5, () -> {
             for (Mob mob : List.of(source, nearFollower, farFollower)) {
@@ -101,7 +99,6 @@ public final class GroupTargetSharingGameTests {
                 mob.setNoAi(false);
             }
         });
-        // They still have to land on the new floor, and a group update that has already started has to finish.
         helper.runAfterDelay(10, () -> {
             try {
                 source.setPos(sourceStart);
@@ -246,7 +243,6 @@ public final class GroupTargetSharingGameTests {
                         source.setTarget(player);
                         require(source.getTarget() == player,
                                 "source must directly acquire the target again before the roster change");
-                        // Members without a target are looked at again every 10 ticks.
                         helper.runAfterDelay(12, () -> {
                             try {
                                 require(nearFollower.getTarget() == player

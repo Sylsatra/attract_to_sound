@@ -1,5 +1,6 @@
 package com.example.soundattract.integration.customnpcs;
 
+import com.example.soundattract.config.DebugLogLimiter;
 import com.example.soundattract.ai.AttractionGoal;
 import com.example.soundattract.ai.FollowerEdgeRelayGoal;
 import com.example.soundattract.ai.FollowLeaderGoal;
@@ -81,7 +82,7 @@ public class GoalWrappingHelper {
             goalSelector.getAvailableGoals().removeIf(wg -> wg.getGoal() == oldGoal);
             goalSelector.addGoal(priority, newGoal);
         } catch (Throwable t) {
-            com.example.soundattract.SoundAttractMod.LOGGER.warn("[CustomNPCs GoalWrapper] Failed to replace goal: {}", t.getMessage());
+            if (DebugLogLimiter.allowError("GoalWrappingHelper")) com.example.soundattract.SoundAttractMod.LOGGER.warn("[CustomNPCs GoalWrapper] Failed to replace goal: {}", t.getMessage());
         }
     }
 

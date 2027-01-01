@@ -5,7 +5,6 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 
 public class LivingDamageEvent {
-    /** The damage after armour and enchantments, before absorption. */
     public static class Pre extends Event {
         private final LivingEntity entity;
         private final DamageSource source;

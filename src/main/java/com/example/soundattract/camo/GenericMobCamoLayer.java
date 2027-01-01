@@ -21,9 +21,6 @@ import net.fabricmc.api.Environment;
 
 import java.util.Optional;
 
-/**
- * Generic render layer for Humanoid-style mobs (Zombies, Skeletons, etc.)
- */
 public class GenericMobCamoLayer<T extends LivingEntity, M extends HumanoidModel<T>> extends RenderLayer<T, M> {
 
     public GenericMobCamoLayer(RenderLayerParent<T, M> parent) {
@@ -108,9 +105,6 @@ public class GenericMobCamoLayer<T extends LivingEntity, M extends HumanoidModel
             }
     }
 
-    /**
-     * Specialized layer for Illager-style mobs (Pillager, Evoker, etc.)
-     */
     public static class Illager<T extends AbstractIllager> extends RenderLayer<T, IllagerModel<T>> {
         public Illager(RenderLayerParent<T, IllagerModel<T>> parent) { super(parent); }
 
@@ -137,9 +131,6 @@ public class GenericMobCamoLayer<T extends LivingEntity, M extends HumanoidModel
         }
     }
 
-    /**
-     * Specialized layer for Villagers and Wandering Traders
-     */
     public static class VillagerLayer<T extends LivingEntity> extends RenderLayer<T, VillagerModel<T>> {
         public VillagerLayer(RenderLayerParent<T, VillagerModel<T>> parent) { super(parent); }
 

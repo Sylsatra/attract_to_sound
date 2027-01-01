@@ -27,15 +27,10 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
-/**
- * A pack stands behind a wall and only chases the player because two spotters beside the wall see them. Nobody can walk,
- * so the pack never gets to see the player itself.
- */
 @GameTestHolder("soundattract_targetsharing")
 @PrefixGameTestTemplate(false)
 public final class PackMemoryGameTests {
     private static final int SHARED_BY = 50;
-    /** Longer than a report lasts, so that it has to be renewed. */
     private static final int WATCHED_TICKS = 70;
 
     @GameTest(template = "empty", timeoutTicks = 200, batch = "pack_member_dies")
@@ -127,13 +122,11 @@ public final class PackMemoryGameTests {
             mob.setPersistenceRequired();
             mob.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0.0D);
             mob.goalSelector.removeAllGoals(goal -> !(goal instanceof MeleeAttackGoal));
-            // Enhanced AI has some zombies pick up and throw others.
             mob.targetSelector.removeAllGoals(goal -> !goal.getClass().getName().startsWith("net.minecraft."));
             return mob;
         }
 
         void run(boolean remembers, Event event) {
-            // The mod's own group updates would replace the groups made here.
             SoundAttractConfig.COMMON.groupUpdateInterval.set(20000);
             int[] tick = {0};
             helper.onEachTick(() -> {
@@ -160,7 +153,6 @@ public final class PackMemoryGameTests {
                 spotter.setYRot(yaw);
                 spotter.setYHeadRot(yaw);
             }
-            // By now, a group update that had already started is finished.
             if (tick == 10) regroup(leader);
             if (tick == 15) spotters.get(0).setTarget(player);
             if (tick == 18) spotters.get(1).setTarget(player);

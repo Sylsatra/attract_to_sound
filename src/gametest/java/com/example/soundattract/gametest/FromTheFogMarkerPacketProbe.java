@@ -10,7 +10,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 
-/** Captures real outbound From The Fog marker payloads only during its focused GameTest. */
 public final class FromTheFogMarkerPacketProbe {
     public record MarkerPacket(UUID entityId, boolean keepEquipmentVisible) {}
 

@@ -1,6 +1,5 @@
 package com.example.soundattract.client;
 
-/** Shared, deterministic frame selection for vertically stacked alert atlases. */
 public final class AlertAnimationFrames {
     private AlertAnimationFrames() {
     }

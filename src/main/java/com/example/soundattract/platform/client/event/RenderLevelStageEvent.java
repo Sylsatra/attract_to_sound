@@ -5,7 +5,6 @@ import com.example.soundattract.platform.eventbus.api.Event;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 
-/** Part of the world was drawn. */
 public class RenderLevelStageEvent extends Event {
     public enum Stage {
         AFTER_TRANSLUCENT_BLOCKS

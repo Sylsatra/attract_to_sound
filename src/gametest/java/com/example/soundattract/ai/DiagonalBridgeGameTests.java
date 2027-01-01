@@ -23,7 +23,6 @@ import com.example.soundattract.testing.PrefixGameTestTemplate;
 @GameTestHolder("soundattract_bridgefix")
 @PrefixGameTestTemplate(false)
 public class DiagonalBridgeGameTests {
-    /** Test structures are placed millions of blocks out, where positions get too coarse for mobs to walk properly. */
     private static final BlockPos ORIGIN = new BlockPos(0, -60, 0);
 
     @GameTest(template = "empty", timeoutTicks = 4000)
@@ -106,7 +105,6 @@ public class DiagonalBridgeGameTests {
                     if (!workers.get(0).getUUID().equals(field(formation, "plannerId"))) continue;
                     LivingWallCoordinator.SitePlan plan = (LivingWallCoordinator.SitePlan) field(formation, "plan");
                     var execution = (LivingWallCoordinator.CommittedBridgeExecution) field(formation, "committedExecution");
-                    // The planner is kept apart from the roster it plans for.
                     helper.assertTrue(execution.admission().roster().equals(workers.stream().skip(1)
                                     .map(Mob::getUUID).collect(java.util.stream.Collectors.toSet())),
                             "admission must commit the discovered roster before assigning workers");

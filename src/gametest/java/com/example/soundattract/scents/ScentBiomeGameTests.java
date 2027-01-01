@@ -19,7 +19,6 @@ import net.minecraft.world.phys.Vec3;
 import java.util.List;
 import java.util.UUID;
 
-/** Verifies biome and weather inputs to scent duration without mutating shared world weather. */
 public final class ScentBiomeGameTests {
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:climate", timeoutTicks = 100)
     public void scentDurationUsesBiomeDownfallAndRain(GameTestHelper helper) {
@@ -123,9 +122,6 @@ public final class ScentBiomeGameTests {
             ScentEvents.onPlayerLoggedOut(com.example.soundattract.testing.Internals.loggedOut(player));
             BlockPos rainyStart = helper.absolutePos(new BlockPos(1, 150, 2));
             level.setWeatherParameters(0, 12000, true, false);
-            // GameTest worlds do not advance the client weather interpolation.
-            // Set the server level's rain intensity as the weather cycle would
-            // after its transition, then exercise the normal production path.
             level.setRainLevel(1.0F);
             finishScheduled = true;
             ScentNode clearWeatherNode = dryNode;

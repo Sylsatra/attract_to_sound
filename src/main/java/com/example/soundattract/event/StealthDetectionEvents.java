@@ -673,7 +673,6 @@ public class StealthDetectionEvents {
 
         if (event.isCanceled()) return;
         if (!visibility.clearSight()) {
-            // A mob that already has this target keeps it either way, so spare it the path search.
             boolean alreadyTargeted = mobTarget && mob.getTarget() == newTarget;
             if (scout || !alreadyTargeted && !canRouteTowardTarget(mob, newTarget)) event.setCanceled(true);
             return;
@@ -695,7 +694,6 @@ public class StealthDetectionEvents {
         return canMobDetectLivingEntity(mob, target, true);
     }
 
-    /** Whether this mob itself notices the target, whatever its role in a group. */
     public static boolean canMobSense(Mob mob, LivingEntity target) {
         return canMobDetectLivingEntity(mob, target, false);
     }

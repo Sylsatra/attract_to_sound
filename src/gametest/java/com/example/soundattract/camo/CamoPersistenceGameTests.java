@@ -17,7 +17,6 @@ import com.example.soundattract.testing.GameTestHolder;
 import com.example.soundattract.testing.PrefixGameTestTemplate;
 import com.example.soundattract.scents.ScentManager;
 
-/** Worn camouflage wears off and can be removed, body camouflage survives a save, and only the looking mob's view counts. */
 @GameTestHolder("soundattract_camo")
 @PrefixGameTestTemplate(false)
 public final class CamoPersistenceGameTests {

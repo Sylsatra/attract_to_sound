@@ -100,7 +100,7 @@ public class TaczIntegration {
         if (iGun != null) {
             ResourceLocation gunId = iGun.getGunId(gunStack);
             ResourceLocation attId = iGun.getAttachmentId(gunStack, AttachmentType.MUZZLE);
-            var gunStats = SoundAttractConfig.TACZ_GUN_SHOOT_DB_CACHE.get(gunId.toString());
+            var gunStats = gunId == null ? null : SoundAttractConfig.TACZ_GUN_SHOOT_DB_CACHE.get(gunId);
             double gunRange = (gunStats != null) ? gunStats.getLeft() : SoundAttractConfig.TACZ_SHOOT_RANGE_CACHE;
             double reduction = 0.0;
             if (attId != null) {

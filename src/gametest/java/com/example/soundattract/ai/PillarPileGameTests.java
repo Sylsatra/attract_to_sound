@@ -27,7 +27,6 @@ import com.example.soundattract.testing.FakePlayer;
 import com.example.soundattract.testing.GameTestHolder;
 import com.example.soundattract.testing.PrefixGameTestTemplate;
 
-/** The pile around the pillar of a tilting bridge, and mobs crossing that bridge without any help from the test. */
 @GameTestHolder("soundattract_pile")
 @PrefixGameTestTemplate(false)
 public final class PillarPileGameTests {
@@ -59,7 +58,7 @@ public final class PillarPileGameTests {
         }
         if (stage < 400) {
             List<Mob> spare = mobs.stream().filter(mob -> !PillarMound.holds(mob)).toList();
-            mound.grow(level, foot, spare, 30, 9.5, 9.5);
+            mound.grow(level, foot, spare, 30, 9.5, 9.5, false);
         } else if (stage < 440) {
             if (stage == 400) {
                 helper.assertTrue(mound.size() >= 27, "only " + mound.size() + " of 30 mobs joined the mound");

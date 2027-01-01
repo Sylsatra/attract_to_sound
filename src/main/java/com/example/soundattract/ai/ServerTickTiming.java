@@ -9,7 +9,6 @@ import com.example.soundattract.platform.fml.common.EventBusSubscriber;
 import com.example.soundattract.platform.event.server.ServerStoppedEvent;
 import com.example.soundattract.platform.event.tick.ServerTickEvent;
 
-/** Tracks server work time for features that scale their per-tick budgets under load. */
 @EventBusSubscriber(modid = SoundAttractMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 final class ServerTickTiming {
     private static final double INITIAL_TICK_MS = 50.0D;

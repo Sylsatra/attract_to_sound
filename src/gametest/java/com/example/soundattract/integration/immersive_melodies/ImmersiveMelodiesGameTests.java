@@ -18,7 +18,6 @@ import java.lang.reflect.Field;
 import java.util.List;
 import java.util.UUID;
 
-/** Verifies the optional integration against the actual 1.21.1 Immersive Melodies artifact. */
 public final class ImmersiveMelodiesGameTests {
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "soundattract:immersive_melodies", timeoutTicks = 100)
     public void playingComponentCreatesVirtualSoundFromEitherHandAndPausedInstrumentDoesNot(GameTestHelper helper) {
@@ -70,7 +69,6 @@ public final class ImmersiveMelodiesGameTests {
         helper.succeed();
     }
 
-    /** The mod's own check of one player. */
     private static void play(ServerPlayer player) {
         try {
             var initialize = ImmersiveMelodiesEvents.class.getDeclaredMethod("initializeReflection");

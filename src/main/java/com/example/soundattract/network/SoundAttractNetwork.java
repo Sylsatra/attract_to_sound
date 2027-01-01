@@ -16,5 +16,6 @@ public class SoundAttractNetwork {
         registrar.playToClient(FromTheFogEquipmentMarkerMessage.TYPE, FromTheFogEquipmentMarkerMessage.STREAM_CODEC,
                 FromTheFogEquipmentMarkerMessage::handle);
         registrar.playToClient(PilePoseMessage.TYPE, PilePoseMessage.STREAM_CODEC, PilePoseMessage::handle);
+        registrar.playToClient(MobMoodMessage.TYPE, MobMoodMessage.STREAM_CODEC, MobMoodMessage::handle);
     }
 }

@@ -1,5 +1,6 @@
 package com.example.soundattract.event;
 
+import com.example.soundattract.config.DebugLogLimiter;
 import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.ai.AttractionGoal;
 import com.example.soundattract.ai.LeaderAttractionGoal;
@@ -103,6 +104,7 @@ public final class ArrowInvestigationEvents {
 
     @SubscribeEvent
     public void onEntityLeave(EntityLeaveLevelEvent event) {
+        if (event.getLevel().isClientSide()) return;
         Entity e = event.getEntity();
         if (e != null) {
             ARROWS.remove(ArrowKey.of(e));
@@ -149,7 +151,6 @@ public final class ArrowInvestigationEvents {
             Vec3 velocity = projectile.getDeltaMovement();
             double speedSqr = velocity.lengthSqr();
             Vec3 curr = projectile.position();
-            // An arrow that has just stuck still has the last part of its flight to check.
             boolean stopped = projectile instanceof AbstractArrow && speedSqr < 1.0e-4;
             if (stopped && state.prevPos.distanceToSqr(curr) < 1.0e-8) return true;
 
@@ -302,7 +303,7 @@ public final class ArrowInvestigationEvents {
         try {
             SoundTracker.addVirtualSound(target, dimKey, range, weight, lifetime, sourcePlayer, "arrow_investigation");
         } catch (Throwable t) {
-            SoundAttractMod.LOGGER.error("[ArrowInvestigation] addVirtualSound failed", t);
+            if (DebugLogLimiter.allowError("ArrowInvestigation")) SoundAttractMod.LOGGER.error("[ArrowInvestigation] addVirtualSound failed", t);
             return;
         }
 
@@ -371,9 +372,7 @@ public final class ArrowInvestigationEvents {
     }
 
     public static final class ArrowState {
-        /** Where the part of the flight not yet checked for near misses begins. */
         Vec3 prevPos;
-        /** The scent trail measures its distance on its own: it runs every tick, the check does not. */
         Vec3 prevScentPos;
         public final Vec3 spawnPos;
         public final long spawnTick;

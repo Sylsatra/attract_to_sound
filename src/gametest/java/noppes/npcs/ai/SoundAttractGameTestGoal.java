@@ -2,7 +2,6 @@ package noppes.npcs.ai;
 
 import net.minecraft.world.entity.ai.goal.Goal;
 
-/** A goal with a CustomNPCs package name so the production wrapper can be tested without an NPC template. */
 public final class SoundAttractGameTestGoal extends Goal {
     public int starts;
     public int stops;

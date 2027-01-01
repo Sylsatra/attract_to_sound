@@ -108,8 +108,7 @@ public class AttractionGoal extends Goal {
             return false;
         }
 
-        if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()
-                && this.mob.getTarget() != null && this.mob.getTarget().isAlive()) {
+        if (CombatTargetGuard.ignoresSounds(this.mob)) {
             return false;
         }
 
@@ -193,7 +192,8 @@ public class AttractionGoal extends Goal {
                 this.highWeightOverrideActive = true;
                 this.isPursuingSound = true;
                 this.pursuingSoundTicksRemaining = 600;
-            } else if (CombatTargetGuard.hasRetainedElevatedTarget(this.mob)) {
+            } else if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()
+                    || CombatTargetGuard.hasRetainedElevatedTarget(this.mob)) {
                 return false;
             }
         }
@@ -250,7 +250,8 @@ public class AttractionGoal extends Goal {
 
             if (destination != null && this.mob.blockPosition().distSqr(destination) < 4.0D) {
                 return SoundAttractConfig.COMMON.enableBlockBreaking.get()
-                        && BlockBreakerPosGoal.isSoundSourceBlock(this.mob, this.cachedSound);
+                        && (BlockBreakerPosGoal.isSoundSourceBlock(this.mob, this.cachedSound)
+                                || BlockBreakerPosGoal.isWayBlocked(this.mob, destination));
             }
 
         }
@@ -335,7 +336,14 @@ public class AttractionGoal extends Goal {
     }
 
     @Override
+    public void start() {
+        MobMoods.investigates(mob, true);
+        MobMoods.rushes(mob, highWeightOverrideActive || SoundTracker.overridesTargets(currentTargetWeight));
+    }
+
+    @Override
     public void stop() {
+        MobMoods.stopsInvestigating(mob);
         com.example.soundattract.integration.GoalRouteAdapter.cancel(mob, this);
         if (!CombatTargetGuard.hasLiveTarget(this.mob)) this.mob.getNavigation().stop();
         this.targetSoundPos = null;
@@ -356,6 +364,7 @@ public class AttractionGoal extends Goal {
 
     @Override
     public void tick() {
+        MobMoods.rushes(mob, highWeightOverrideActive || SoundTracker.overridesTargets(currentTargetWeight));
         if (com.example.soundattract.integration.GoalRouteAdapter.enabled()) com.example.soundattract.integration.GoalRouteAdapter.advance(mob, this, path -> com.example.soundattract.pathfinding.PursuitMoveExecutor.isPathSafe(mob, path));
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return;
@@ -465,7 +474,8 @@ public class AttractionGoal extends Goal {
 
                 if (this.mob.getNavigation().isDone()) {
 
-                    if (destination != null && this.mob.blockPosition().distSqr(destination) > 4.0) {
+                    if (destination != null && (this.mob.blockPosition().distSqr(destination) > 4.0
+                            || BlockBreakerPosGoal.isWayBlocked(this.mob, destination))) {
 
                         stuckTicks++;
 

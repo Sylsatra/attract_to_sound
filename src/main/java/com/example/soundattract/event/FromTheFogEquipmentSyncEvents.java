@@ -10,7 +10,6 @@ import com.example.soundattract.platform.eventbus.api.SubscribeEvent;
 import com.example.soundattract.platform.event.entity.player.PlayerEvent;
 import com.example.soundattract.platform.network.PacketDistributor;
 
-/** Sends the equipment-rendered invisible model marker only to clients tracking that entity. */
 @EventBusSubscriber(modid = SoundAttractMod.MOD_ID)
 public final class FromTheFogEquipmentSyncEvents {
     private static final String FROM_THE_FOG_MOD_ID = "watching";

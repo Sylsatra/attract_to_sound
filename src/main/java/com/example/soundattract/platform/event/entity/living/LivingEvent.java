@@ -16,7 +16,6 @@ public class LivingEvent extends Event {
         return entity;
     }
 
-    /** How well something is seen by whoever looks for it, from 0 to 1. */
     public static class LivingVisibilityEvent extends LivingEvent {
         private final Entity looker;
         private double visibility;

@@ -99,9 +99,7 @@ public class ImmersiveMelodiesEvents {
             Class<?> instrumentItemClass = Class.forName("immersive_melodies.item.InstrumentItem");
             if (!instrumentItemClass.isInstance(stack.getItem())) return;
 
-            // A freshly made instrument has no melody of its own yet and plays the default one.
-            ResourceLocation melodyId = stack.getOrDefault(MELODY_COMPONENT,
-                    ResourceLocation.fromNamespaceAndPath("immersive_melodies", "default"));
+            ResourceLocation melodyId = stack.get(MELODY_COMPONENT);
 
             ResourceLocation instrumentId = BuiltInRegistries.ITEM.getKey(stack.getItem());
             if (instrumentId == null) return;

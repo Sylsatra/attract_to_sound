@@ -8,9 +8,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import com.example.soundattract.platform.network.handling.IPayloadContext;
 
-/** Tells clients which mobs to draw climbing, because their part in a living bridge is otherwise only known to the server. */
 public record PilePoseMessage(int entityId, Role role) implements CustomPacketPayload {
-    public enum Role { NONE, MOUND, PILLAR }
+    public enum Role { NONE, MOUND, PILLAR, SPAN, CROSSER, THROWER, HAMMERER }
 
     public static final Type<PilePoseMessage> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(SoundAttractMod.MOD_ID, "pile_pose"));
@@ -22,7 +21,6 @@ public record PilePoseMessage(int entityId, Role role) implements CustomPacketPa
     public static void handle(PilePoseMessage message, IPayloadContext context) {
         context.enqueueWork(() -> {
             Entity entity = context.player().level().getEntity(message.entityId);
-            // Kept on the client's copy of the mob, so it is forgotten together with the mob.
             if (entity != null) com.example.soundattract.component.LivingBridgeEntityData.get(entity).putInt(CLIENT_TAG, message.role.ordinal());
         });
     }

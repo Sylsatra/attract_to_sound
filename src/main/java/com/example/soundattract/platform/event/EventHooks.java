@@ -10,7 +10,6 @@ public final class EventHooks {
     private EventHooks() {
     }
 
-    /** Whether a mob may destroy this block. */
     public static boolean onEntityDestroyBlock(LivingEntity entity, BlockPos pos, BlockState state) {
         return !NeoForge.EVENT_BUS.post(new LivingDestroyBlockEvent(entity, pos));
     }

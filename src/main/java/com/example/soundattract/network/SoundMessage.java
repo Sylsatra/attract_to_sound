@@ -1,5 +1,6 @@
 package com.example.soundattract.network;
 
+import com.example.soundattract.config.DebugLogLimiter;
 import com.example.soundattract.config.DebugLoggingConfig;
 import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
@@ -177,11 +178,11 @@ public class SoundMessage implements CustomPacketPayload {
                         : ServerLifecycleHooks.getCurrentServer().getLevel(ResourceKey.create(Registries.DIMENSION, msg.dimension));
 
                 if (serverLevel == null) {
-                    SoundAttractMod.LOGGER.warn("[SoundMessage] serverLevel is null for {}", msg.dimension);
+                    DebugLogLimiter.debug(DebugLoggingConfig.Feature.SOUND_TRACKING, "[SoundMessage] serverLevel is null for {}", msg.dimension);
                     return;
                 }
                 if (!serverLevel.dimension().location().equals(msg.dimension)) {
-                    SoundAttractMod.LOGGER.warn("[SoundMessage] dimension mismatch ({} != {})",
+                    DebugLogLimiter.debug(DebugLoggingConfig.Feature.SOUND_TRACKING, "[SoundMessage] dimension mismatch ({} != {})",
                             serverLevel.dimension().location(), msg.dimension);
                     return;
                 }
@@ -254,7 +255,7 @@ public class SoundMessage implements CustomPacketPayload {
                     }
                 }
             } catch (Exception e) {
-                SoundAttractMod.LOGGER.error("[SoundMessage] Exception for soundId={}", msg.soundId, e);
+                if (DebugLogLimiter.allowError("SoundMessage")) SoundAttractMod.LOGGER.error("[SoundMessage] Exception for soundId={}", msg.soundId, e);
             }
         });
     }

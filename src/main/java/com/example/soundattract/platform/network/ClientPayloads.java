@@ -8,7 +8,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-/** The client half of the messages, apart so that a server never loads client classes. */
+/** Client only. Separate class to prevent client class loading on a server. */
 @Environment(EnvType.CLIENT)
 public final class ClientPayloads {
     private ClientPayloads() {

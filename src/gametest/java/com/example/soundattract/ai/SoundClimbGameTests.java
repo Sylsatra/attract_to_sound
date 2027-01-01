@@ -40,7 +40,6 @@ public final class SoundClimbGameTests {
         Mob climber = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, 8, 82, 6);
         support.setNoGravity(true);
         climber.setNoGravity(true);
-        // Otherwise the climber's own goal, if its chunk is ticking, has just used up the check this test asks for.
         climber.setNoAi(true);
 
         helper.runAfterDelay(60, () -> {

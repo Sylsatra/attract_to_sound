@@ -119,6 +119,7 @@ public class FollowScentGoal extends Goal {
 
     @Override
     public void start() {
+        MobMoods.investigates(mob, false);
         this.ambushTimer = MobSmell.ambushTicks(mob);
         this.stuckTicks = 0;
         this.lastPos = null;
@@ -155,7 +156,7 @@ public class FollowScentGoal extends Goal {
             }
             lastPos = mob.blockPosition();
 
-            if (mob.distanceToSqr(targetPos) < 4.0) {
+            if (mob.distanceToSqr(targetPos) < 4.0 && !BlockBreakerPosGoal.isWayBlocked(mob, BlockPos.containing(targetPos))) {
                 stuckTicks = 0;
                 if (!findScentTrail()) {
                     startAmbush();
@@ -231,6 +232,7 @@ public class FollowScentGoal extends Goal {
 
     @Override
     public void stop() {
+        MobMoods.stopsInvestigating(mob);
         this.targetPos = null;
         this.targetScentOwner = null;
         this.lastScentTime = 0L;

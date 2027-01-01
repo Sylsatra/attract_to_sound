@@ -36,7 +36,6 @@ public final class ClueInvestigationGameTests {
         Mob mob = helper.spawn(EntityType.ZOMBIE, 8, 81, 6);
         removeGoals(mob.targetSelector);
         removeGoals(mob.goalSelector);
-        // Keep the asynchronously installed production goal from racing the directly driven fixture goal.
         mob.goalSelector.disableControlFlag(Goal.Flag.MOVE);
         helper.onEachTick(() -> mob.goalSelector.disableControlFlag(Goal.Flag.MOVE));
         mob.setTarget(null);

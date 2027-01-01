@@ -4,7 +4,6 @@ import com.example.soundattract.platform.eventbus.api.CancelableEvent;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 
-/** An entity is about to be added to a world; cancelling keeps it out. */
 public class EntityJoinLevelEvent extends CancelableEvent {
     private final Entity entity;
     private final Level level;

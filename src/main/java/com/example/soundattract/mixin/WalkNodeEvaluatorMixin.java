@@ -27,7 +27,6 @@ public abstract class WalkNodeEvaluatorMixin {
     @Unique
     private boolean soundattract$isPursuing;
 
-    /** The same for every block of one path search, which has a context of its own. */
     @Unique
     private boolean soundattract$isPursuing(PathfindingContext context, Mob mob) {
         if (context != soundattract$askedDuring || mob != soundattract$askedAbout) {

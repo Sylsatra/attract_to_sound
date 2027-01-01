@@ -7,10 +7,6 @@ import com.example.soundattract.platform.fml.common.EventBusSubscriber;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.config.ModConfigs;
 
-/**
- * Tests change config values and put them back. Each change writes the file, and NeoForge would then reload it on another
- * thread, which can undo the next change and leave a test's value on disk for later runs.
- */
 @EventBusSubscriber(modid = SoundAttractMod.MOD_ID)
 public final class GameTestConfigIsolation {
     private GameTestConfigIsolation() {}

@@ -5,9 +5,7 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 
-/** An explosion. */
 public class ExplosionEvent {
-    /** The blocks it will destroy are known. */
     public static class Detonate extends Event {
         private final Level level;
         private final List<BlockPos> affectedBlocks;

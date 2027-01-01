@@ -39,14 +39,12 @@ import java.util.UUID;
 import java.awt.image.BufferedImage;
 import javax.imageio.ImageIO;
 
-/** In-world regression checks for gameplay systems that can be asserted headlessly. */
 @GameTestHolder(SoundAttractMod.MOD_ID)
 public final class CoreMechanicsGameTests {
     private static final String TEMPLATE = "core_mechanics";
 
     private CoreMechanicsGameTests() {}
 
-    /** Mods rename and remove mobs, so the default list names some that the installed version does not have. */
     @GameTest(template = TEMPLATE, timeoutTicks = 20, batch = "attracted_types_cache")
     public static void attractedTypesStayCachedWhenAnInstalledModLacksAListedMob(GameTestHelper helper) {
         var attracted = SoundAttractConfig.COMMON.attractedEntities;
@@ -211,7 +209,7 @@ public final class CoreMechanicsGameTests {
                         yTotal += y * alpha;
                     }
                 }
-                if (alphaTotal == 0.0) continue; // Proximity intentionally starts with an empty frame.
+                if (alphaTotal == 0.0) continue;
                 double centerX = xTotal / alphaTotal;
                 double centerY = yTotal / alphaTotal;
                 if (Math.abs(centerX - 31.5) > 1.0 || Math.abs(centerY - 31.5) > 1.0) return false;
@@ -286,7 +284,7 @@ public final class CoreMechanicsGameTests {
             legacy.writeFloat(0.25f);
             legacy.writeByte(2);
             legacy.writeBoolean(false);
-            legacy.writeByte(1); // one alert
+            legacy.writeByte(1);
             legacy.writeLong(mobId.getMostSignificantBits());
             legacy.writeLong(mobId.getLeastSignificantBits());
             legacy.writeByte(42); // entity ID varint

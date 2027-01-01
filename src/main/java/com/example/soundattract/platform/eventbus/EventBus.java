@@ -17,10 +17,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
-/**
- * Calls listeners in priority order, then in the order they were registered. A listener for a class also gets its
- * subclasses. Registration is rare and copies; posting reads one array without locking.
- */
 public final class EventBus implements IEventBus {
     private record Entry(Class<?> type, EventPriority priority, boolean receiveCanceled, Consumer<Event> listener) {
     }
@@ -84,7 +80,6 @@ public final class EventBus implements IEventBus {
         return result;
     }
 
-    /** A direct call instead of reflection, because some of these run for every mob on every tick. */
     @SuppressWarnings("unchecked")
     private static Consumer<Event> caller(Method method, Object instance) {
         try {

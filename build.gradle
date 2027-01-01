@@ -127,8 +127,6 @@ if (gameTestRunId != null) {
 	}
 }
 
-// Tough As Nails nests Night Config 3.6.7, but this project already supplies
-// Night Config 3.8.0. Only typetools is needed from the nested library set.
 def extractToughAsNailsTypetools = tasks.register('extractToughAsNailsTypetools', Sync) {
 	onlyIf { includeToughAsNailsRuntimeProfile }
 	from(zipTree(file('libs/ToughAsNails-fabric-1.21.1-10.1.0.11.jar'))) {
@@ -174,7 +172,6 @@ tasks.named('processGametestResources', ProcessResources).configure {
 	if (gameTestOnlyEntrypoint) {
 		testEntrypoints = [gameTestOnlyEntrypoint.toString()]
 	}
-	// The tests shared with the NeoForge version run one group at a time: -PgameTestGroup=soundattract_pile
 	def gameTestGroup = project.findProperty('gameTestGroup')
 	inputs.property('gameTestGroup', gameTestGroup ?: '')
 	if (gameTestGroup) testEntrypoints = ['com.example.soundattract.testing.SharedGameTests']
@@ -211,9 +208,6 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 java {
-	// Loom will automatically attach sourcesJar to a RemapSourcesJar task and to the "build" task
-	// if it is present.
-	// If you remove this line, sources will not be generated.
 	withSourcesJar()
 
 	sourceCompatibility = JavaVersion.VERSION_21
@@ -229,7 +223,6 @@ jar {
 	}
 }
 
-// configure the maven publication
 publishing {
 	publications {
 		create("mavenJava", MavenPublication) {
@@ -237,13 +230,6 @@ publishing {
 		}
 	}
 
-	// See https://docs.gradle.org/current/userguide/publishing_maven.html for information on how to set up publishing.
 	repositories {
-		// Add repositories to publish to here.
-		// Notice: This block does NOT have the same function as the block in the top level.
-		// The repositories here will be used for publishing your artifact, not for
-		// retrieving dependencies.
 	}
 }
-
-

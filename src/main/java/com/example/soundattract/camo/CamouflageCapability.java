@@ -504,7 +504,6 @@ public class CamouflageCapability implements org.ladysnake.cca.api.v3.component.
         }
     }
 
-    /** What this entity wears; saved with it. */
     public static Optional<CamouflageCapability> of(Entity entity) {
         return com.example.soundattract.component.ModComponents.CAMOUFLAGE.maybeGet(entity);
     }

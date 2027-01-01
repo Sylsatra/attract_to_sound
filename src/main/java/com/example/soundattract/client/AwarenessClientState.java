@@ -44,7 +44,6 @@ public final class AwarenessClientState {
         applyAt(message, System.currentTimeMillis());
     }
 
-    /** Applies a snapshot at a supplied clock time so alert reconciliation can be tested deterministically. */
     public static synchronized void applyAt(AwarenessSnapshotMessage message, long now) {
         if (message == null || message.alerts() == null) return;
         visibility = message.visibility();
@@ -141,7 +140,7 @@ public final class AwarenessClientState {
 
     public static synchronized Set<Map.Entry<UUID, MobAlert>> alerts() {
         ALERTS.cleanUp();
-        // The cache reports removals from another thread, which may not have run yet.
+        // Removal listeners run asynchronously.
         if (alertSnapshot.size() != ALERTS.asMap().size()) refreshAlertSnapshot();
         return alertSnapshot;
     }

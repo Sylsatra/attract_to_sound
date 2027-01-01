@@ -1,5 +1,6 @@
 package com.example.soundattract.integration.voicechat;
 
+import com.example.soundattract.config.DebugLogLimiter;
 import com.example.soundattract.config.DebugLoggingConfig;
 import com.example.soundattract.SoundAttractMod;
 import com.example.soundattract.config.SoundAttractConfig;
@@ -73,7 +74,7 @@ public final class PlasmoIntegration implements AddonInitializer {
 
                 addVoiceSound(player, SoundAttractConfig.SERVER.voiceChatNormalRange.get());
             } catch (Throwable t) {
-                SoundAttractMod.LOGGER.error("[PlasmoIntegration] Exception in onPlayerSpeak", t);
+                if (DebugLogLimiter.allowError("PlasmoIntegration.onPlayerSpeak")) SoundAttractMod.LOGGER.error("[PlasmoIntegration] Exception in onPlayerSpeak", t);
             }
         }
 
@@ -103,7 +104,7 @@ public final class PlasmoIntegration implements AddonInitializer {
                 int range = event.getDistance() > 0 ? event.getDistance() : SoundAttractConfig.SERVER.voiceChatNormalRange.get();
                 addVoiceSound(player, range);
             } catch (Throwable t) {
-                SoundAttractMod.LOGGER.error("[PlasmoIntegration] Exception in onServerSourceAudio", t);
+                if (DebugLogLimiter.allowError("PlasmoIntegration.onServerSourceAudio")) SoundAttractMod.LOGGER.error("[PlasmoIntegration] Exception in onServerSourceAudio", t);
             }
         }
 

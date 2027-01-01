@@ -4,7 +4,6 @@ import com.example.soundattract.platform.eventbus.api.Event;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LevelAccessor;
 
-/** A piston starts to move blocks. */
 public abstract class PistonEvent extends Event {
     private final LevelAccessor level;
     private final BlockPos pos;

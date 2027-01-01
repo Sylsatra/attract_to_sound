@@ -142,7 +142,6 @@ public class SoundAttractionEvents {
         invalidateCachedEntityTypes();
     }
 
-    /** Whether an entity type that is missing now can still appear. Mods register theirs before any server starts. */
     private static boolean canEntityTypesStillAppear() {
         return ServerLifecycleHooks.getCurrentServer() == null;
     }
@@ -402,8 +401,6 @@ public class SoundAttractionEvents {
                             (Map.Entry<Mob, List<GoalDefinition>>) pendingEntry;
                     Mob mob = entry.getKey();
                     List<GoalDefinition> pending = entry.getValue();
-                    // Detach this batch before touching GoalSelector. A join callback can
-                    // schedule more goals for this mob while the batch is being applied.
                     if (!PENDING_GOAL_ADDITIONS.asMap().remove(mob, pending)) continue;
 
                     if (mob.isAlive() && mob.level() != null && !mob.isRemoved()) {
@@ -565,6 +562,8 @@ public class SoundAttractionEvents {
         }
         if (!attractionOnly) {
             scheduleAddGoal(mob, 4, new FollowLeaderGoal(mob, moveSpeed));
+            scheduleAddGoal(mob, com.example.soundattract.ai.ClearWayToPlayerGoal.PRIORITY, new com.example.soundattract.ai.ClearWayToPlayerGoal(mob));
+            scheduleAddGoal(mob, com.example.soundattract.ai.DropTargetForSoundGoal.PRIORITY, new com.example.soundattract.ai.DropTargetForSoundGoal(mob));
             scheduleAddGoal(mob, 6, new com.example.soundattract.ai.ClueInvestigationGoal(mob));
         }
 
@@ -613,6 +612,14 @@ public class SoundAttractionEvents {
 
         if (smartEdge && mob.getNavigation() instanceof net.minecraft.world.entity.ai.navigation.FlyingPathNavigation && !hasAerialScoutGoal) {
             mob.goalSelector.addGoal(2, new com.example.soundattract.ai.AerialEdgeScoutGoal(mob));
+        }
+        if (mob.goalSelector.getAvailableGoals().stream()
+                .noneMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof com.example.soundattract.ai.ClearWayToPlayerGoal)) {
+            mob.goalSelector.addGoal(com.example.soundattract.ai.ClearWayToPlayerGoal.PRIORITY, new com.example.soundattract.ai.ClearWayToPlayerGoal(mob));
+        }
+        if (mob.goalSelector.getAvailableGoals().stream()
+                .noneMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof com.example.soundattract.ai.DropTargetForSoundGoal)) {
+            mob.goalSelector.addGoal(com.example.soundattract.ai.DropTargetForSoundGoal.PRIORITY, new com.example.soundattract.ai.DropTargetForSoundGoal(mob));
         }
         boolean hasClueInvestigationGoal = mob.goalSelector.getAvailableGoals().stream()
                 .anyMatch(wrappedGoal -> wrappedGoal.getGoal() instanceof com.example.soundattract.ai.ClueInvestigationGoal);

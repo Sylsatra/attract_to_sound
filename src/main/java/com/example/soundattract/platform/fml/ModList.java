@@ -3,7 +3,7 @@ package com.example.soundattract.platform.fml;
 import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 
-/** Which mods are installed. Also used by mixin plugins, so it must not touch game classes. */
+/** Used by mixin plugins; must not reference game classes. */
 public final class ModList {
     public record Info(String getModId) {
     }

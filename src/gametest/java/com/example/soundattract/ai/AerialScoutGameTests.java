@@ -132,7 +132,6 @@ public final class AerialScoutGameTests {
                             + SoundAttractConfig.COMMON.scentEligibleMobs.get().contains("minecraft:parrot"));
                 }
                 if (phase[0] == 0 || phase[0] == 1 || phase[0] == 3) {
-                    // As its goals would do; an interest that is not renewed runs out when the server lags.
                     if (phase[0] == 1) ClueDirector.registerInterest(leader);
                     if (phase[0] == 1 && ClueDirector.getActiveHint(leader) != null) {
                         ClueDirector.Hint hint = ClueDirector.getActiveHint(leader);
@@ -378,7 +377,6 @@ public final class AerialScoutGameTests {
         void run(Scene scene) throws Exception;
     }
 
-    /** A leader on flat ground, with a scout standing 4 blocks away in a group of radius 10. */
     private static final class Scene {
         final net.minecraft.server.level.ServerLevel level;
         final Mob leader;
@@ -409,7 +407,6 @@ public final class AerialScoutGameTests {
             return nextDestination(swoop, 0L);
         }
 
-        /** Lets the scout choose where to go next; {@code swoop} is what it should choose. */
         Vec3 nextDestination(boolean swoop, long nextSwoopTick) throws Exception {
             setGroup(leader, List.of(scout));
             Field field = AerialEdgeScoutGoal.class.getDeclaredField("initialized");

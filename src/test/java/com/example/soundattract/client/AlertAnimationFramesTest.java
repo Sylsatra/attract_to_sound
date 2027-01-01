@@ -55,8 +55,6 @@ class AlertAnimationFramesTest {
 
     @Test
     void manuallyAnimatedSheetsNeverDeclareLoaderAnimationMetadata() throws IOException {
-        // GeckoLib's TextureManager hook reads this exact metadata section. An
-        // animation section would replace the 64x512 sheet with a 64x64 texture.
         for (String name : new String[]{"detected", "proximity", "near_miss", "scent", "raid"}) {
             try (var stream = getClass().getResourceAsStream(SPRITES + name + ".png.mcmeta")) {
                 assertNotNull(stream, "Missing texture metadata for " + name);
@@ -73,7 +71,6 @@ class AlertAnimationFramesTest {
     @Test
     void eyeFramesKeepTheirVisiblePixelsAtTheSameBillboardCenter() throws IOException {
         assertEyeFramesCentered("detected", false);
-        // Forge's proximity artwork deliberately starts with one empty blink frame.
         assertEyeFramesCentered("proximity", true);
     }
 

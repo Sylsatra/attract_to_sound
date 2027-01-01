@@ -11,7 +11,6 @@ import java.util.TreeSet;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
-/** Fabric does not search for classes with event listeners, so a forgotten one would silently do nothing. */
 class SubscribersTest {
     private static final Pattern MARK = Pattern.compile("^@(?:[\\w.]+\\.)?EventBusSubscriber\\((.*?)\\)\\s*\\R(?:public|final|class|@)",
             Pattern.MULTILINE | Pattern.DOTALL);

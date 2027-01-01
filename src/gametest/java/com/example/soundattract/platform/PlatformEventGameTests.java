@@ -72,7 +72,6 @@ import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.AABB;
 
-/** Every event the shared code listens to must come from the real thing happening in the game. */
 public final class PlatformEventGameTests {
     private static final Set<Class<?>> SEEN = ConcurrentHashMap.newKeySet();
     private static volatile List<Event> recorded;
@@ -206,7 +205,6 @@ public final class PlatformEventGameTests {
     public void mobsBreakingBlocks(GameTestHelper helper) {
         floor(helper);
         ServerLevel level = helper.getLevel();
-        // Doors
         BlockPos door = helper.absolutePos(new BlockPos(2, 1, 2));
         level.setBlock(door, Blocks.OAK_DOOR.defaultBlockState(), 2);
         level.setBlock(door.above(), Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 2);
@@ -219,14 +217,12 @@ public final class PlatformEventGameTests {
         navigation.moveTo(navigation.createPath(helper.absolutePos(new BlockPos(6, 1, 2)), 0), 1);
         require(during(() -> new BreakDoorGoal(zombie, difficulty -> true).canUse()), LivingDestroyBlockEvent.class,
                 e -> e.getEntity() == zombie);
-        // Turtle eggs
         BlockPos egg = helper.absolutePos(new BlockPos(5, 1, 5));
         level.setBlock(egg, Blocks.TURTLE_EGG.defaultBlockState(), 2);
         RemoveBlockGoal remove = new RemoveBlockGoal(Blocks.TURTLE_EGG, zombie, 1, 3);
         require(during(() -> {
             for (int i = 0; i < 400 && !remove.canUse(); i++) { }
         }), LivingDestroyBlockEvent.class, e -> e.getPos().equals(egg));
-        // The dragon flying through blocks
         BlockPos wall = helper.absolutePos(new BlockPos(6, 3, 6));
         level.setBlock(wall, Blocks.STONE.defaultBlockState(), 2);
         EnderDragon dragon = EntityType.ENDER_DRAGON.create(level);
@@ -240,7 +236,6 @@ public final class PlatformEventGameTests {
                 throw new AssertionError(e);
             }
         }), LivingDestroyBlockEvent.class, e -> e.getEntity() == dragon && e.getPos().equals(wall));
-        // The wither, at the end of the wait that starts when it is hurt; a full wait would let it fly off
         WitherBoss wither = helper.spawn(EntityType.WITHER, 3, 1, 6);
         level.setBlock(wither.blockPosition().above(), Blocks.STONE.defaultBlockState(), 2);
         try {

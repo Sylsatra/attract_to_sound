@@ -65,7 +65,6 @@ public final class SmartBrainLibGameTests {
                 }
                 return List.copyOf(sensorNames);
             } catch (NoSuchFieldException ignored) {
-                // Continue through the class hierarchy in case the SBL API relocates its sensor storage.
             }
         }
         throw new NoSuchFieldException("No sensors list on " + smartBrain.getClass().getName());
@@ -82,7 +81,6 @@ public final class SmartBrainLibGameTests {
                     if (sensor.getClass().getSimpleName().equals(simpleName)) return sensor;
                 }
             } catch (NoSuchFieldException ignored) {
-                // Continue through the class hierarchy in case SBL relocates its sensor storage.
             }
         }
         throw new NoSuchFieldException("No " + simpleName + " instance on " + smartBrain.getClass().getName());
@@ -119,18 +117,11 @@ public final class SmartBrainLibGameTests {
         SmartBrainTestZombie sblBrainMob = new SmartBrainTestZombie(level);
         BlockPos mobPos = helper.absolutePos(new BlockPos(1, 1, 1));
         sblBrainMob.moveTo(mobPos.getX() + 0.5, mobPos.getY(), mobPos.getZ() + 0.5, 0.0f, 0.0f);
-        // GameTests run without a nearby real player; keep the fixture alive so
-        // vanilla's normal distance-despawn rule does not remove it after one tick.
         sblBrainMob.setPersistenceRequired();
-        // Isolate SBL behavior from vanilla zombie target goals, which can lock
-        // onto the GameTest server's mock player and suppress sound sensing.
         sblBrainMob.targetSelector.removeAllGoals(goal -> true);
         Object smartBrain;
         try {
             Class<?> smartBrainType = Class.forName("net.tslat.smartbrainlib.api.core.SmartBrain");
-            // SmartBrainLib 1.16.11's 1.21.1 constructor takes memories,
-            // sensors, and activity groups. The older four-argument
-            // constructor (including the sortBehaviours flag) no longer exists.
             smartBrain = smartBrainType.getConstructor(List.class, List.class, List.class)
                     .newInstance(List.of(net.minecraft.world.entity.ai.memory.MemoryModuleType.WALK_TARGET,
                                     net.minecraft.world.entity.ai.memory.MemoryModuleType.LOOK_TARGET),
@@ -166,14 +157,10 @@ public final class SmartBrainLibGameTests {
                 return;
             }
 
-            // The production entity-load callback has run. Remove vanilla goal
-            // selector work now so it cannot overwrite the SBL memory targets.
             var mobAccessor = sblBrainMob;
             mobAccessor.goalSelector.removeAllGoals(goal -> true);
             mobAccessor.targetSelector.removeAllGoals(goal -> true);
 
-            // Adding an eligible mob to the real GameTest level invokes the same
-            // ServerEntityEvents.ENTITY_LOAD callback used for production entities.
             boolean attachedByEntityLoad = readSblBehaviourNames(smartBrain).stream()
                     .anyMatch(name -> name.endsWith("MoveToSoundBehaviour"))
                     && readSblBehaviourNames(smartBrain).stream()
@@ -272,8 +259,6 @@ public final class SmartBrainLibGameTests {
         @Override
         protected void customServerAiStep() {
             brainTicks++;
-            // Other GameTests update the shared adaptive cooldown using their
-            // mobs. Pin this fixture to one scan tick while exercising SBL.
             com.example.soundattract.runtime.DynamicScanCooldownManager.currentScanCooldownTicks = 1;
             tickBrain(this);
             if (expectedSound != null) {

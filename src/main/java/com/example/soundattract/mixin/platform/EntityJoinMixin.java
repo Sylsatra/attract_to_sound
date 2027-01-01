@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Once for each entity that is added, before it is in the world. Fabric's own event also repeats when a chunk wakes up. */
+/** Fabric's ENTITY_LOAD also fires on chunk status changes. */
 @Mixin(PersistentEntitySectionManager.class)
 public abstract class EntityJoinMixin {
     @Inject(method = "addEntity", at = @At("HEAD"), cancellable = true)

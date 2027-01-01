@@ -225,7 +225,6 @@ public final class AwarenessHud {
                     used[icon.ordinal()] = true;
                 }
             } catch (IllegalArgumentException ignored) {
-                // Invalid config entries are ignored; missing entries use the default order.
             }
         }
         for (HudIcon icon : HudIcon.values()) {

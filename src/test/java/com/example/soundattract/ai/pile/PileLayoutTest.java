@@ -59,6 +59,21 @@ class PileLayoutTest {
     }
 
     @Test
+    void heapsAtAWallAreHalfAConeWithoutGaps() {
+        for (int layers = 6; layers <= 18; layers++) {
+            List<PileLayout.Slot> slots = PileLayout.against(layers, Math.PI, RandomSource.create(1)).slots();
+            assertTrue(slots.stream().allMatch(slot -> slot.feet().x < 0.1), "a body is behind the wall");
+            for (PileLayout.Slot slot : slots) {
+                assertTrue(slot.layer() == 0 || slots.stream().anyMatch(below -> below.layer() == slot.layer() - 1
+                        && below.feet().subtract(slot.feet()).horizontalDistance() < 1.2), layers + " layers have a body in the air");
+            }
+            int top = layers - 1;
+            int bottom = (int) slots.stream().filter(slot -> slot.layer() == 0).count();
+            assertTrue(bottom >= slots.stream().filter(slot -> slot.layer() == top).count() * 3, layers + " layers have only " + bottom + " at the bottom");
+        }
+    }
+
+    @Test
     void lowPilesOfABigHordeAreMounds() {
         for (int layers = 1; layers <= 6; layers++) {
             List<PileLayout.Slot> slots = new PileLayout(layers, 40, RandomSource.create(1)).slots();
@@ -78,5 +93,15 @@ class PileLayoutTest {
         assertTrue(wide.footprint() > new PileLayout(7, 0, RandomSource.create(1)).footprint() + 0.5);
         assertTrue(wide.slots().stream().filter(slot -> !slot.isCore()).allMatch(slot -> slot.layer() < 4));
         assertEquals(PileLayout.bodiesFor(7), wide.slots().stream().filter(PileLayout.Slot::isCore).count());
+    }
+
+    @Test
+    void aVeryBigHordeMakesAWideSlope() {
+        PileLayout pile = new PileLayout(11, 700, RandomSource.create(5));
+        assertTrue(pile.slots().size() > 250, pile.slots().size() + " bodies");
+        double[] width = new double[11];
+        for (PileLayout.Slot slot : pile.slots()) width[slot.layer()] = Math.max(width[slot.layer()], slot.feet().horizontalDistance());
+        for (int layer = 1; layer < 11; layer++) assertTrue(width[layer] <= width[layer - 1] + 0.3, "layer " + layer + " hangs over");
+        assertTrue(width[0] > 4.5, "only " + width[0] + " blocks wide");
     }
 }

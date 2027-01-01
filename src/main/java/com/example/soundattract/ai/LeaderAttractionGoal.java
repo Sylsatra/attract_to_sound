@@ -96,8 +96,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
             return false;
         }
 
-        if (SoundAttractConfig.COMMON.skipSoundScanWhenHasTarget.get()
-                && this.mob.getTarget() != null && this.mob.getTarget().isAlive()) {
+        if (CombatTargetGuard.ignoresSounds(this.mob)) {
             return false;
         }
 
@@ -214,7 +213,8 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
         if (this.mob.getNavigation().isDone()) {
             if (destination != null && this.mob.blockPosition().distSqr(destination) < 4.0D) {
                     return SoundAttractConfig.COMMON.enableBlockBreaking.get()
-                            && BlockBreakerPosGoal.isSoundSourceBlock(this.mob, this.cachedSound);
+                            && (BlockBreakerPosGoal.isSoundSourceBlock(this.mob, this.cachedSound)
+                                || BlockBreakerPosGoal.isWayBlocked(this.mob, destination));
             }
         }
 
@@ -235,7 +235,14 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
     }
 
     @Override
+    public void start() {
+        MobMoods.investigates(mob, true);
+        MobMoods.rushes(mob, highWeightOverrideActive || SoundTracker.overridesTargets(currentTargetWeight));
+    }
+
+    @Override
     public void stop() {
+        MobMoods.stopsInvestigating(mob);
         if (clueHint != null) {
             ClueDirector.Resolution resolution = targetSoundPos != null
                     && mob.blockPosition().distSqr(targetSoundPos) < 4.0D
@@ -258,6 +265,7 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
 
     @Override
     public void tick() {
+        MobMoods.rushes(mob, highWeightOverrideActive || SoundTracker.overridesTargets(currentTargetWeight));
         if (LivingWallCoordinator.isControlled(this.mob)) {
             return;
         }
@@ -394,7 +402,8 @@ public class LeaderAttractionGoal extends net.minecraft.world.entity.ai.goal.Goa
             if (this.blockBreakerGoal == null) {
                 BlockPos destination = this.targetSoundPos;
                 if (this.mob.getNavigation().isDone()) {
-                    if (destination != null && this.mob.blockPosition().distSqr(destination) > 4.0) {
+                    if (destination != null && (this.mob.blockPosition().distSqr(destination) > 4.0
+                            || BlockBreakerPosGoal.isWayBlocked(this.mob, destination))) {
                         stuckTicks++;
                         if (stuckTicks >= 20 && SoundAttractConfig.COMMON.enableBlockBreaking.get()) {
                             if (this.blockBreakerGoal == null) {

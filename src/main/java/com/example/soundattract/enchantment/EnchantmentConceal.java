@@ -2,7 +2,6 @@ package com.example.soundattract.enchantment;
 
 import net.minecraft.world.item.*;
 
-/** Item support predicate retained from the pre-1.21 enchantment implementation. */
 public final class EnchantmentConceal {
     public static boolean canEnchant(ItemStack stack) {
         Item item = stack.getItem();

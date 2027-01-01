@@ -8,7 +8,6 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 
-/** Limits for block breaking, throwing and teleporting. In the Forge version Enhanced AI can override them; it has no Fabric version. */
 public class EnhancedAICompat {
 
     private static final int DEFAULT_MAX_Y = 256;

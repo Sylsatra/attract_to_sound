@@ -46,7 +46,6 @@ public class SoundAttractMod implements ModInitializer {
         ModParticles.register();
         ModSounds.register();
 
-        // The settings files are read here, except the one of the world, which is read when a server starts.
         ConfigHelper.register(NeoForgeConfigRegistry.INSTANCE);
 
         FabricEvents.register();
@@ -83,7 +82,7 @@ public class SoundAttractMod implements ModInitializer {
     @SubscribeEvent
     public void onServerAboutToStart(ServerAboutToStartEvent event) {
         SoundAttractConfig.migrateCommonToServerIfNeeded();
-        // Not earlier, because this loads the items of Immersive Melodies, which it has to register itself.
+        // Must run after item registration: loads Immersive Melodies item classes.
         if (!immersiveMelodiesReady) {
             immersiveMelodiesReady = true;
             ImmersiveMelodiesIntegration.init();

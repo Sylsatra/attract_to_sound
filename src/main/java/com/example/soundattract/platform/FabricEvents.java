@@ -1,5 +1,6 @@
 package com.example.soundattract.platform;
 
+import com.example.soundattract.config.WorldServerRules;
 import com.example.soundattract.platform.common.NeoForge;
 import com.example.soundattract.platform.event.RegisterCommandsEvent;
 import com.example.soundattract.platform.event.TagsUpdatedEvent;
@@ -31,16 +32,19 @@ import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionResultHolder;
 
-/** Turns Fabric's events into the ones the shared code listens to. What Fabric has no event for is in mixin.platform. */
 public final class FabricEvents {
     private static final ResourceLocation FIRST = ResourceLocation.fromNamespaceAndPath("soundattract", "first");
     private static final ResourceLocation LAST = ResourceLocation.fromNamespaceAndPath("soundattract", "last");
+    private static final ResourceLocation WORLD_RULES = ResourceLocation.fromNamespaceAndPath("soundattract", "world_rules");
+    private static final ResourceLocation CONFIG_LOADING = ResourceLocation.fromNamespaceAndPath("forgeconfigapiport", "before");
 
     private FabricEvents() {
     }
 
     public static void register() {
-        // Before other mods ask for the server, and after the settings of the world were read.
+        ServerLifecycleEvents.SERVER_STARTING.addPhaseOrdering(WORLD_RULES, CONFIG_LOADING);
+        ServerLifecycleEvents.SERVER_STARTING.register(WORLD_RULES, WorldServerRules::prepare);
+        // Requires the loaded server config.
         ServerLifecycleEvents.SERVER_STARTING.addPhaseOrdering(FIRST, Event.DEFAULT_PHASE);
         ServerLifecycleEvents.SERVER_STARTING.addPhaseOrdering(Event.DEFAULT_PHASE, LAST);
         ServerLifecycleEvents.SERVER_STARTING.register(FIRST, ServerLifecycleHooks::setCurrentServer);

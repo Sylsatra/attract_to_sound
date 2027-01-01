@@ -6,7 +6,6 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 
-/** Sends messages. Whoever does not have this mod, or another version of it, is left out. */
 public final class PacketDistributor {
     private PacketDistributor() {
     }

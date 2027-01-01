@@ -9,7 +9,6 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import com.example.soundattract.platform.network.handling.IPayloadContext;
 
-/** Identifies tracked From The Fog entities whose equipment forms part of their visible model. */
 public record FromTheFogEquipmentMarkerMessage(UUID entityId, boolean keepEquipmentVisible)
         implements CustomPacketPayload {
     public static final Type<FromTheFogEquipmentMarkerMessage> TYPE = new Type<>(

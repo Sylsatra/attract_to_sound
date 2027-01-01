@@ -1,6 +1,5 @@
 package com.example.soundattract.platform.eventbus.api;
 
-/** Something that happened in the game, handed to every listener in turn. */
 public class Event {
     private boolean canceled;
 

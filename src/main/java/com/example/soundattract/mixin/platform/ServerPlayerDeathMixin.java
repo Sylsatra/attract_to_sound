@@ -9,7 +9,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** A server player has its own death code that never reaches the one of other living things. */
 @Mixin(ServerPlayer.class)
 public abstract class ServerPlayerDeathMixin {
     @Inject(method = "die", at = @At("HEAD"))

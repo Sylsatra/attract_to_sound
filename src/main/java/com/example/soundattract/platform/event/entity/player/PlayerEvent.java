@@ -15,7 +15,6 @@ public class PlayerEvent extends Event {
         return player;
     }
 
-    /** A new player object replaces the old one. */
     public static class Clone extends PlayerEvent {
         private final Player original;
         private final boolean wasDeath;
@@ -35,7 +34,6 @@ public class PlayerEvent extends Event {
         }
     }
 
-    /** A player joined. */
     public static class PlayerLoggedInEvent extends PlayerEvent {
 
         public PlayerLoggedInEvent(Player player) {
@@ -43,7 +41,6 @@ public class PlayerEvent extends Event {
         }
     }
 
-    /** A player is leaving. */
     public static class PlayerLoggedOutEvent extends PlayerEvent {
 
         public PlayerLoggedOutEvent(Player player) {
@@ -51,7 +48,6 @@ public class PlayerEvent extends Event {
         }
     }
 
-    /** A player came back after death or the End. */
     public static class PlayerRespawnEvent extends PlayerEvent {
 
         public PlayerRespawnEvent(Player player) {
@@ -59,7 +55,6 @@ public class PlayerEvent extends Event {
         }
     }
 
-    /** A client was told about an entity. */
     public static class StartTracking extends PlayerEvent {
         private final Entity target;
 
@@ -73,7 +68,6 @@ public class PlayerEvent extends Event {
         }
     }
 
-    /** A client forgets an entity. */
     public static class StopTracking extends PlayerEvent {
         private final Entity target;
 
