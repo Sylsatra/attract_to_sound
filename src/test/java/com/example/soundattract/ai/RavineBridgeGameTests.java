@@ -240,6 +240,48 @@ public final class RavineBridgeGameTests {
                 });
     }
 
+    @GameTest(template = EMPTY, timeoutTicks = 400, batch = "grounded_ravine")
+    public void aBridgeWithGroundUnderAllOfItStaysStraight(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        prepareArena(level, 4);
+        helper.startSequence().thenWaitUntil(() -> helper.assertTrue(isReady(level), "arena is not loaded")).thenExecute(() -> {
+            BlockPos pivot = ARENA.offset(6, 1, 14);
+            BlockPos anchor = ARENA.offset(12, 1, 14);
+            List<Mob> mobs = spawnHorde(level, Vec3.atBottomCenterOf(pivot), 12);
+            LivingWallCoordinator.SitePlan plan = new LivingWallCoordinator.SitePlan(
+                    LivingWallCoordinator.ConstructionScenario.JUMP_BRIDGE, pivot, anchor, anchor, new Vec3(1, 0, 0),
+                    List.of(pivot), List.of(), List.of(pivot), java.util.Set.of(pivot), List.of());
+            try {
+                Class<?> shape = Class.forName(LivingWallCoordinator.class.getName() + "$BodyGeometry");
+                var newShape = shape.getDeclaredConstructor(double.class, double.class);
+                newShape.setAccessible(true);
+                Object body = newShape.newInstance(0.6D, 1.95D);
+                var newFormation = java.util.Arrays.stream(Class.forName(LivingWallCoordinator.class.getName() + "$Formation")
+                        .getDeclaredConstructors()).filter(c -> c.getParameterCount() == 9).findFirst().orElseThrow();
+                newFormation.setAccessible(true);
+                Object formation = newFormation.newInstance(mobs.get(0), anchor, plan, null, 1, 6, 12, body, level.getGameTime());
+                Method bind = LivingWallCoordinator.class.getDeclaredMethod("bindDiscoveredRoster", formation.getClass(), List.class);
+                bind.setAccessible(true);
+                bind.invoke(null, formation, mobs);
+                helper.assertTrue(field(formation, "traversalWitness") != null, "the bridge was not planned");
+                Method sag = LivingWallCoordinator.class.getDeclaredMethod("sagRavineBridge", ServerLevel.class, formation.getClass(), shape);
+                sag.setAccessible(true);
+                sag.invoke(null, level, formation, body);
+                Method position = LivingWallCoordinator.class.getDeclaredMethod("formationSlotPosition", formation.getClass(), int.class, double.class);
+                position.setAccessible(true);
+                for (int slot = 0; slot < (Integer) field(formation, "requiredBodies"); slot++) {
+                    Vec3 at = (Vec3) position.invoke(null, formation, slot, 1.0D);
+                    helper.assertTrue(Math.abs(at.y - pivot.getY()) < 0.01D, "slot " + slot + " is at " + at);
+                }
+                helper.assertTrue((Double) field(formation, "sag") == 0.0D, "the bridge sags into the ground");
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e.getCause() == null ? e : e.getCause());
+            } finally {
+                mobs.forEach(Entity::discard);
+            }
+        }).thenSucceed();
+    }
+
     private static void killBody(ServerLevel level, Object formation, int slot) {
         if (level.getEntity((UUID) ((List<?>) field(formation, "members")).get(slot)) instanceof Mob body) body.kill();
     }
