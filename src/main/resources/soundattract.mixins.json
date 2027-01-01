@@ -1,0 +1,47 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.example.soundattract.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "HurtByTargetGoalMixin",
+    "TargetGoalMixin",
+    "RandomStrollGoalMixin",
+    "LivingEntityLosMixin",
+    "SensingMixin",
+    "ItemStackMixin",
+    "LivingEntityMixin",
+    "EntityMixin",
+    "SnowballMixin",
+    "ThrownPotionMixin",
+    "MobAccessor",
+    "WalkNodeEvaluatorMixin",
+    "LivingBridgePathNavigationMixin",
+    "SharedMeleeAttackGoalMixin",
+    "MobGoalContextMixin",
+    "WrappedGoalProfilerMixin",
+    "PathNavigationProfilerMixin",
+    "PathNavigationRegionMixin",
+    "ClingingLivingEntityMixin",
+    "ClingingMobMixin",
+    "PiledUpMobMixin",
+    "ServerLifecycleHooksMixin"
+  ],
+  "client": [
+    "ItemInHandLayerMixin",
+    "HumanoidArmorLayerMixin",
+    "SimpleTextureMixin",
+    "HttpTextureMixin",
+    "SimpleTextureTextureImageMixin",
+    "NativeImageAccessor",
+    "AddLayersRendererMapAccessor",
+    "ClingerPoseMixin",
+    "CraftEntityLightMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}

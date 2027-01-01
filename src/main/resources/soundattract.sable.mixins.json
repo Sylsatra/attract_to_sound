@@ -1,0 +1,14 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.example.soundattract.mixin.sable",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.example.soundattract.mixin.sable.SableMixinPlugin",
+  "mixins": [
+    "ActiveSableCompanionMixin",
+    "SubLevelHeatMapManagerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

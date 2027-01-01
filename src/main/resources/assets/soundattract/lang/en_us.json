@@ -1,0 +1,10 @@
+{
+  "enchantment.soundattract.conceal.desc": "Reduces detection range by mobs.",
+  "enchantment.soundattract.conceal": "Conceal",
+  "subtitles.soundattract.wooden_floor_creek": "Floorboard creaks",
+  "subtitles.soundattract.fist_thump": "Fists pound",
+  "key.soundattract.toggle_awareness_hud": "Toggle awareness HUD",
+  "death.attack.soundattract.rotor": "%1$s walked into a rotor",
+  "death.attack.soundattract.rotor.player": "%1$s walked into a rotor while fighting %2$s",
+  "key.categories.soundattract": "Sound Attract"
+}

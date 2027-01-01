@@ -1,0 +1,269 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+    id 'net.neoforged.moddev' version '2.0.141'
+    id 'idea'
+}
+
+tasks.named('wrapper', Wrapper).configure {
+    distributionType = Wrapper.DistributionType.BIN
+}
+
+version = mod_version
+group = mod_group_id
+
+sourceSets.main.resources {
+    srcDir('src/generated/resources')
+
+    exclude("**/*.bbmodel")
+    exclude("src/generated/**/.cache")
+}
+
+repositories {
+    maven {
+        name = "CurseMaven"
+        url = "https://www.cursemaven.com"
+        content { includeGroup "curse.maven" }
+    }
+    maven {
+        name = "henkelmax.public"
+        url = 'https://maven.maxhenkel.de/repository/public'
+    }
+    maven {
+        name = "Modrinth"
+        url = "https://api.modrinth.com/maven"
+        content { includeGroup "maven.modrinth" }
+    }
+    maven {
+        name = 'SpongePowered'
+        url = 'https://repo.spongepowered.org/maven/'
+    }
+    maven {
+        name = "plasmoverse-releases"
+        url = "https://repo.plasmoverse.com/releases"
+    }
+    maven {
+        name = "RyanHCode"
+        url = "https://maven.ryanhcode.dev/releases"
+        content {
+            includeGroup "dev.ryanhcode.sable"
+            includeGroup "dev.ryanhcode.sable-companion"
+        }
+    }
+    flatDir {
+        dirs 'libs'
+    }
+}
+
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    exclude '**/Aero*Scenarios*', '**/VehicleScenarios*', '**/CarBuilder*', '**/Train*'
+    failOnNoDiscoveredTests = false
+}
+
+neoForge {
+    version = project.neo_version
+
+    parchment {
+        mappingsVersion = project.parchment_mappings_version
+        minecraftVersion = project.parchment_minecraft_version
+    }
+
+    addModdingDependenciesTo(sourceSets.test)
+
+    runs {
+        client {
+            client()
+
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        server {
+            server()
+            programArgument '--nogui'
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        gameTestServer {
+            type = "gameTestServer"
+            sourceSet = sourceSets.test
+            def selectedGameTestNamespaces = providers.gradleProperty('gameTestNamespace').getOrElse(project.mod_id)
+                def selectedGameTestDirectory = providers.gradleProperty('livingBridgeGameTestDirectory').orNull
+                gameDirectory = selectedGameTestDirectory == null
+                        ? layout.buildDirectory.dir("gametest-server/${selectedGameTestNamespaces.replace(',', '_')}").get().asFile
+                        : file(selectedGameTestDirectory)
+            systemProperty 'neoforge.enabledGameTestNamespaces', selectedGameTestNamespaces
+                def selectedBridgeFixture = providers.gradleProperty('livingBridgeFixture').orNull
+                if (selectedBridgeFixture != null) {
+                    systemProperty 'livingBridgeFixture', selectedBridgeFixture
+                }
+        }
+
+        data {
+            data()
+
+            programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
+        }
+
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+
+            logLevel = org.slf4j.event.Level.DEBUG
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+            sourceSet(sourceSets.test)
+        }
+    }
+}
+
+configurations {
+    createJar
+    runtimeClasspath.extendsFrom localRuntime
+    if (providers.gradleProperty('livingBridgeFixture').orNull != 'parity') {
+        testRuntimeClasspath.extendsFrom localRuntime
+    }
+}
+
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    jarJar(implementation('com.github.ben-manes.caffeine:caffeine:3.1.8')) {
+        version {
+            strictly '[3.1.8,4.0)'
+            prefer '3.1.8'
+        }
+    }
+    additionalRuntimeClasspath 'com.github.ben-manes.caffeine:caffeine:3.1.8'
+    compileOnly files('libs/voicechat-neoforge-1.21.1-2.6.17.jar')
+    compileOnly files('libs/plasmovoice-neoforge-1.21.1-2.1.9.jar')
+    compileOnly files('libs/pointblank-neoforge-1.21-2.2.0.jar')
+    localRuntime files('libs/pointblank-neoforge-1.21-2.2.0.jar', 'libs/geckolib-neoforge-1.21.1-4.9.3.jar')
+    compileOnly files('libs/tacz-neoforge-1.21.1-1.1.8-r2.jar')
+    compileOnly files('libs/spore_2.2.0f_1.21.1_neo.jar')
+    compileOnly files('libs/SmartBrainLib-neoforge-1.21.1-1.16.11.jar')
+    compileOnly files('libs/enhancedai-4.1.0.0.jar')
+    compileOnly files('libs/geckolib-neoforge-1.21.1-4.9.3.jar')
+    compileOnly files('libs/quantified api-omni-2.0.0.jar')
+    compileOnly files('libs/hotbath-1.21.1-4.0.1.jar')
+    compileOnly files('libs/CustomNPCs-Unofficial-NeoForge-1.21.1.20251230.jar')
+    compileOnly files('libs/ToughAsNails-neoforge-1.21.1-10.1.0.13.jar')
+    compileOnly files('libs/coroutil-neoforge-1.21.0-1.3.9.jar')
+    compileOnly files('libs/weather2-neoforge-1.21.0-2.8.7.jar')
+    compileOnly files('libs/NeoForge-projectatmosphere-0.9.1.2.jar')
+    testCompileOnly files('libs/NeoForge-projectatmosphere-0.9.1.2.jar')
+    compileOnly files('libs/immersive_melodies-neoforge-0.8.0+1.21.1.jar')
+    compileOnly files('libs/Spoiled-neoforge-1.21.1-6.3.0.jar')
+    compileOnly files('libs/tacznpcs-2.1.0-1.21.1.jar')
+    compileOnly('dev.ryanhcode.sable:sable-neoforge-1.21.1:2.0.7') { transitive = false }
+    compileOnly('maven.modrinth:LNytGWDc:UjX6dr61') { transitive = false } // Create 6.0.10
+    compileOnly('dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:1.6.0') { transitive = false }
+    testCompileOnly('dev.ryanhcode.sable:sable-neoforge-1.21.1:2.0.7') { transitive = false }
+    testCompileOnly('maven.modrinth:LNytGWDc:UjX6dr61') { transitive = false }
+    createJar('maven.modrinth:LNytGWDc:UjX6dr61') { transitive = false }
+    compileOnly(zipTree(provider { configurations.createJar.singleFile }).matching { include 'META-INF/jarjar/*.jar' })
+    testCompileOnly(zipTree(provider { configurations.createJar.singleFile }).matching { include 'META-INF/jarjar/*.jar' })
+    testCompileOnly('dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:1.6.0') { transitive = false }
+
+    def testMods = fileTree(dir: 'libs', include: ['*.jar'], exclude: ['*CustomNPCs*', 'NeoForge-projectatmosphere-*'])
+    if (providers.gradleProperty('livingBridgeFixture').orNull == 'parity') {
+        testRuntimeOnly files('libs/quantified api-omni-2.0.0.jar')
+    } else {
+        testRuntimeOnly testMods
+    }
+    if (providers.gradleProperty('withAeronauticsTestMods').isPresent()) {
+        localRuntime('maven.modrinth:T9PomCSv:vmXpTRHT') { transitive = false } // Sable 2.0.7
+        localRuntime('maven.modrinth:LNytGWDc:UjX6dr61') { transitive = false } // Create 6.0.10
+        localRuntime('maven.modrinth:oWaK0Q19:demX2roU') { transitive = false } // Create: Aeronautics 1.3.3
+    }
+    if (providers.gradleProperty('withProjectAtmosphereTestMod').isPresent()) {
+        testRuntimeOnly files('libs/NeoForge-projectatmosphere-0.9.1.2.jar')
+        testRuntimeOnly fileTree(dir: 'build/project-atmosphere-test-mods', include: ['*.jar'])
+    }
+}
+
+def aeronauticsLoadOrder = [
+        simulated  : 'simulated = ["+create"]',
+        aeronautics: 'aeronautics = ["+create", "+simulated"]',
+        offroad    : 'offroad = ["+create", "+simulated"]',
+]
+def withAeronautics = providers.gradleProperty('withAeronauticsTestMods').isPresent()
+['client', 'server', 'gameTestServer'].each { runName ->
+    def fmlConfig = neoForge.runs.named(runName).flatMap { it.gameDirectory }.map { it.file('config/fml.toml').asFile }
+    tasks.named("prepare${runName.capitalize()}Run") {
+        outputs.upToDateWhen { false }
+        doLast {
+            File file = fmlConfig.get()
+            List<String> lines = file.exists() ? file.readLines('UTF-8') : []
+            List<String> kept = lines.findAll { line ->
+                !aeronauticsLoadOrder.keySet().any { line ==~ /\s*${it}\s*=\s*\["\+create".*\]\s*/ }
+            }
+            if (withAeronautics) {
+                kept.removeAll { it ==~ /\s*dependencyOverrides\s*=\s*\{\s*\}\s*/ }
+                int table = kept.findIndexOf { it.trim() == '[dependencyOverrides]' }
+                if (table < 0) {
+                    kept.add('[dependencyOverrides]')
+                    table = kept.size() - 1
+                }
+                kept.addAll(table + 1, aeronauticsLoadOrder.values())
+            }
+            if (kept != lines) {
+                file.parentFile.mkdirs()
+                file.setText(kept.join('\n') + '\n', 'UTF-8')
+            }
+        }
+    }
+}
+
+var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
+    var replaceProperties = [
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+            neo_version_range      : neo_version_range,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from "src/main/templates"
+    into "build/generated/sources/modMetadata"
+}
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
+
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            from components.java
+        }
+    }
+    repositories {
+        maven {
+            url "file://${project.projectDir}/repo"
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}
